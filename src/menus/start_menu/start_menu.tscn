@@ -170,35 +170,34 @@ grow_vertical = 0
 mouse_filter = 2
 texture = ExtResource("5_bg_center")
 
-[node name="BG_Left" type="TextureRect" parent="Stage"]
+[node name="BG_Left" type="TextureRect" parent="."]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = 133.0
 offset_top = -680.0
-offset_right = 609.0
+offset_right = 476.0
 grow_vertical = 0
 mouse_filter = 2
 texture = ExtResource("6_bg_left")
 
-[node name="BG_Right" type="TextureRect" parent="Stage"]
+[node name="BG_Right" type="TextureRect" parent="."]
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -862.0
+offset_left = -729.0
 offset_top = -559.0
-offset_right = -132.0
+offset_right = 1.0
 offset_bottom = 1.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 2
 texture = ExtResource("7_bg_right")
 
-[node name="Menu" type="Control" parent="Stage/BG_Right"]
+[node name="Menu" type="Control" parent="BG_Right"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -207,7 +206,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Button1" type="TextureButton" parent="Stage/BG_Right/Menu"]
+[node name="Button1" type="TextureButton" parent="BG_Right/Menu"]
 layout_mode = 0
 offset_left = 334.0
 offset_top = 24.0
@@ -220,7 +219,7 @@ texture_hover = ExtResource("15_adv_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(7, 1, 328, 30, 314, 125, 1, 78)
 
-[node name="LevelText" type="Control" parent="Stage/BG_Right/Menu/Button1"]
+[node name="LevelText" type="Control" parent="BG_Right/Menu/Button1"]
 visible = false
 layout_mode = 0
 offset_left = 146.0
@@ -229,19 +228,19 @@ offset_right = 206.0
 offset_bottom = 37.0
 mouse_filter = 2
 
-[node name="FirstNumber" type="Sprite2D" parent="Stage/BG_Right/Menu/Button1/LevelText"]
+[node name="FirstNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText"]
 position = Vector2(6, 8)
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 1
 
-[node name="SecondNumber" type="Sprite2D" parent="Stage/BG_Right/Menu/Button1/LevelText"]
+[node name="SecondNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText"]
 position = Vector2(31, 9)
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 1
 
-[node name="Button2" type="TextureButton" parent="Stage/BG_Right/Menu"]
+[node name="Button2" type="TextureButton" parent="BG_Right/Menu"]
 layout_mode = 0
 offset_left = 335.0
 offset_top = 132.0
@@ -254,7 +253,7 @@ texture_hover = ExtResource("17_mini_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(4, 2, 312, 51, 296, 130, 7, 77)
 
-[node name="Button3" type="TextureButton" parent="Stage/BG_Right/Menu"]
+[node name="Button3" type="TextureButton" parent="BG_Right/Menu"]
 layout_mode = 0
 offset_left = 339.0
 offset_top = 216.0
@@ -267,7 +266,7 @@ texture_hover = ExtResource("19_puzzle_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(2, 0, 281, 55, 268, 121, 3, 60)
 
-[node name="Button4" type="TextureButton" parent="Stage/BG_Right/Menu"]
+[node name="Button4" type="TextureButton" parent="BG_Right/Menu"]
 layout_mode = 0
 offset_left = 342.0
 offset_top = 287.0
@@ -280,7 +279,7 @@ texture_hover = ExtResource("21_surv_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(7, 1, 267, 62, 257, 124, 7, 57)
 
-[node name="Flower" type="Control" parent="Stage/BG_Right"]
+[node name="Flower" type="Control" parent="BG_Right"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -289,7 +288,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Button1" type="TextureButton" parent="Stage/BG_Right/Flower"]
+[node name="Button1" type="TextureButton" parent="BG_Right/Flower"]
 layout_mode = 0
 offset_left = 609.0
 offset_top = 373.0
@@ -302,7 +301,7 @@ texture_pressed = ExtResource("22_flower1")
 texture_hover = ExtResource("22_flower1")
 script = ExtResource("3_flower")
 
-[node name="Button2" type="TextureButton" parent="Stage/BG_Right/Flower"]
+[node name="Button2" type="TextureButton" parent="BG_Right/Flower"]
 layout_mode = 0
 offset_left = 569.0
 offset_top = 396.0
@@ -316,7 +315,7 @@ texture_pressed = ExtResource("23_flower2")
 texture_hover = ExtResource("23_flower2")
 script = ExtResource("3_flower")
 
-[node name="Button3" type="TextureButton" parent="Stage/BG_Right/Flower"]
+[node name="Button3" type="TextureButton" parent="BG_Right/Flower"]
 layout_mode = 0
 offset_left = 669.0
 offset_top = 417.0
@@ -328,7 +327,7 @@ texture_pressed = ExtResource("24_flower3")
 texture_hover = ExtResource("24_flower3")
 script = ExtResource("3_flower")
 
-[node name="Option" type="Control" parent="Stage/BG_Right"]
+[node name="Option" type="Control" parent="BG_Right"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -337,7 +336,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="TextureButton" type="TextureButton" parent="Stage/BG_Right/Option"]
+[node name="TextureButton" type="TextureButton" parent="BG_Right/Option"]
 layout_mode = 0
 offset_left = 494.0
 offset_top = 449.0
@@ -350,7 +349,7 @@ texture_hover = ExtResource("26_options_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(0, -15, 81, -15, 81, 39, 0, 39)
 
-[node name="TextureButton2" type="TextureButton" parent="Stage/BG_Right/Option"]
+[node name="TextureButton2" type="TextureButton" parent="BG_Right/Option"]
 layout_mode = 0
 offset_left = 576.0
 offset_top = 488.0
@@ -363,7 +362,7 @@ texture_hover = ExtResource("28_help_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(0, -30, 48, -30, 48, 25, 0, 25)
 
-[node name="TextureButton3" type="TextureButton" parent="Stage/BG_Right/Option"]
+[node name="TextureButton3" type="TextureButton" parent="BG_Right/Option"]
 layout_mode = 0
 offset_left = 649.0
 offset_top = 474.0
@@ -376,7 +375,7 @@ texture_hover = ExtResource("30_quit_hi")
 script = ExtResource("2_button")
 hit_polygon = PackedVector2Array(-5, -5, 52, -5, 52, 32, -5, 32)
 
-[node name="Item" type="Control" parent="Stage/BG_Right"]
+[node name="Item" type="Control" parent="BG_Right"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -385,7 +384,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="TextureButton" type="TextureButton" parent="Stage/BG_Right/Item"]
+[node name="TextureButton" type="TextureButton" parent="BG_Right/Item"]
 visible = false
 layout_mode = 0
 offset_left = 100.0
@@ -398,7 +397,7 @@ texture_pressed = ExtResource("32_garden_hi")
 texture_hover = ExtResource("32_garden_hi")
 script = ExtResource("2_button")
 
-[node name="TextureButton2" type="TextureButton" parent="Stage/BG_Right/Item"]
+[node name="TextureButton2" type="TextureButton" parent="BG_Right/Item"]
 visible = false
 layout_mode = 0
 offset_left = 256.0
@@ -411,7 +410,7 @@ texture_pressed = ExtResource("34_almanac_hi")
 texture_hover = ExtResource("34_almanac_hi")
 script = ExtResource("2_button")
 
-[node name="TextureButton3" type="TextureButton" parent="Stage/BG_Right/Item"]
+[node name="TextureButton3" type="TextureButton" parent="BG_Right/Item"]
 visible = false
 layout_mode = 0
 offset_left = 334.0
@@ -424,7 +423,7 @@ texture_pressed = ExtResource("36_store_hi")
 texture_hover = ExtResource("36_store_hi")
 script = ExtResource("2_button")
 
-[node name="Leaf" type="Control" parent="Stage/BG_Right"]
+[node name="Leaf" type="Control" parent="BG_Right"]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
@@ -436,7 +435,7 @@ offset_bottom = -1.0
 grow_vertical = 0
 mouse_filter = 2
 
-[node name="TextureRect6" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect6" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 8.0
 offset_top = 9.0
@@ -445,7 +444,7 @@ offset_bottom = 71.0
 mouse_filter = 2
 texture = ExtResource("38_leaves")
 
-[node name="TextureRect" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 231.0
 offset_top = 33.0
@@ -455,7 +454,7 @@ pivot_offset = Vector2(21, 36)
 mouse_filter = 2
 texture = ExtResource("39_leaf1")
 
-[node name="TextureRect2" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect2" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 211.0
 offset_top = 15.0
@@ -465,7 +464,7 @@ pivot_offset = Vector2(24, 37)
 mouse_filter = 2
 texture = ExtResource("40_leaf2")
 
-[node name="TextureRect3" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect3" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 155.0
 offset_top = 11.0
@@ -475,7 +474,7 @@ pivot_offset = Vector2(31, 58)
 mouse_filter = 2
 texture = ExtResource("41_leaf3")
 
-[node name="TextureRect4" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect4" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 81.0
 offset_top = 24.0
@@ -485,7 +484,7 @@ pivot_offset = Vector2(28, 41)
 mouse_filter = 2
 texture = ExtResource("42_leaf4")
 
-[node name="TextureRect5" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect5" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 32.0
 offset_top = 32.0
@@ -495,7 +494,7 @@ pivot_offset = Vector2(8, 36)
 mouse_filter = 2
 texture = ExtResource("43_leaf5")
 
-[node name="TextureRect7" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect7" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 128.0
 offset_top = 31.0
@@ -505,7 +504,7 @@ pivot_offset = Vector2(20, 40)
 mouse_filter = 2
 texture = ExtResource("39_leaf1")
 
-[node name="TextureRect8" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect8" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 14.0
 offset_top = 31.0
@@ -515,7 +514,7 @@ pivot_offset = Vector2(23, 37)
 mouse_filter = 2
 texture = ExtResource("40_leaf2")
 
-[node name="TextureRect9" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect9" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 51.0
 offset_top = 8.0
@@ -525,7 +524,7 @@ pivot_offset = Vector2(28, 63)
 mouse_filter = 2
 texture = ExtResource("41_leaf3")
 
-[node name="TextureRect10" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect10" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 195.0
 offset_top = 28.0
@@ -535,7 +534,7 @@ pivot_offset = Vector2(33, 44)
 mouse_filter = 2
 texture = ExtResource("42_leaf4")
 
-[node name="TextureRect11" type="TextureRect" parent="Stage/BG_Right/Leaf"]
+[node name="TextureRect11" type="TextureRect" parent="BG_Right/Leaf"]
 layout_mode = 0
 offset_left = 188.0
 offset_top = 37.0
@@ -545,21 +544,21 @@ pivot_offset = Vector2(12, 39)
 mouse_filter = 2
 texture = ExtResource("43_leaf5")
 
-[node name="WoodSign" type="Control" parent="Stage"]
+[node name="WoodSign" type="Control" parent="."]
 layout_mode = 0
-offset_left = 156.0
+offset_left = 23.0
 offset_top = -8.0
-offset_right = 460.0
+offset_right = 327.0
 offset_bottom = 241.0
 
-[node name="TextureRect" type="TextureRect" parent="Stage/WoodSign"]
+[node name="TextureRect" type="TextureRect" parent="WoodSign"]
 layout_mode = 0
 offset_right = 293.0
 offset_bottom = 150.0
 mouse_filter = 2
 texture = ExtResource("37_woodsign")
 
-[node name="Label" type="Label" parent="Stage/WoodSign/TextureRect"]
+[node name="Label" type="Label" parent="WoodSign/TextureRect"]
 layout_mode = 0
 offset_left = 190.0
 offset_top = 73.0
@@ -571,7 +570,7 @@ theme_override_fonts/font = ExtResource("44_font")
 theme_override_font_sizes/font_size = 18
 vertical_alignment = 1
 
-[node name="MessageBox" type="Control" parent="Stage"]
+[node name="MessageBox" type="Control" parent="."]
 visible = false
 layout_mode = 1
 anchors_preset = 15
@@ -580,7 +579,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="Dim" type="ColorRect" parent="Stage/MessageBox"]
+[node name="Dim" type="ColorRect" parent="MessageBox"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -589,7 +588,7 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0, 0, 0, 0.35)
 
-[node name="Frame" type="TextureRect" parent="Stage/MessageBox"]
+[node name="Frame" type="TextureRect" parent="MessageBox"]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -602,7 +601,7 @@ offset_right = 161.5
 offset_bottom = 155.0
 texture = ExtResource("45_dialog")
 
-[node name="Body" type="Label" parent="Stage/MessageBox/Frame"]
+[node name="Body" type="Label" parent="MessageBox/Frame"]
 layout_mode = 0
 offset_left = 34.0
 offset_top = 62.0
@@ -616,7 +615,7 @@ horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="Ok" type="TextureButton" parent="Stage/MessageBox/Frame"]
+[node name="Ok" type="TextureButton" parent="MessageBox/Frame"]
 layout_mode = 0
 offset_left = 101.0
 offset_top = 258.0
@@ -626,7 +625,7 @@ texture_normal = ExtResource("46_button_bg")
 texture_pressed = ExtResource("46_button_bg")
 texture_hover = ExtResource("46_button_bg")
 
-[node name="Label" type="Label" parent="Stage/MessageBox/Frame/Ok"]
+[node name="Label" type="Label" parent="MessageBox/Frame/Ok"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -641,7 +640,7 @@ text = "确定"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="Yes" type="TextureButton" parent="Stage/MessageBox/Frame"]
+[node name="Yes" type="TextureButton" parent="MessageBox/Frame"]
 visible = false
 layout_mode = 0
 offset_left = 20.0
@@ -652,7 +651,7 @@ texture_normal = ExtResource("46_button_bg")
 texture_pressed = ExtResource("46_button_bg")
 texture_hover = ExtResource("46_button_bg")
 
-[node name="Label" type="Label" parent="Stage/MessageBox/Frame/Yes"]
+[node name="Label" type="Label" parent="MessageBox/Frame/Yes"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -667,7 +666,7 @@ text = "是"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="No" type="TextureButton" parent="Stage/MessageBox/Frame"]
+[node name="No" type="TextureButton" parent="MessageBox/Frame"]
 visible = false
 layout_mode = 0
 offset_left = 182.0
@@ -678,7 +677,7 @@ texture_normal = ExtResource("46_button_bg")
 texture_pressed = ExtResource("46_button_bg")
 texture_hover = ExtResource("46_button_bg")
 
-[node name="Label" type="Label" parent="Stage/MessageBox/Frame/No"]
+[node name="Label" type="Label" parent="MessageBox/Frame/No"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0

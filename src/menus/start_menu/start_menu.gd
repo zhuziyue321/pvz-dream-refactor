@@ -9,8 +9,9 @@ extends Control
 ## 叶子改成小幅正弦摆动；差异记在 `docs/备忘.md`。
 ##
 ## 画面基准：16:9 的 1066x600（`canvas_items` + `keep_height`，窗口比例 16:9~4:3 任意）。
-## 三块背景 / 云 / 木牌都在居中固定的 `Stage`（1066x600）里，窄窗口左右对称裁掉，
-## 所以画布内坐标按 1066 写死；`Backdrop` 是窗口比 16:9 还宽时的黑底兜底。
+## 左树 / 右墓碑板锚在**屏幕左右边缘**（水平方向贴边自适应，含按钮组 / 花 / 选项），
+## 中间房子 / 云在居中固定的 `Stage`（1066x600）里，窄窗口左右对称裁掉，
+## 木牌贴屏幕左上；`Backdrop` 是窗口比 16:9 还宽时的黑底兜底。
 ##
 ## 状态：用户 / 存档 / 选关 / 商店 / 图鉴都还没移植，本场景按「全新玩家」渲染 ——
 ##   · 冒险模式是 Start Adventure 木牌，不显示关卡号
@@ -19,16 +20,17 @@ extends Control
 ## 所有入口都还没有目标场景，点击只弹提示，不切场景。
 
 #region 常量
-## 三块背景滑入后的最终坐标（原版 reanim 的末帧，已加到 16:9 基准 1066x600）
+## 三块背景滑入后的最终位置（原版 reanim 的末帧）
 ##
-## 原版坐标是 800x600 的：居中内容在 16:9 画布上统一右移 (1066-800)/2 = 133，
-## 于是 4:3 窗口居中裁掉两侧各 133 后，与原来的 800x600 画面完全一致。
+## 左树 / 右墓碑板**贴屏幕左右边缘**（.tscn 里锚左下 / 右下），宽度怎么变都贴边，
+## 所以这里只记滑入终点的 y；中间房子在居中画布 `Stage` 里，坐标按 1066x600
+## （原版 800x600 的中心内容 +133，4:3 裁掉两侧后与原来一致）。
 const STAGE_W := 1066.0
 const STAGE_H := 600.0
-const BG_RIGHT_HOME := Vector2(204.0, 41.0)
-const BG_LEFT_HOME := Vector2(133.0, -80.0)
+const BG_RIGHT_HOME_Y := 41.0
+const BG_LEFT_HOME_Y := -80.0
 const BG_CENTER_HOME := Vector2(213.0, 250.0)
-const WOOD_SIGN_HOME := Vector2(156.0, -8.0)
+const WOOD_SIGN_HOME := Vector2(23.0, -8.0)
 ## 背景滑入耗时；木牌在背景到位后再落下来（原版 anim_open 的时序，单位秒）
 const SLIDE_TIME := 0.5
 const SIGN_DROP_TIME := 0.43
@@ -37,18 +39,18 @@ const SIGN_BOUNCE_TIME := 0.13
 ## 未解锁的模式按钮 → 解锁提示（门槛取自原版：迷你游戏 3-2 / 解谜 4-6 / 生存 5-10）
 ## 换行是手写的：Godot 的自动换行按字符断行，中文会在词中间劈开（"迷你游/戏"）。
 const MODE_UNLOCK_TIP := {
-	"Stage/BG_Right/Menu/Button2": "通关冒险模式 3-2 后\n才能进入迷你游戏",
-	"Stage/BG_Right/Menu/Button3": "通关冒险模式 4-6 后\n才能进入解谜模式",
-	"Stage/BG_Right/Menu/Button4": "通关冒险模式 5-10 后\n才能进入生存模式",
+	"BG_Right/Menu/Button2": "通关冒险模式 3-2 后\n才能进入迷你游戏",
+	"BG_Right/Menu/Button3": "通关冒险模式 4-6 后\n才能进入解谜模式",
+	"BG_Right/Menu/Button4": "通关冒险模式 5-10 后\n才能进入生存模式",
 }
 ## 未获得的道具入口（花园 5-4 / 图鉴 2-4 / 商店 3-4）：没解锁就整块隐藏
 const ITEM_BUTTON_PATHS: Array[String] = [
-	"Stage/BG_Right/Item/TextureButton",
-	"Stage/BG_Right/Item/TextureButton2",
-	"Stage/BG_Right/Item/TextureButton3",
+	"BG_Right/Item/TextureButton",
+	"BG_Right/Item/TextureButton2",
+	"BG_Right/Item/TextureButton3",
 ]
-const LEVEL_TEXT_PATH := "Stage/BG_Right/Menu/Button1/LevelText"
-const PLAYER_NAME_PATH := "Stage/WoodSign/TextureRect/Label"
+const LEVEL_TEXT_PATH := "BG_Right/Menu/Button1/LevelText"
+const PLAYER_NAME_PATH := "WoodSign/TextureRect/Label"
 
 ## 未解锁模式按钮的灰度（原版 `SetColor(Color(128,128,128))`）
 const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
@@ -71,20 +73,20 @@ const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
 #region 节点
 ## 16:9 固定画布：窗口比例变窄时左右对称裁掉，画布内的坐标永远按 1066x600 算
 @onready var _stage: Control = $Stage
-@onready var _bg_right: TextureRect = $Stage/BG_Right
-@onready var _bg_left: TextureRect = $Stage/BG_Left
+@onready var _bg_right: TextureRect = $BG_Right
+@onready var _bg_left: TextureRect = $BG_Left
 @onready var _bg_center: TextureRect = $Stage/BG_Center
 @onready var _cloud_layer: Control = $Stage/Cloud
-@onready var _wood_sign: Control = $Stage/WoodSign
-@onready var _wood_sign_board: TextureRect = $Stage/WoodSign/TextureRect
-@onready var _flower_group: Control = $Stage/BG_Right/Flower
-@onready var _leaf_group: Control = $Stage/BG_Right/Leaf
+@onready var _wood_sign: Control = $WoodSign
+@onready var _wood_sign_board: TextureRect = $WoodSign/TextureRect
+@onready var _flower_group: Control = $BG_Right/Flower
+@onready var _leaf_group: Control = $BG_Right/Leaf
 
-@onready var _message_box: Control = $Stage/MessageBox
-@onready var _message_label: Label = $Stage/MessageBox/Frame/Body
-@onready var _message_ok: TextureButton = $Stage/MessageBox/Frame/Ok
-@onready var _message_yes: TextureButton = $Stage/MessageBox/Frame/Yes
-@onready var _message_no: TextureButton = $Stage/MessageBox/Frame/No
+@onready var _message_box: Control = $MessageBox
+@onready var _message_label: Label = $MessageBox/Frame/Body
+@onready var _message_ok: TextureButton = $MessageBox/Frame/Ok
+@onready var _message_yes: TextureButton = $MessageBox/Frame/Yes
+@onready var _message_no: TextureButton = $MessageBox/Frame/No
 #endregion
 
 ## 当前弹窗「是」按钮要做的事（普通提示时为空）
@@ -142,15 +144,16 @@ func _is_mode_unlocked(_button_path: String) -> bool:
 #region 入场动画
 ## 开场：三块背景从屏幕下沿滑上来，木牌随后从上方砸下来并弹一下（原版 anim_open）
 func _play_open_animation() -> void:
-	_bg_right.position = Vector2(BG_RIGHT_HOME.x, _screen_height())
-	_bg_left.position = BG_LEFT_HOME + Vector2(0.0, 80.0)
+	## 左树 / 右墓碑板的 x 由锚点负责贴边，这里只动 y（"position:y" 不会碰 x 的锚点值）
+	_bg_right.position.y = _screen_height()
+	_bg_left.position.y = BG_LEFT_HOME_Y + 80.0
 	_bg_center.position = BG_CENTER_HOME + Vector2(0.0, 60.0)
 	# 木牌先藏在屏幕上沿外，等三块背景到位再落下来
 	_wood_sign.position = Vector2(WOOD_SIGN_HOME.x, WOOD_SIGN_HOME.y - 173.0)
 
 	var tween := create_tween().set_parallel(true)
-	tween.tween_property(_bg_right, "position", BG_RIGHT_HOME, SLIDE_TIME)
-	tween.tween_property(_bg_left, "position", BG_LEFT_HOME, SLIDE_TIME)
+	tween.tween_property(_bg_right, "position:y", BG_RIGHT_HOME_Y, SLIDE_TIME)
+	tween.tween_property(_bg_left, "position:y", BG_LEFT_HOME_Y, SLIDE_TIME)
 	tween.tween_property(_bg_center, "position", BG_CENTER_HOME, SLIDE_TIME)
 	tween.tween_property(_wood_sign, "position", WOOD_SIGN_HOME, SIGN_DROP_TIME).set_delay(SLIDE_TIME)
 	tween.tween_property(_wood_sign_board, "position", Vector2(0.0, -7.0), SIGN_BOUNCE_TIME) \
@@ -203,12 +206,12 @@ func _sway_leaf(leaf: TextureRect) -> void:
 
 #region 按钮接线
 func _wire_buttons() -> void:
-	_wire_menu_button("Stage/BG_Right/Menu/Button1", _on_adventure_pressed)
+	_wire_menu_button("BG_Right/Menu/Button1", _on_adventure_pressed)
 	for path: Variant in MODE_UNLOCK_TIP.keys():
 		_wire_menu_button(String(path), _on_mode_pressed.bind(String(path)))
-	_wire_menu_button("Stage/BG_Right/Option/TextureButton", _on_options_pressed)
-	_wire_menu_button("Stage/BG_Right/Option/TextureButton2", _on_help_pressed)
-	_wire_menu_button("Stage/BG_Right/Option/TextureButton3", _on_quit_pressed)
+	_wire_menu_button("BG_Right/Option/TextureButton", _on_options_pressed)
+	_wire_menu_button("BG_Right/Option/TextureButton2", _on_help_pressed)
+	_wire_menu_button("BG_Right/Option/TextureButton3", _on_quit_pressed)
 	for path: String in ITEM_BUTTON_PATHS:
 		_wire_menu_button(path, _on_item_pressed.bind(path))
 
