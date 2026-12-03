@@ -51,6 +51,13 @@ class_name TitleScreen
 ## ★ 加载完成后**必须由玩家点击按钮**才进主菜单（原版 mLoadingThreadComplete 之后
 ##   等 ButtonDepress / MouseDown）。只有探针 / 无头跑批那几种场合跳过整段界面
 ##   （见 `_should_skip_animation()`），否则每一次 wait_scene("start_menu") 都会被卡住。
+##
+## ★ 画面基准是 16:9 的 1066x600（`project.godot` 用 `canvas_items` + `keep_height`）：
+##   窗口比例 16:9~4:3 任意，`Stage` 是居中固定的 1066x600 画布，窄窗口时左右对称裁掉，
+##   所以画布里所有坐标都按 1066x600 写死（BAR_X / SPROUT_ORIGIN 已从原版 800 换到 1066）。
+##   `Black` 与 `Stage` 之外只有全屏黑底，窗口比 16:9 还宽时露黑。
+##   背景 titlescreen.jpg 仍是原版 800x600，缺左右各 133px；当前用 `KEEP_ASPECT_COVERED`
+##   放大 1.33 倍铺满并裁掉上下各 100px，换成 1066x600 扩图后把 `Bg.stretch_mode` 改回 5 即可 1:1。
 
 
 enum E_State {
@@ -72,10 +79,11 @@ const TICK := 0.01
 ## 进入 TITLESTATE_SCREEN 时的 counter（原版 mTitleStateDuration = 100）
 const COUNTER_START := 100
 
-## 加载条（原版 mTotalBarWidth / 800x600 下的实测坐标）
+## 加载条（原版 mTotalBarWidth / 16:9 基准 1066x600 下的居中坐标）
 const TOTAL_BAR_WIDTH := 314.0
-## 草条左端：原版 mStartButton->mX = (mWidth - IMAGE_LOADBAR_DIRT->mWidth) / 2 = (800 - 321) / 2
-const BAR_X := 239.0
+## 草条左端：原版 mStartButton->mX = (mWidth - IMAGE_LOADBAR_DIRT->mWidth) / 2
+## 基准从原版 800 扩到 16:9 的 1066 后 = (1066 - 321) / 2，居中位置随画布加宽
+const BAR_X := 372.5
 ## 草条相对按钮的 y 偏移：原版 aGrassY = mStartButton->mY - 17
 const BAR_OFFSET_Y := -17.0
 ## dirt 相对草条的 y 偏移：原版 DrawImage(IMAGE_LOADBAR_DIRT, aGrassX, aGrassY + 18)
@@ -99,7 +107,8 @@ const TRIGGER_RATIOS: Array[float] = [0.11, 0.32, 0.54, 0.72, 0.91]
 ## 最后一个触发点换成僵尸头（原版 i == 4）
 const ZOMBIE_HEAD_TRIGGER := 4
 ## 冒芽原点：原版 aPosX = 触发点像素 + 225，aPosY = 511
-const SPROUT_ORIGIN := Vector2(225.0, 511.0)
+## 225 是原版 800 画面里「条起点 239 − 14」，换成 16:9 基准后同样取「BAR_X − 14」
+const SPROUT_ORIGIN := Vector2(BAR_X - 14.0, 511.0)
 
 ## 加载条速度模型（原版 TitleScreen::Update）：每 tick 累加 mBarVel，
 ## 由「EASE_IN(进度) 对应宽度 − 当前宽度」修正加速度，再夹在 [minVel, maxVel]
@@ -144,14 +153,14 @@ const SFX_CLICK_PATH := "res://pak/sounds/buttonclick.ogg"
 const FRAME_TIME := 1.0 / LoadBarReanimData.FRAME_RATE
 
 @onready var _black: ColorRect = $Black
-@onready var _bg: TextureRect = $Bg
-@onready var _logo: TextureRect = $Logo
-@onready var _load_bar: Control = $LoadBar
-@onready var _dirt: TextureRect = $LoadBar/Dirt
-@onready var _grass: Sprite2D = $LoadBar/Grass
-@onready var _sod_roll: Sprite2D = $LoadBar/SodRollCap
-@onready var _sprouts: Node2D = $Sprouts
-@onready var _status: Button = $Status
+@onready var _bg: TextureRect = $Stage/Bg
+@onready var _logo: TextureRect = $Stage/Logo
+@onready var _load_bar: Control = $Stage/LoadBar
+@onready var _dirt: TextureRect = $Stage/LoadBar/Dirt
+@onready var _grass: Sprite2D = $Stage/LoadBar/Grass
+@onready var _sod_roll: Sprite2D = $Stage/LoadBar/SodRollCap
+@onready var _sprouts: Node2D = $Stage/Sprouts
+@onready var _status: Button = $Stage/Status
 
 var _state: E_State = E_State.WaitFirstDraw
 var _finished := false

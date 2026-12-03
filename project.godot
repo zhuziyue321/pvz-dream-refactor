@@ -28,10 +28,10 @@ file_logging/enable_file_logging=true
 
 [display]
 
-window/size/viewport_width=800
+window/size/viewport_width=1066
 window/size/viewport_height=600
 window/stretch/mode="canvas_items"
-window/stretch/aspect="expand"
+window/stretch/aspect="keep_height"
 
 [physics]
 

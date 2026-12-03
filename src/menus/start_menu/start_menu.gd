@@ -8,6 +8,10 @@ extends Control
 ## 云和叶子在原版里是逐帧 reanim：这里没有搬帧数据，云改成按各自速度横向漂（到边回卷），
 ## 叶子改成小幅正弦摆动；差异记在 `docs/备忘.md`。
 ##
+## 画面基准：16:9 的 1066x600（`canvas_items` + `keep_height`，窗口比例 16:9~4:3 任意）。
+## 三块背景 / 云 / 木牌都在居中固定的 `Stage`（1066x600）里，窄窗口左右对称裁掉，
+## 所以画布内坐标按 1066 写死；`Backdrop` 是窗口比 16:9 还宽时的黑底兜底。
+##
 ## 状态：用户 / 存档 / 选关 / 商店 / 图鉴都还没移植，本场景按「全新玩家」渲染 ——
 ##   · 冒险模式是 Start Adventure 木牌，不显示关卡号
 ##   · 迷你游戏 / 解谜 / 生存 未解锁 → 置灰，点击给解锁提示
@@ -15,11 +19,16 @@ extends Control
 ## 所有入口都还没有目标场景，点击只弹提示，不切场景。
 
 #region 常量
-## 三块背景滑入后的最终坐标（原版 reanim 的末帧）
-const BG_RIGHT_HOME := Vector2(71.0, 41.0)
-const BG_LEFT_HOME := Vector2(0.0, -80.0)
-const BG_CENTER_HOME := Vector2(80.0, 250.0)
-const WOOD_SIGN_HOME := Vector2(23.0, -8.0)
+## 三块背景滑入后的最终坐标（原版 reanim 的末帧，已加到 16:9 基准 1066x600）
+##
+## 原版坐标是 800x600 的：居中内容在 16:9 画布上统一右移 (1066-800)/2 = 133，
+## 于是 4:3 窗口居中裁掉两侧各 133 后，与原来的 800x600 画面完全一致。
+const STAGE_W := 1066.0
+const STAGE_H := 600.0
+const BG_RIGHT_HOME := Vector2(204.0, 41.0)
+const BG_LEFT_HOME := Vector2(133.0, -80.0)
+const BG_CENTER_HOME := Vector2(213.0, 250.0)
+const WOOD_SIGN_HOME := Vector2(156.0, -8.0)
 ## 背景滑入耗时；木牌在背景到位后再落下来（原版 anim_open 的时序，单位秒）
 const SLIDE_TIME := 0.5
 const SIGN_DROP_TIME := 0.43
@@ -28,18 +37,18 @@ const SIGN_BOUNCE_TIME := 0.13
 ## 未解锁的模式按钮 → 解锁提示（门槛取自原版：迷你游戏 3-2 / 解谜 4-6 / 生存 5-10）
 ## 换行是手写的：Godot 的自动换行按字符断行，中文会在词中间劈开（"迷你游/戏"）。
 const MODE_UNLOCK_TIP := {
-	"BG_Right/Menu/Button2": "通关冒险模式 3-2 后\n才能进入迷你游戏",
-	"BG_Right/Menu/Button3": "通关冒险模式 4-6 后\n才能进入解谜模式",
-	"BG_Right/Menu/Button4": "通关冒险模式 5-10 后\n才能进入生存模式",
+	"Stage/BG_Right/Menu/Button2": "通关冒险模式 3-2 后\n才能进入迷你游戏",
+	"Stage/BG_Right/Menu/Button3": "通关冒险模式 4-6 后\n才能进入解谜模式",
+	"Stage/BG_Right/Menu/Button4": "通关冒险模式 5-10 后\n才能进入生存模式",
 }
 ## 未获得的道具入口（花园 5-4 / 图鉴 2-4 / 商店 3-4）：没解锁就整块隐藏
 const ITEM_BUTTON_PATHS: Array[String] = [
-	"BG_Right/Item/TextureButton",
-	"BG_Right/Item/TextureButton2",
-	"BG_Right/Item/TextureButton3",
+	"Stage/BG_Right/Item/TextureButton",
+	"Stage/BG_Right/Item/TextureButton2",
+	"Stage/BG_Right/Item/TextureButton3",
 ]
-const LEVEL_TEXT_PATH := "BG_Right/Menu/Button1/LevelText"
-const PLAYER_NAME_PATH := "WoodSign/TextureRect/Label"
+const LEVEL_TEXT_PATH := "Stage/BG_Right/Menu/Button1/LevelText"
+const PLAYER_NAME_PATH := "Stage/WoodSign/TextureRect/Label"
 
 ## 未解锁模式按钮的灰度（原版 `SetColor(Color(128,128,128))`）
 const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
@@ -60,20 +69,22 @@ const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
 #endregion
 
 #region 节点
-@onready var _bg_right: TextureRect = $BG_Right
-@onready var _bg_left: TextureRect = $BG_Left
-@onready var _bg_center: TextureRect = $BG_Center
-@onready var _cloud_layer: Control = $Cloud
-@onready var _wood_sign: Control = $WoodSign
-@onready var _wood_sign_board: TextureRect = $WoodSign/TextureRect
-@onready var _flower_group: Control = $BG_Right/Flower
-@onready var _leaf_group: Control = $BG_Right/Leaf
+## 16:9 固定画布：窗口比例变窄时左右对称裁掉，画布内的坐标永远按 1066x600 算
+@onready var _stage: Control = $Stage
+@onready var _bg_right: TextureRect = $Stage/BG_Right
+@onready var _bg_left: TextureRect = $Stage/BG_Left
+@onready var _bg_center: TextureRect = $Stage/BG_Center
+@onready var _cloud_layer: Control = $Stage/Cloud
+@onready var _wood_sign: Control = $Stage/WoodSign
+@onready var _wood_sign_board: TextureRect = $Stage/WoodSign/TextureRect
+@onready var _flower_group: Control = $Stage/BG_Right/Flower
+@onready var _leaf_group: Control = $Stage/BG_Right/Leaf
 
-@onready var _message_box: Control = $MessageBox
-@onready var _message_label: Label = $MessageBox/Frame/Body
-@onready var _message_ok: TextureButton = $MessageBox/Frame/Ok
-@onready var _message_yes: TextureButton = $MessageBox/Frame/Yes
-@onready var _message_no: TextureButton = $MessageBox/Frame/No
+@onready var _message_box: Control = $Stage/MessageBox
+@onready var _message_label: Label = $Stage/MessageBox/Frame/Body
+@onready var _message_ok: TextureButton = $Stage/MessageBox/Frame/Ok
+@onready var _message_yes: TextureButton = $Stage/MessageBox/Frame/Yes
+@onready var _message_no: TextureButton = $Stage/MessageBox/Frame/No
 #endregion
 
 ## 当前弹窗「是」按钮要做的事（普通提示时为空）
@@ -148,11 +159,11 @@ func _play_open_animation() -> void:
 		.set_delay(SLIDE_TIME + SIGN_DROP_TIME + SIGN_BOUNCE_TIME)
 
 
-## 一屏高（原版 `mApp->mHeight` = 600）：窗口拉伸时跟着变，_ready 里取不到就回落到项目设置
+## 画布高（原版 `mApp->mHeight` = 600）：Stage 固定 1066x600，取不到就回落到常量
 func _screen_height() -> float:
-	if size.y > 0.0:
-		return size.y
-	return float(ProjectSettings.get_setting("display/window/size/viewport_height", 600))
+	if _stage.size.y > 0.0:
+		return _stage.size.y
+	return STAGE_H
 
 
 ## 云：各自按固定速度往左漂，漂出左边界就从右边界外回卷
@@ -163,11 +174,12 @@ func _collect_clouds() -> void:
 
 
 func _drift_clouds(delta: float) -> void:
+	var stage_w := _stage.size.x if _stage.size.x > 0.0 else STAGE_W
 	for i in _clouds.size():
 		var cloud := _clouds[i]
 		cloud.position.x -= CLOUD_SPEEDS[i % CLOUD_SPEEDS.size()] * delta
 		if cloud.position.x + cloud.size.x < 0.0:
-			cloud.position.x = size.x
+			cloud.position.x = stage_w
 
 
 ## 叶子：每片绕自己的 pivot 小幅摆动（原版是 anim_grass 的 reanim，这里用正弦近似）
@@ -191,12 +203,12 @@ func _sway_leaf(leaf: TextureRect) -> void:
 
 #region 按钮接线
 func _wire_buttons() -> void:
-	_wire_menu_button("BG_Right/Menu/Button1", _on_adventure_pressed)
+	_wire_menu_button("Stage/BG_Right/Menu/Button1", _on_adventure_pressed)
 	for path: Variant in MODE_UNLOCK_TIP.keys():
 		_wire_menu_button(String(path), _on_mode_pressed.bind(String(path)))
-	_wire_menu_button("BG_Right/Option/TextureButton", _on_options_pressed)
-	_wire_menu_button("BG_Right/Option/TextureButton2", _on_help_pressed)
-	_wire_menu_button("BG_Right/Option/TextureButton3", _on_quit_pressed)
+	_wire_menu_button("Stage/BG_Right/Option/TextureButton", _on_options_pressed)
+	_wire_menu_button("Stage/BG_Right/Option/TextureButton2", _on_help_pressed)
+	_wire_menu_button("Stage/BG_Right/Option/TextureButton3", _on_quit_pressed)
 	for path: String in ITEM_BUTTON_PATHS:
 		_wire_menu_button(path, _on_item_pressed.bind(path))
 
