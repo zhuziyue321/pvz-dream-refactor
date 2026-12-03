@@ -1,0 +1,53 @@
+<!-- AGENT-DOC: index -->
+# AGENTS.md —— AI Agent 入口
+
+> 读到这里就够了：§2 是红线，其余按需去 `docs/`。
+
+## 1. 项目速览
+
+| 项 | 值 |
+| -- | -- |
+| 项目 | 从 `../Dream` 移植的 Godot 版《植物大战僵尸》同人基座 |
+| 引擎 / 语言 | Godot 4.7 / GDScript（版本口径以 `project.godot` 的 `config/features` 为准） |
+| 定位 | 表现对齐原版 C++ 实现 `../re-plants-vs-zombies-main`；`../Dream` 只作 GDScript 参考 |
+| 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 注册表 / 生命周期钩子），设计未定稿 |
+| 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单占位 |
+| autoload | `Log` `GlobalUtils` `SoundManager` `ModLoader` |
+| 顶层排布 | `src/`（代码 + 场景）、`pak/`（原版素材）、`assets/`（自制素材）、`test/`（门禁）、`docs/` |
+| 主场景 | `res://src/menus/title_screen/title_screen.tscn` → `res://src/menus/start_menu/start_menu.tscn` |
+
+## 2. 代码红线（违反即打回）
+
+1. 资源一律 `res://` 绝对路径。
+2. 日志一律 `Log.*`，禁止裸 `print()` / `printerr()`（`logger.gd` 内部除外）。
+3. 代码取资源走 `AssetRegistry`，不写裸 `load()`；`.tscn` 的 `ext_resource` 不受限。
+4. 场景切换走 `GlobalUtils.change_scene()`，不直接 `change_scene_to_file()`。
+5. 模组能力走 `ModLoader`，业务代码不扫模组目录。
+6. 数据驱动 + 组件化：角色 = base 场景 + 组件，状态在组件、宿主只转发不复制。
+7. 一关专属机制留在关卡脚本，复用 ≥2~3 关才上浮。
+8. 交付前跑编译门禁：`powershell -ExecutionPolicy Bypass -File test/check_scripts.ps1`，`result=PASS` 即算过。
+9. 表现以 `../re-plants-vs-zombies-main` 为准，差异写进注释或 `docs/备忘.md`。
+
+> 完整表述、例外与落位见 `docs/规范.md`；这里不重复。
+
+## 3. 文档
+
+- `docs/README.md` —— 索引，先看它
+- `docs/规范.md` —— 红线、落位、命名、移植、协作
+- `docs/验证.md` —— 交付前判要不要开游戏
+- `docs/架构.md` —— 分层、启动链路、模组、资源管线
+- `docs/模块/<名>.md` —— 某个模块的机制与回归清单
+- `docs/备忘.md` —— 决策 / 裁剪 / 踩坑，一行一条
+
+## 4. 改代码四步
+
+1. **读规则**：`docs/规范.md`；涉及模组 / 加载流程先看 `docs/架构.md`。
+2. **写代码**：需要原版机制细节时对照 `../Dream` 与 `../re-plants-vs-zombies-main`；新资源走 `AssetRegistry`。
+3. **门禁**：`test/check_scripts.ps1` → `result=PASS`。
+4. **记录**：有决策 / 裁剪 / 踩坑就加一行到 `docs/备忘.md`（不写也不打回）。
+
+> 一个逻辑单元一笔提交，别 `git add -A`。仓库尚未初始化 git 时忽略提交步骤。
+
+## 5. 一句话
+
+> 门禁过就交付；开游戏证明「能玩」是加分，不是义务。
