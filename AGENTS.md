@@ -11,7 +11,7 @@
 | 引擎 / 语言 | Godot 4.7 / GDScript（版本口径以 `project.godot` 的 `config/features` 为准） |
 | 定位 | 表现对齐原版 C++ 实现 `../re-plants-vs-zombies-main`；`../Dream` 只作 GDScript 参考 |
 | 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 注册表 / 生命周期钩子），设计未定稿 |
-| 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单占位 |
+| 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗） |
 | autoload | `Log` `GlobalUtils` `SoundManager` `ModLoader` |
 | 顶层排布 | `src/`（代码 + 场景）、`pak/`（原版素材）、`assets/`（自制素材）、`test/`（门禁）、`docs/` |
 | 主场景 | `res://src/menus/title_screen/title_screen.tscn` → `res://src/menus/start_menu/start_menu.tscn` |

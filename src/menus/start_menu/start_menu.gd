@@ -1,12 +1,311 @@
 extends Control
-## 主菜单占位：加载界面完成后的落点
+## 主菜单（原版 `SelectorScreen`，实现见 `Lawn/Widget/GameSelector.cpp`）
 ##
-## Dream 的 `start_menu` 依赖用户系统 / 存档 / 选关页，尚未移植；
-## 这里先只确认「加载完成 → 进入下一场景」这条链路。
+## 结构：天空底板 + 云 + 三块背景（左树 / 中房子 / 右墓碑板）+ 右侧木牌按钮 + 左上欢迎木牌。
+## 三块背景的坐标取自原版 reanim 滑入后的最终位置（对照 `../Dream/src/menus/start_menu/start_menu.tscn`），
+## 开场从屏幕下方滑上来对应原版 `anim_open`。
+##
+## 云和叶子在原版里是逐帧 reanim：这里没有搬帧数据，云改成按各自速度横向漂（到边回卷），
+## 叶子改成小幅正弦摆动；差异记在 `docs/备忘.md`。
+##
+## 状态：用户 / 存档 / 选关 / 商店 / 图鉴都还没移植，本场景按「全新玩家」渲染 ——
+##   · 冒险模式是 Start Adventure 木牌，不显示关卡号
+##   · 迷你游戏 / 解谜 / 生存 未解锁 → 置灰，点击给解锁提示
+##   · 花园 / 图鉴 / 商店 未获得 → 整块隐藏
+## 所有入口都还没有目标场景，点击只弹提示，不切场景。
 
-@onready var _status: Label = $Status
+#region 常量
+## 三块背景滑入后的最终坐标（原版 reanim 的末帧）
+const BG_RIGHT_HOME := Vector2(71.0, 41.0)
+const BG_LEFT_HOME := Vector2(0.0, -80.0)
+const BG_CENTER_HOME := Vector2(80.0, 250.0)
+const WOOD_SIGN_HOME := Vector2(23.0, -8.0)
+## 背景滑入耗时；木牌在背景到位后再落下来（原版 anim_open 的时序，单位秒）
+const SLIDE_TIME := 0.5
+const SIGN_DROP_TIME := 0.43
+const SIGN_BOUNCE_TIME := 0.13
+
+## 未解锁的模式按钮 → 解锁提示（门槛取自原版：迷你游戏 3-2 / 解谜 4-6 / 生存 5-10）
+## 换行是手写的：Godot 的自动换行按字符断行，中文会在词中间劈开（"迷你游/戏"）。
+const MODE_UNLOCK_TIP := {
+	"BG_Right/Menu/Button2": "通关冒险模式 3-2 后\n才能进入迷你游戏",
+	"BG_Right/Menu/Button3": "通关冒险模式 4-6 后\n才能进入解谜模式",
+	"BG_Right/Menu/Button4": "通关冒险模式 5-10 后\n才能进入生存模式",
+}
+## 未获得的道具入口（花园 5-4 / 图鉴 2-4 / 商店 3-4）：没解锁就整块隐藏
+const ITEM_BUTTON_PATHS: Array[String] = [
+	"BG_Right/Item/TextureButton",
+	"BG_Right/Item/TextureButton2",
+	"BG_Right/Item/TextureButton3",
+]
+const LEVEL_TEXT_PATH := "BG_Right/Menu/Button1/LevelText"
+const PLAYER_NAME_PATH := "WoodSign/TextureRect/Label"
+
+## 未解锁模式按钮的灰度（原版 `SetColor(Color(128,128,128))`）
+const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
+
+## 用户系统未移植：木牌上的名字先用占位值。
+## 原版在 `GameSelector::Draw` 里画 `mPlayerInfo->mName + '!'`，移植用户系统后改成读当前用户。
+const PLACEHOLDER_PLAYER_NAME := "玩家"
+
+## 原版音效对应关系（`pak/sounds/` 文件名即原版资源名）
+const SFX_BLEEP := "res://pak/sounds/bleep.ogg"            ## 悬停：FOLEY_BLEEP
+const SFX_TAP := "res://pak/sounds/tap.ogg"                ## 普通按钮：SOUND_TAP
+const SFX_GRAVEBUTTON := "res://pak/sounds/gravebutton.ogg" ## 模式木牌：SOUND_GRAVEBUTTON
+const SFX_ROLL_IN := "res://pak/sounds/roll_in.ogg"        ## 开场滚动：SOUND_ROLL_IN
+const SFX_LIMBS_POP := "res://pak/sounds/limbs_pop.ogg"    ## 点花：FOLEY_LIMBS_POP
+
+## 每朵云横向漂移的速度（像素/秒），顺序与场景里 `Cloud` 下的子节点一致
+const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
+#endregion
+
+#region 节点
+@onready var _bg_right: TextureRect = $BG_Right
+@onready var _bg_left: TextureRect = $BG_Left
+@onready var _bg_center: TextureRect = $BG_Center
+@onready var _cloud_layer: Control = $Cloud
+@onready var _wood_sign: Control = $WoodSign
+@onready var _wood_sign_board: TextureRect = $WoodSign/TextureRect
+@onready var _flower_group: Control = $BG_Right/Flower
+@onready var _leaf_group: Control = $BG_Right/Leaf
+
+@onready var _message_box: Control = $MessageBox
+@onready var _message_label: Label = $MessageBox/Frame/Body
+@onready var _message_ok: TextureButton = $MessageBox/Frame/Ok
+@onready var _message_yes: TextureButton = $MessageBox/Frame/Yes
+@onready var _message_no: TextureButton = $MessageBox/Frame/No
+#endregion
+
+## 当前弹窗「是」按钮要做的事（普通提示时为空）
+var _confirm_action := Callable()
+## Cloud 下的云朵贴图（场景顺序即漂移顺序）
+var _clouds: Array[TextureRect] = []
 
 
 func _ready() -> void:
-	Log.info("主菜单（占位）：已从加载界面进入本场景")
-	_status.text = "主菜单（待移植）\n\n加载界面已完成"
+	_collect_clouds()
+	_apply_new_player_state()
+	_wire_buttons()
+	_start_leaf_sway()
+	_play_open_animation()
+	_play_sfx(SFX_ROLL_IN)
+	Log.info("主菜单：已进入（用户 / 存档 / 选关均未移植，按全新玩家渲染）")
+
+
+func _process(delta: float) -> void:
+	_drift_clouds(delta)
+
+
+#region 状态（新玩家）
+## 按「全新玩家」摆状态。等存档系统移植后，这里换成读存档：
+## 冒险模式进度决定木牌贴图与关卡号，通关进度决定三个模式是否置灰、道具入口是否显示。
+func _apply_new_player_state() -> void:
+	for path: Variant in MODE_UNLOCK_TIP.keys():
+		var button := get_node_or_null(NodePath(String(path))) as TextureButton
+		if button == null:
+			continue
+		button.modulate = LOCKED_TINT if not _is_mode_unlocked(String(path)) else Color.WHITE
+
+	# 没开打冒险模式 → 木牌用 Start Adventure 那张，关卡号整块不显示（原版 mShowStartButton）
+	var level_text := get_node_or_null(NodePath(LEVEL_TEXT_PATH)) as Control
+	if level_text != null:
+		level_text.visible = false
+
+	for path: String in ITEM_BUTTON_PATHS:
+		var item := get_node_or_null(NodePath(path)) as Control
+		if item != null:
+			item.visible = false
+
+	var name_label := get_node_or_null(NodePath(PLAYER_NAME_PATH)) as Label
+	if name_label != null:
+		name_label.text = PLACEHOLDER_PLAYER_NAME + "!"
+
+
+## 模式是否已解锁：原版看冒险模式进度（3-2 / 4-6 / 5-10）与 `mHasUnlocked*` 标记。
+## 存档未移植 → 一律未解锁。
+func _is_mode_unlocked(_button_path: String) -> bool:
+	return false
+#endregion
+
+
+#region 入场动画
+## 开场：三块背景从屏幕下沿滑上来，木牌随后从上方砸下来并弹一下（原版 anim_open）
+func _play_open_animation() -> void:
+	_bg_right.position = Vector2(BG_RIGHT_HOME.x, _screen_height())
+	_bg_left.position = BG_LEFT_HOME + Vector2(0.0, 80.0)
+	_bg_center.position = BG_CENTER_HOME + Vector2(0.0, 60.0)
+	# 木牌先藏在屏幕上沿外，等三块背景到位再落下来
+	_wood_sign.position = Vector2(WOOD_SIGN_HOME.x, WOOD_SIGN_HOME.y - 173.0)
+
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(_bg_right, "position", BG_RIGHT_HOME, SLIDE_TIME)
+	tween.tween_property(_bg_left, "position", BG_LEFT_HOME, SLIDE_TIME)
+	tween.tween_property(_bg_center, "position", BG_CENTER_HOME, SLIDE_TIME)
+	tween.tween_property(_wood_sign, "position", WOOD_SIGN_HOME, SIGN_DROP_TIME).set_delay(SLIDE_TIME)
+	tween.tween_property(_wood_sign_board, "position", Vector2(0.0, -7.0), SIGN_BOUNCE_TIME) \
+		.set_delay(SLIDE_TIME + SIGN_DROP_TIME)
+	tween.tween_property(_wood_sign_board, "position", Vector2.ZERO, SIGN_BOUNCE_TIME) \
+		.set_delay(SLIDE_TIME + SIGN_DROP_TIME + SIGN_BOUNCE_TIME)
+
+
+## 一屏高（原版 `mApp->mHeight` = 600）：窗口拉伸时跟着变，_ready 里取不到就回落到项目设置
+func _screen_height() -> float:
+	if size.y > 0.0:
+		return size.y
+	return float(ProjectSettings.get_setting("display/window/size/viewport_height", 600))
+
+
+## 云：各自按固定速度往左漂，漂出左边界就从右边界外回卷
+func _collect_clouds() -> void:
+	for child: Node in _cloud_layer.get_children():
+		if child is TextureRect:
+			_clouds.append(child as TextureRect)
+
+
+func _drift_clouds(delta: float) -> void:
+	for i in _clouds.size():
+		var cloud := _clouds[i]
+		cloud.position.x -= CLOUD_SPEEDS[i % CLOUD_SPEEDS.size()] * delta
+		if cloud.position.x + cloud.size.x < 0.0:
+			cloud.position.x = size.x
+
+
+## 叶子：每片绕自己的 pivot 小幅摆动（原版是 anim_grass 的 reanim，这里用正弦近似）
+func _start_leaf_sway() -> void:
+	for child: Node in _leaf_group.get_children():
+		if child is TextureRect and (child as TextureRect).pivot_offset != Vector2.ZERO:
+			_sway_leaf(child as TextureRect)
+
+
+func _sway_leaf(leaf: TextureRect) -> void:
+	var base_rotation := leaf.rotation
+	var amplitude := randf_range(0.02, 0.05)
+	var duration := randf_range(1.6, 3.2)
+	var tween := leaf.create_tween().set_loops()
+	tween.tween_property(leaf, "rotation", base_rotation + amplitude, duration) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(leaf, "rotation", base_rotation - amplitude, duration) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+#endregion
+
+
+#region 按钮接线
+func _wire_buttons() -> void:
+	_wire_menu_button("BG_Right/Menu/Button1", _on_adventure_pressed)
+	for path: Variant in MODE_UNLOCK_TIP.keys():
+		_wire_menu_button(String(path), _on_mode_pressed.bind(String(path)))
+	_wire_menu_button("BG_Right/Option/TextureButton", _on_options_pressed)
+	_wire_menu_button("BG_Right/Option/TextureButton2", _on_help_pressed)
+	_wire_menu_button("BG_Right/Option/TextureButton3", _on_quit_pressed)
+	for path: String in ITEM_BUTTON_PATHS:
+		_wire_menu_button(path, _on_item_pressed.bind(path))
+
+	for flower: Node in _flower_group.get_children():
+		if flower is TextureButton:
+			(flower as TextureButton).pressed.connect(_play_sfx.bind(SFX_LIMBS_POP))
+
+	_message_ok.pressed.connect(_on_message_ok_pressed)
+	_message_yes.pressed.connect(_on_message_yes_pressed)
+	_message_no.pressed.connect(_on_message_no_pressed)
+	_message_box.visible = false
+
+
+## 接一个菜单按钮：按下音效 + 悬停音效（未解锁的模式按钮悬停不响，原版 ButtonMouseEnter 同口径）
+func _wire_menu_button(path: String, action: Callable) -> void:
+	var button := get_node_or_null(NodePath(path)) as TextureButton
+	if button == null:
+		Log.warn("主菜单：找不到按钮 %s" % path)
+		return
+	button.pressed.connect(action)
+	# 未解锁的模式按钮悬停不响（原版 ButtonMouseEnter 提前 return）
+	if not MODE_UNLOCK_TIP.has(path) or _is_mode_unlocked(path):
+		button.mouse_entered.connect(_play_sfx.bind(SFX_BLEEP))
+
+
+func _play_sfx(path: String) -> void:
+	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(path))
+#endregion
+
+
+#region 入口
+## 冒险模式：原版会播僵尸手破土过场再进关；关卡系统未移植，这里只给提示
+func _on_adventure_pressed() -> void:
+	_play_sfx(SFX_GRAVEBUTTON)
+	_show_tip("冒险模式关卡尚未移植")
+
+
+func _on_mode_pressed(button_path: String) -> void:
+	_play_sfx(SFX_GRAVEBUTTON)
+	if not _is_mode_unlocked(button_path):
+		_show_tip(String(MODE_UNLOCK_TIP.get(button_path, "")))
+		return
+	_show_tip("该模式的选关界面尚未移植")
+
+
+func _on_options_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_show_tip("「选项」界面尚未移植")
+
+
+func _on_help_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_show_tip("「帮助」界面尚未移植")
+
+
+func _on_quit_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_show_confirm("你确定要退出游戏吗？", _quit_game)
+
+
+## 花园 / 图鉴 / 商店：新玩家状态下是隐藏的，这里只做兜底提示
+func _on_item_pressed(_button_path: String) -> void:
+	_play_sfx(SFX_TAP)
+	_show_tip("这个入口尚未移植")
+
+
+func _quit_game() -> void:
+	Log.info("主菜单：玩家确认退出游戏")
+	get_tree().quit()
+#endregion
+
+
+#region 提示弹窗
+## 单按钮提示
+func _show_tip(text: String) -> void:
+	_confirm_action = Callable()
+	_message_label.text = text
+	_message_ok.visible = true
+	_message_yes.visible = false
+	_message_no.visible = false
+	_message_box.visible = true
+
+
+## 双按钮确认（「是」执行 [param on_yes]）
+func _show_confirm(text: String, on_yes: Callable) -> void:
+	_confirm_action = on_yes
+	_message_label.text = text
+	_message_ok.visible = false
+	_message_yes.visible = true
+	_message_no.visible = true
+	_message_box.visible = true
+
+
+func _on_message_ok_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_message_box.visible = false
+
+
+func _on_message_yes_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_message_box.visible = false
+	var action := _confirm_action
+	_confirm_action = Callable()
+	if action.is_valid():
+		action.call()
+
+
+func _on_message_no_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_confirm_action = Callable()
+	_message_box.visible = false
+#endregion

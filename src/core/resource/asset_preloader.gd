@@ -10,12 +10,15 @@ class_name AssetPreloader
 
 ## 阶段名：标题画面音效
 const STAGE_TITLE_SFX := "标题音效"
+## 阶段名：主菜单音效
+const STAGE_START_MENU_SFX := "主菜单音效"
 
 
 ## 汇总本次启动要预热的**分阶段**路径清单：`[{ "name": String, "paths": Array[String] }]`
 static func collect_stages() -> Array[Dictionary]:
 	var stages: Array[Dictionary] = []
 	_add_stage(stages, STAGE_TITLE_SFX, _title_sfx_paths())
+	_add_stage(stages, STAGE_START_MENU_SFX, _start_menu_sfx_paths())
 	return stages
 
 
@@ -40,6 +43,17 @@ static func _title_sfx_paths() -> Array[String]:
 	paths.append("res://pak/sounds/loadingbar_flower.ogg")
 	paths.append("res://pak/sounds/loadingbar_zombie.ogg")
 	paths.append("res://pak/sounds/buttonclick.ogg")
+	return paths
+
+
+## 主菜单要用的音效：悬停 / 普通按钮 / 模式木牌 / 开场滚动 / 点花
+static func _start_menu_sfx_paths() -> Array[String]:
+	var paths: Array[String] = []
+	paths.append("res://pak/sounds/bleep.ogg")
+	paths.append("res://pak/sounds/tap.ogg")
+	paths.append("res://pak/sounds/gravebutton.ogg")
+	paths.append("res://pak/sounds/roll_in.ogg")
+	paths.append("res://pak/sounds/limbs_pop.ogg")
 	return paths
 
 
