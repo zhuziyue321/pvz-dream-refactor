@@ -8,6 +8,18 @@
 [ext_resource type="Texture2D" uid="uid://c8ef54kjao3kl" path="res://pak/reanim/SodRollCap.png" id="7_sodroll"]
 [ext_resource type="FontFile" uid="uid://dqb8lum530s2f" path="res://assets/fonts/方正少儿_GBK.ttf" id="8_font"]
 
+; 原版标题背景只有 800x600，缺 16:9 左右各 133px。中心 800 必须保持 1:1（不放大、不裁上下），
+; 所以左右先用原图边缘 133px 的镜像补上（接缝处与原图边缘像素连续）。
+; 拿到 1066x600 的 AI 扩图后：Bg 直接换成那张图（stretch_mode 保持 5 时 1:1 铺满），
+; 再删掉 BgLeftMirror / BgRightMirror 两个临时节点。
+[sub_resource type="AtlasTexture" id="AtlasTexture_bg_left"]
+atlas = ExtResource("2_titlescreen")
+region = Rect2(0, 0, 133, 600)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_bg_right"]
+atlas = ExtResource("2_titlescreen")
+region = Rect2(667, 0, 133, 600)
+
 [node name="TitleScreen" type="Control" unique_id=557778858]
 layout_mode = 3
 anchors_preset = 15
@@ -19,6 +31,7 @@ mouse_filter = 2
 script = ExtResource("1_script")
 
 [node name="Black" type="ColorRect" parent="." unique_id=1062857695]
+visible = false
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -44,17 +57,36 @@ grow_vertical = 2
 mouse_filter = 2
 
 [node name="Bg" type="TextureRect" parent="Stage" unique_id=302283419]
-visible = false
 layout_mode = 0
 offset_right = 1066.0
 offset_bottom = 600.0
 mouse_filter = 2
 texture = ExtResource("2_titlescreen")
 expand_mode = 1
-stretch_mode = 6
+stretch_mode = 5
+
+[node name="BgLeftMirror" type="TextureRect" parent="Stage/Bg" unique_id=1584012233]
+layout_mode = 0
+offset_right = 133.0
+offset_bottom = 600.0
+mouse_filter = 2
+texture = SubResource("AtlasTexture_bg_left")
+expand_mode = 1
+stretch_mode = 0
+flip_h = true
+
+[node name="BgRightMirror" type="TextureRect" parent="Stage/Bg" unique_id=1584012234]
+layout_mode = 0
+offset_left = 933.0
+offset_right = 1066.0
+offset_bottom = 600.0
+mouse_filter = 2
+texture = SubResource("AtlasTexture_bg_right")
+expand_mode = 1
+stretch_mode = 0
+flip_h = true
 
 [node name="Logo" type="TextureRect" parent="Stage" unique_id=1923324507]
-visible = false
 layout_mode = 1
 anchors_preset = -1
 anchor_left = 0.5
@@ -70,8 +102,7 @@ expand_mode = 1
 stretch_mode = 5
 
 [node name="LoadBar" type="Control" parent="Stage" unique_id=39755395]
-visible = false
-layout_mode = 0
+anchors_preset = 0
 offset_left = 372.5
 offset_top = 517.0
 offset_right = 693.5
@@ -96,13 +127,11 @@ region_enabled = true
 region_rect = Rect2(1, 0, 314, 33)
 
 [node name="SodRollCap" type="Sprite2D" parent="Stage/LoadBar" unique_id=785164076]
-visible = false
 texture = ExtResource("7_sodroll")
 
 [node name="Sprouts" type="Node2D" parent="Stage" unique_id=310495880]
 
 [node name="Status" type="Button" parent="Stage" unique_id=1711003697]
-visible = false
 layout_mode = 0
 offset_left = 372.5
 offset_top = 534.0

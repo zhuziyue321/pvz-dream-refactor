@@ -56,8 +56,9 @@ class_name TitleScreen
 ##   窗口比例 16:9~4:3 任意，`Stage` 是居中固定的 1066x600 画布，窄窗口时左右对称裁掉，
 ##   所以画布里所有坐标都按 1066x600 写死（BAR_X / SPROUT_ORIGIN 已从原版 800 换到 1066）。
 ##   `Black` 与 `Stage` 之外只有全屏黑底，窗口比 16:9 还宽时露黑。
-##   背景 titlescreen.jpg 仍是原版 800x600，缺左右各 133px；当前用 `KEEP_ASPECT_COVERED`
-##   放大 1.33 倍铺满并裁掉上下各 100px，换成 1066x600 扩图后把 `Bg.stretch_mode` 改回 5 即可 1:1。
+##   背景 titlescreen.jpg 仍是原版 800x600，缺左右各 133px。中心 800 必须 1:1（不放大、不裁上下），
+##   所以 `Bg` 用 `KEEP_ASPECT_CENTERED`，左右 133px 暂由原图边缘的镜像兜底
+##   （`BgLeftMirror` / `BgRightMirror`，接缝像素连续）；换成 1066x600 扩图后删掉这两个临时节点。
 
 
 enum E_State {
