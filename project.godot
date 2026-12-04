@@ -21,6 +21,7 @@ Log="*res://src/core/autoload/logger.gd"
 GlobalUtils="*res://src/core/autoload/global_utils.gd"
 SoundManager="*res://src/core/autoload/sound_manager.gd"
 KeyBindings="*res://src/core/autoload/key_bindings.gd"
+UserManager="*res://src/core/autoload/user_manager.gd"
 ModLoader="*res://src/core/autoload/mod_loader.gd"
 SettingsPanel="*res://src/core/autoload/settings_panel.gd"
 

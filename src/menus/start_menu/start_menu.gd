@@ -13,8 +13,9 @@ extends Control
 ## 中间房子 / 云在居中固定的 `Stage`（1066x600）里，窄窗口左右对称裁掉，
 ## 木牌贴屏幕左上；`Backdrop` 是窗口比 16:9 还宽时的黑底兜底。
 ##
-## 状态：用户 / 存档 / 选关 / 商店 / 图鉴都还没移植，本场景按「全新玩家」渲染 ——
-##   · 冒险模式是 Start Adventure 木牌，不显示关卡号
+## 状态：用户系统已接入（`UserManager` + `UserDialog`），木牌名字 / 冒险关卡号 /
+## 模式解锁 / 道具入口都按当前用户档算；存档 / 选关 / 商店 / 图鉴仍未移植 ——
+##   · 没开打冒险模式：Start Adventure 木牌，不显示关卡号
 ##   · 迷你游戏 / 解谜 / 生存 未解锁 → 置灰，点击给解锁提示
 ##   · 花园 / 图鉴 / 商店 未获得 → 整块隐藏
 ## 所有入口都还没有目标场景，点击只弹提示，不切场景。
@@ -31,6 +32,8 @@ const BG_RIGHT_HOME_Y := 41.0
 const BG_LEFT_HOME_Y := -80.0
 const BG_CENTER_HOME := Vector2(213.0, 250.0)
 const WOOD_SIGN_HOME := Vector2(23.0, -8.0)
+## 「换用户」小木牌在 WoodSign 里的本地坐标（与 .tscn 的偏移一致）
+const CHANGE_USER_HOME := Vector2(2.5, 134.8)
 ## 背景滑入耗时；木牌在背景到位后再落下来（原版 anim_open 的时序，单位秒）
 const SLIDE_TIME := 0.5
 const SIGN_DROP_TIME := 0.43
@@ -49,14 +52,18 @@ const ITEM_BUTTON_PATHS: Array[String] = [
 	"BG_Right/Item/TextureButton2",
 	"BG_Right/Item/TextureButton3",
 ]
-const LEVEL_TEXT_PATH := "BG_Right/Menu/Button1/LevelText"
-const PLAYER_NAME_PATH := "WoodSign/TextureRect/Label"
+## 冒险模式木牌的两套贴图：没开打（Start Adventure）/ 已开打（Adventure + 关卡号）
+## 原版 `GameSelector::SyncProfile` 的 `mShowStartButton` 决定用哪套。
+const ADVENTURE_TEXTURE_PATH := "res://pak/reanim/SelectorScreen_Adventure_button.png"
+const ADVENTURE_HIGHLIGHT_PATH := "res://pak/reanim/SelectorScreen_Adventure_highlight.png"
+const START_ADVENTURE_TEXTURE_PATH := "res://pak/reanim/SelectorScreen_StartAdventure_Button1.png"
+const START_ADVENTURE_HIGHLIGHT_PATH := "res://pak/reanim/SelectorScreen_StartAdventure_Highlight.png"
 
 ## 未解锁模式按钮的灰度（原版 `SetColor(Color(128,128,128))`）
 const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 
-## 用户系统未移植：木牌上的名字先用占位值。
-## 原版在 `GameSelector::Draw` 里画 `mPlayerInfo->mName + '!'`，移植用户系统后改成读当前用户。
+## 没有任何用户时（首次启动的创建面板还没关掉）木牌上的兜底名字。
+## 原版在 `GameSelector::Draw` 里画 `mPlayerInfo->mName + '!'`；有用户时一律读当前用户。
 const PLACEHOLDER_PLAYER_NAME := "玩家"
 
 ## 原版音效对应关系（`pak/sounds/` 文件名即原版资源名）
@@ -79,8 +86,16 @@ const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
 @onready var _cloud_layer: Control = $Stage/Cloud
 @onready var _wood_sign: Control = $WoodSign
 @onready var _wood_sign_board: TextureRect = $WoodSign/TextureRect
+@onready var _change_user_button: TextureButton = $WoodSign/ChangeUserButton
+@onready var _player_name_label: Label = $WoodSign/TextureRect/Label
 @onready var _flower_group: Control = $BG_Right/Flower
 @onready var _leaf_group: Control = $BG_Right/Leaf
+
+@onready var _adventure_button: TextureButton = $BG_Right/Menu/Button1
+@onready var _level_text: Control = $BG_Right/Menu/Button1/LevelText
+@onready var _level_first: Sprite2D = $BG_Right/Menu/Button1/LevelText/FirstNumber
+@onready var _level_second: Sprite2D = $BG_Right/Menu/Button1/LevelText/SecondNumber
+@onready var _level_second_low: Sprite2D = $BG_Right/Menu/Button1/LevelText/SecondNumberLow
 
 @onready var _message_box: Control = $MessageBox
 @onready var _message_label: Label = $MessageBox/Frame/Body
@@ -93,57 +108,121 @@ const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
 var _confirm_action := Callable()
 ## Cloud 下的云朵贴图（场景顺序即漂移顺序）
 var _clouds: Array[TextureRect] = []
+## 用户切换 / 新建 / 改名 / 删除面板（运行时建，常驻本场景）
+var _user_dialog: UserDialog
 
 
 func _ready() -> void:
 	_collect_clouds()
-	_apply_new_player_state()
+	_user_dialog = UserDialog.new()
+	_user_dialog.name = "UserDialog"
+	add_child(_user_dialog)
+	UserManager.current_user_changed.connect(_on_current_user_changed)
+	_apply_player_state()
 	_wire_buttons()
 	_start_leaf_sway()
-	_play_open_animation()
+	var open_tween := _play_open_animation()
 	_play_sfx(SFX_ROLL_IN)
-	Log.info("主菜单：已进入（用户 / 存档 / 选关均未移植，按全新玩家渲染）")
+	## 原版在选关界面打开后没有档案就弹「NEW USER」；headless / 探针没有观看者，
+	## 直接建面板（顺带让门禁跑到这段 UI 代码），窗口里等入场动画结束再弹。
+	if UserManager.get_current_profile() == null:
+		if DisplayServer.get_name() == "headless":
+			_user_dialog.open_create()
+		else:
+			open_tween.finished.connect(_user_dialog.open_create, CONNECT_ONE_SHOT)
+	Log.info("主菜单：已进入（用户系统已接入；存档 / 选关未移植）")
 
 
 func _process(delta: float) -> void:
 	_drift_clouds(delta)
 
 
-#region 状态（新玩家）
-## 按「全新玩家」摆状态。等存档系统移植后，这里换成读存档：
-## 冒险模式进度决定木牌贴图与关卡号，通关进度决定三个模式是否置灰、道具入口是否显示。
-func _apply_new_player_state() -> void:
+#region 状态（当前用户）
+## 按当前用户档摆主菜单状态（原版 `GameSelector::SyncProfile`）：
+## 木牌名字 / 冒险木牌与关卡号 / 三个模式是否置灰 / 花园图鉴商店入口是否显示。
+## 切换用户后 `UserManager.current_user_changed` 会再调一次。
+func _apply_player_state() -> void:
+	var profile := UserManager.get_current_profile()
+
+	_player_name_label.text = (profile.name if profile != null else PLACEHOLDER_PLAYER_NAME) + "!"
+	_apply_adventure_state(profile)
+	_apply_mode_lock_state()
+	_apply_item_lock_state(profile)
+
+
+## 冒险木牌：没开打用 Start Adventure（不显示关卡号）；开打后换成 Adventure 木牌并填本周目关卡号。
+## 关卡号的分页口径与原版一致：大关 = (level-1)/10+1，小关 = (level-1)%10+1；
+## 小关是 10 时右边要画「10」两个数字（原版 aSub == 10 的分支）。
+func _apply_adventure_state(profile: PlayerProfile) -> void:
+	var started := profile != null and profile.is_adventure_started()
+	_adventure_button.texture_normal = AssetRegistry.get_texture(
+		ADVENTURE_TEXTURE_PATH if started else START_ADVENTURE_TEXTURE_PATH)
+	var highlight := AssetRegistry.get_texture(
+		ADVENTURE_HIGHLIGHT_PATH if started else START_ADVENTURE_HIGHLIGHT_PATH)
+	_adventure_button.texture_hover = highlight
+	_adventure_button.texture_pressed = highlight
+
+	_level_text.visible = started
+	if not started:
+		return
+	var stage := profile.get_adventure_stage()
+	var sub_level := profile.get_adventure_sub_level()
+	_level_first.frame = clampi(stage, 0, 9)
+	if sub_level >= 10:
+		_level_second.frame = 1
+		_level_second_low.visible = true
+		_level_second_low.frame = 0
+	else:
+		_level_second.frame = sub_level
+		_level_second_low.visible = false
+
+
+## 三个模式按钮：解锁 = 原版存档里的 `mHasUnlocked*` 标记，或已通关过冒险模式
+func _apply_mode_lock_state() -> void:
 	for path: Variant in MODE_UNLOCK_TIP.keys():
 		var button := get_node_or_null(NodePath(String(path))) as TextureButton
 		if button == null:
 			continue
 		button.modulate = LOCKED_TINT if not _is_mode_unlocked(String(path)) else Color.WHITE
 
-	# 没开打冒险模式 → 木牌用 Start Adventure 那张，关卡号整块不显示（原版 mShowStartButton）
-	var level_text := get_node_or_null(NodePath(LEVEL_TEXT_PATH)) as Control
-	if level_text != null:
-		level_text.visible = false
 
-	for path: String in ITEM_BUTTON_PATHS:
-		var item := get_node_or_null(NodePath(path)) as Control
-		if item != null:
-			item.visible = false
-
-	var name_label := get_node_or_null(NodePath(PLAYER_NAME_PATH)) as Label
-	if name_label != null:
-		name_label.text = PLACEHOLDER_PLAYER_NAME + "!"
+## 花园 / 图鉴 / 商店：没拿到就整块隐藏（原版 CanShowZenGarden / CanShowAlmanac / CanShowStore）
+func _apply_item_lock_state(profile: PlayerProfile) -> void:
+	var garden := profile != null and profile.is_garden_unlocked()
+	var almanac := profile != null and profile.is_almanac_unlocked()
+	var shop := profile != null and profile.is_shop_unlocked()
+	_set_item_visible(String(ITEM_BUTTON_PATHS[0]), garden)
+	_set_item_visible(String(ITEM_BUTTON_PATHS[1]), almanac)
+	_set_item_visible(String(ITEM_BUTTON_PATHS[2]), shop)
 
 
-## 模式是否已解锁：原版看冒险模式进度（3-2 / 4-6 / 5-10）与 `mHasUnlocked*` 标记。
-## 存档未移植 → 一律未解锁。
-func _is_mode_unlocked(_button_path: String) -> bool:
+func _set_item_visible(path: String, visible_state: bool) -> void:
+	var item := get_node_or_null(NodePath(path)) as Control
+	if item != null:
+		item.visible = visible_state
+
+
+## 模式是否已解锁：原版看冒险模式进度标记（3-2 / 4-6 / 5-10 的礼物），
+## 或已经通关过冒险模式（`GameSelector::SyncProfile` 的 HasFinishedAdventure 分支）。
+func _is_mode_unlocked(button_path: String) -> bool:
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return false
+	match button_path:
+		"BG_Right/Menu/Button2":
+			return profile.is_minigames_unlocked()
+		"BG_Right/Menu/Button3":
+			return profile.is_puzzle_mode_unlocked()
+		"BG_Right/Menu/Button4":
+			return profile.is_survival_mode_unlocked()
 	return false
 #endregion
 
 
 #region 入场动画
 ## 开场：三块背景从屏幕下沿滑上来，木牌随后从上方砸下来并弹一下（原版 anim_open）
-func _play_open_animation() -> void:
+## 返回这条 Tween：首次启动要等它播完再弹「建立新用户」。
+func _play_open_animation() -> Tween:
 	## 左树 / 右墓碑板的 x 由锚点负责贴边，这里只动 y（"position:y" 不会碰 x 的锚点值）
 	_bg_right.position.y = _screen_height()
 	_bg_left.position.y = BG_LEFT_HOME_Y + 80.0
@@ -158,8 +237,13 @@ func _play_open_animation() -> void:
 	tween.tween_property(_wood_sign, "position", WOOD_SIGN_HOME, SIGN_DROP_TIME).set_delay(SLIDE_TIME)
 	tween.tween_property(_wood_sign_board, "position", Vector2(0.0, -7.0), SIGN_BOUNCE_TIME) \
 		.set_delay(SLIDE_TIME + SIGN_DROP_TIME)
+	tween.tween_property(_change_user_button, "position", CHANGE_USER_HOME + Vector2(0.0, -7.0),
+		SIGN_BOUNCE_TIME).set_delay(SLIDE_TIME + SIGN_DROP_TIME)
 	tween.tween_property(_wood_sign_board, "position", Vector2.ZERO, SIGN_BOUNCE_TIME) \
 		.set_delay(SLIDE_TIME + SIGN_DROP_TIME + SIGN_BOUNCE_TIME)
+	tween.tween_property(_change_user_button, "position", CHANGE_USER_HOME, SIGN_BOUNCE_TIME) \
+		.set_delay(SLIDE_TIME + SIGN_DROP_TIME + SIGN_BOUNCE_TIME)
+	return tween
 
 
 ## 画布高（原版 `mApp->mHeight` = 600）：Stage 固定 1066x600，取不到就回落到常量
@@ -212,6 +296,7 @@ func _wire_buttons() -> void:
 	_wire_menu_button("BG_Right/Option/TextureButton", _on_options_pressed)
 	_wire_menu_button("BG_Right/Option/TextureButton2", _on_help_pressed)
 	_wire_menu_button("BG_Right/Option/TextureButton3", _on_quit_pressed)
+	_wire_menu_button("WoodSign/ChangeUserButton", _on_change_user_pressed)
 	for path: String in ITEM_BUTTON_PATHS:
 		_wire_menu_button(path, _on_item_pressed.bind(path))
 
@@ -232,9 +317,17 @@ func _wire_menu_button(path: String, action: Callable) -> void:
 		Log.warn("主菜单：找不到按钮 %s" % path)
 		return
 	button.pressed.connect(action)
-	# 未解锁的模式按钮悬停不响（原版 ButtonMouseEnter 提前 return）
-	if not MODE_UNLOCK_TIP.has(path) or _is_mode_unlocked(path):
+	# 未解锁的模式按钮悬停不响（原版 ButtonMouseEnter 提前 return）。
+	# 模式按钮的状态会随切换用户变化，所以这里绑一个每次现判的回调，不把结果焊死在接线时。
+	if MODE_UNLOCK_TIP.has(path):
+		button.mouse_entered.connect(_on_mode_hover.bind(path))
+	else:
 		button.mouse_entered.connect(_play_sfx.bind(SFX_BLEEP))
+
+
+func _on_mode_hover(button_path: String) -> void:
+	if _is_mode_unlocked(button_path):
+		_play_sfx(SFX_BLEEP)
 
 
 func _play_sfx(path: String) -> void:
@@ -272,7 +365,18 @@ func _on_quit_pressed() -> void:
 	_show_confirm("你确定要退出游戏吗？", _quit_game)
 
 
-## 花园 / 图鉴 / 商店：新玩家状态下是隐藏的，这里只做兜底提示
+## 木牌上的「换用户」：打开用户面板（列表由面板自己按当前用户重建）
+func _on_change_user_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	_user_dialog.open_list()
+
+
+## 当前用户切换 / 改名 / 删除后重算整屏状态（原版 `GameSelector::SyncProfile`）
+func _on_current_user_changed(_user_name: String) -> void:
+	_apply_player_state()
+
+
+## 花园 / 图鉴 / 商店：未解锁时整块隐藏，这里只做兜底提示
 func _on_item_pressed(_button_path: String) -> void:
 	_play_sfx(SFX_TAP)
 	_show_tip("这个入口尚未移植")
