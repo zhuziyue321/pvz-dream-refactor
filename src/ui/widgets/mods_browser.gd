@@ -255,13 +255,7 @@ func _render_detail() -> void:
 	_detail.add_child(_wrapped(description if not description.is_empty() else "（这个模组没有写简介）",
 		description.is_empty()))
 
-	## 被跳过的原因放在这里：顶部那行只放一个词，长原因塞不下
-	var reason := ModLoader.get_skip_reason(mod_id)
-	if not reason.is_empty():
-		_detail.add_child(_wrapped("跳过原因：%s" % reason, true))
-
-	_detail.add_child(UiStyle.divider())
-
+	## 依赖接在简介后面：都是「这个模组是什么」的一部分，不再单独起一段
 	var deps := ModLoader.get_dependencies(mod_id)
 	var dependents := ModLoader.get_dependents(mod_id)
 	if not deps.is_empty():
@@ -269,8 +263,10 @@ func _render_detail() -> void:
 	if not dependents.is_empty():
 		_detail.add_child(_wrapped("被依赖：%s" % "、".join(PackedStringArray(dependents)), true))
 
-	## 常量走 `class_name`（autoload 实例上取常量不稳妥）
-	_detail.add_child(_wrapped("开关写入 %s，重启游戏后生效。" % ModLoaderClass.OVERRIDE_PATH, true))
+	## 被跳过的原因放在最后：顶部那行只放一个词，长原因塞不下
+	var reason := ModLoader.get_skip_reason(mod_id)
+	if not reason.is_empty():
+		_detail.add_child(_wrapped("跳过原因：%s" % reason, true))
 
 
 ## 顶部状态文案：只放一个短词，细节进 tooltip / 下方的跳过原因
