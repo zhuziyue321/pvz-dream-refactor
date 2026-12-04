@@ -6,8 +6,10 @@ extends VBoxContainer
 ##   · `add_section(title)`            分组标题 + 分隔线
 ##   · `add_row("名称")`               名称 + 右侧控件槽
 ##   · `add_hint("说明")`              灰色说明文字（自动换行）
-##   · `add_toggle(...)`               开关行
-##   · `add_slider(...)`               滑条 + 数值显示行
+##   · `add_toggle(...)`               开关行（bool）
+##   · `add_slider(...)`               滑条 + 数值显示行（float）
+##   · `add_option(...)`               下拉框行（枚举下标 int）
+##   · `add_text(...)`                 单行输入行（String）
 ##   · `add_gap(8)` / `add_node(x)`    空白 / 任意控件
 ##   · `add_footer_node(x)`            页脚（固定贴在页面底部，不随内容滚动）
 ##   · `set_body(x)`                   整页换成自定义布局（左右分栏这类，藏掉默认滚动列表）
@@ -128,5 +130,34 @@ func add_slider(label_text: String, min_value: float, max_value: float, step: fl
 			on_changed.call(new_value))
 	row.add_control(slider)
 	row.add_control(value_label)
+	return row
+
+
+## 选项型设置项（下拉框）；[param on_changed] 收到选中项的下标（int）
+##
+## 下标与 `items` 一一对应，文案改了下标不变；要存的是「第几项」而不是文案。
+func add_option(label_text: String, items: PackedStringArray, selected: int,
+		on_changed: Callable = Callable()) -> SettingsRow:
+	var row := add_row(label_text)
+	var option := UiStyle.make_option_button(items)
+	if option.item_count > 0:
+		option.select(clampi(selected, 0, option.item_count - 1))
+	if on_changed.is_valid():
+		option.item_selected.connect(func(index: int) -> void: on_changed.call(index))
+	row.add_control(option)
+	return row
+
+
+## 文本型设置项（单行输入框）；[param on_changed] 每次改动都来（逐字），
+## [param on_submitted] 只在回车确认时来一次（适合记日志 / 落盘，别在逐字回调里写盘）
+func add_text(label_text: String, value: String, placeholder: String = "",
+		on_changed: Callable = Callable(), on_submitted: Callable = Callable()) -> SettingsRow:
+	var row := add_row(label_text)
+	var edit := UiStyle.make_line_edit(value, placeholder)
+	if on_changed.is_valid():
+		edit.text_changed.connect(func(text: String) -> void: on_changed.call(text))
+	if on_submitted.is_valid():
+		edit.text_submitted.connect(func(text: String) -> void: on_submitted.call(text))
+	row.add_control(edit)
 	return row
 #endregion

@@ -163,7 +163,7 @@ static func make_check_box(text: String) -> CheckBox:
 	return check
 
 
-## 白字滑条（预留给后续数值型设置项）
+## 白字滑条（数值型设置项）
 static func make_slider(min_value: float, max_value: float, step: float) -> HSlider:
 	var slider := HSlider.new()
 	slider.min_value = min_value
@@ -173,4 +173,47 @@ static func make_slider(min_value: float, max_value: float, step: float) -> HSli
 	slider.custom_minimum_size = Vector2(160.0, 0.0)
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return slider
+
+
+## 白字下拉框（选项型设置项）；候选项在返回的按钮上用 `add_item()` 补也行
+##
+## 弹出列表走引擎默认主题（深色底 + 亮字），不单独覆盖：`PopupMenu` 的配色在
+## `OptionButton` 上改不动，硬套本项目样式反而会出现「暗底暗字」。
+static func make_option_button(items: PackedStringArray = PackedStringArray()) -> OptionButton:
+	var option := OptionButton.new()
+	option.focus_mode = Control.FOCUS_NONE
+	option.custom_minimum_size = Vector2(160.0, 0.0)
+	option.add_theme_font_size_override("font_size", FONT_SIZE)
+	var face := font()
+	if face != null:
+		option.add_theme_font_override("font", face)
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		option.add_theme_color_override(key, TEXT)
+	option.add_theme_stylebox_override("normal", button_box(BUTTON_BG))
+	option.add_theme_stylebox_override("hover", button_box(BUTTON_BG_HOVER))
+	option.add_theme_stylebox_override("pressed", button_box(BUTTON_BG_PRESSED))
+	option.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	for item: String in items:
+		option.add_item(item)
+	return option
+
+
+## 白字单行输入框（文本型设置项）；`placeholder` 为空就不显示占位文案
+static func make_line_edit(text: String, placeholder: String = "") -> LineEdit:
+	var edit := LineEdit.new()
+	edit.text = text
+	edit.placeholder_text = placeholder
+	edit.custom_minimum_size = Vector2(200.0, 0.0)
+	edit.add_theme_font_size_override("font_size", FONT_SIZE)
+	var face := font()
+	if face != null:
+		edit.add_theme_font_override("font", face)
+	edit.add_theme_color_override("font_color", TEXT)
+	edit.add_theme_color_override("font_placeholder_color", TEXT_MUTED)
+	edit.add_theme_color_override("font_selected_color", TEXT)
+	edit.add_theme_color_override("caret_color", TEXT)
+	edit.add_theme_color_override("selection_color", Color(1.0, 1.0, 1.0, 0.25))
+	edit.add_theme_stylebox_override("normal", box(BUTTON_BG, BUTTON_RADIUS, TAB_BORDER, 1, 8.0))
+	edit.add_theme_stylebox_override("focus", box(BUTTON_BG_HOVER, BUTTON_RADIUS, PANEL_BORDER, 1, 8.0))
+	return edit
 #endregion
