@@ -19,6 +19,8 @@ signal enabled_changed(mod_id: String)
 const LIST_WIDTH := 250.0
 ## 列表行高
 const ROW_HEIGHT := 34.0
+## 「已启用 / 已禁用」按钮宽度（三个字 + 左右内边距）
+const TOGGLE_WIDTH := 72.0
 ## 内嵌小面板：比主面板淡一点，避免和面板边框打架
 const BOX_BG := Color(0.0, 0.0, 0.0, 0.35)
 const BOX_BORDER := Color(1.0, 1.0, 1.0, 0.35)
@@ -27,11 +29,12 @@ const ROW_SELECTED := Color(1.0, 1.0, 1.0, 0.18)
 
 var _list: VBoxContainer
 var _detail: VBoxContainer
+## 列表顶部的计数（「共 N 个 · 运行中 M 个」）
 var _summary: Label
+## 待重启提示：跟计数**同一行**靠右，出现 / 消失都不改变行高，下方列表不会跳位
+var _pending: Label
 ## 当前选中的模组 id（空串 = 还没选 / 一个都没有）
 var _selected_id := ""
-## id → 左侧行里的复选框（改完同步用；`set_pressed_no_signal` 避免回环）
-var _checks: Dictionary = {}
 
 
 ## 构建界面（由 `SettingsPage.set_body()` 挂上去后调用）
@@ -65,8 +68,22 @@ func _build_list_panel() -> void:
 	column.add_theme_constant_override("separation", 8)
 	panel.add_child(column)
 
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 6)
+	column.add_child(header)
+
 	_summary = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
-	column.add_child(_summary)
+	_summary.clip_text = true
+	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_summary)
+
+	## 只占一行：`visible` 切换不占位，行高由左侧计数撑着，列表位置不动
+	_pending = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_CAPTURING)
+	_pending.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pending.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pending.tooltip_text = "改动已保存，重启游戏后生效"
+	_pending.visible = false
+	header.add_child(_pending)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -109,7 +126,6 @@ func _make_panel() -> PanelContainer:
 #region 左侧列表
 func _rebuild_list() -> void:
 	_clear(_list)
-	_checks.clear()
 	var ids := ModLoader.get_mod_ids()
 	if ids.is_empty():
 		_list.add_child(UiStyle.label("尚未扫描到模组", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED))
@@ -118,11 +134,12 @@ func _rebuild_list() -> void:
 		_list.add_child(_make_row(mod_id))
 
 
-## 一行 = 名字按钮（点击看详情）+ 启用开关；选中行底色更亮
+## 一行 = 名字按钮（点击看详情）+ 启用/禁用键；选中行底色更亮
 func _make_row(mod_id: String) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 
+	var enabled := ModLoader.is_enabled(mod_id)
 	var name_button := UiStyle.make_button("")
 	name_button.text = String(ModLoader.get_manifest(mod_id).get("name", mod_id))
 	name_button.tooltip_text = mod_id
@@ -132,16 +149,29 @@ func _make_row(mod_id: String) -> Control:
 	name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if mod_id == _selected_id:
 		name_button.add_theme_stylebox_override("normal", UiStyle.button_box(ROW_SELECTED))
+	if not enabled:
+		## 名字一起压暗，禁用状态不用看右边也知道
+		for color_key: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+			name_button.add_theme_color_override(color_key, UiStyle.TEXT_MUTED)
 	name_button.pressed.connect(_on_row_pressed.bind(mod_id))
 	row.add_child(name_button)
 
-	var check := UiStyle.make_check_box("")
-	check.tooltip_text = "启用 / 禁用（重启后生效）"
-	check.set_pressed_no_signal(ModLoader.is_enabled(mod_id))
-	check.toggled.connect(_on_toggled.bind(mod_id))
-	row.add_child(check)
-	_checks[mod_id] = check
+	var toggle := _make_toggle_button(enabled)
+	toggle.pressed.connect(_toggle.bind(mod_id))
+	row.add_child(toggle)
 	return row
+
+
+## 「已启用 / 已禁用」文字按钮：状态自己说清楚
+##
+## 不用 `CheckBox`：未勾选的方框在暗底上几乎看不见，玩家会以为那一格没有控件。
+func _make_toggle_button(enabled: bool) -> Button:
+	var toggle := UiStyle.make_button("已启用" if enabled else "已禁用", TOGGLE_WIDTH)
+	toggle.tooltip_text = "点击%s（重启后生效）" % ("禁用" if enabled else "启用")
+	if not enabled:
+		for color_key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			toggle.add_theme_color_override(color_key, UiStyle.TEXT_MUTED)
+	return toggle
 
 
 func _on_row_pressed(mod_id: String) -> void:
@@ -153,22 +183,17 @@ func _on_row_pressed(mod_id: String) -> void:
 	_render_detail()
 
 
-func _on_toggled(pressed: bool, mod_id: String) -> void:
-	if not ModLoader.set_enabled(mod_id, pressed):
+## 切换启用状态：只落盘、重启后生效，运行中的实例不动
+func _toggle(mod_id: String) -> void:
+	if not ModLoader.set_enabled(mod_id, not ModLoader.is_enabled(mod_id)):
 		return
-	_sync_check(mod_id)
+	## 名字明暗 / 按钮文案都跟着状态走，整行重建成最简单的做法（行数就几个）
+	_rebuild_list()
 	_update_summary()
 	enabled_changed.emit(mod_id)
 	if mod_id == _selected_id:
-		## 详情里的复选框也要跟上；信号回调里直接 free 掉自己不安全，延到帧末重建
+		## 详情里的开关也要跟上；信号回调里直接 free 掉自己不安全，延到帧末重建
 		_render_detail.call_deferred()
-
-
-## 把左侧行复选框拉回 `ModLoader` 的状态（不触发 `toggled`）
-func _sync_check(mod_id: String) -> void:
-	var check: Variant = _checks.get(mod_id)
-	if check is CheckBox:
-		(check as CheckBox).set_pressed_no_signal(ModLoader.is_enabled(mod_id))
 
 
 func _update_summary() -> void:
@@ -177,11 +202,11 @@ func _update_summary() -> void:
 	for mod_id: String in ids:
 		if ModLoader.is_loaded(mod_id):
 			running += 1
-	var text := "共 %d 个 · 运行中 %d 个" % [ids.size(), running]
-	var pending := ModLoader.get_pending_changes()
-	if not pending.is_empty():
-		text += "\n%d 处改动待重启生效" % pending.size()
-	_summary.text = text
+	_summary.text = "共 %d 个 · 运行中 %d 个" % [ids.size(), running]
+	## 提示固定在同一行右侧：文案要短，出现 / 消失都只换文字不换行
+	var pending := ModLoader.get_pending_changes().size()
+	_pending.text = "待重启 %d 处" % pending
+	_pending.visible = pending > 0
 #endregion
 
 
@@ -214,10 +239,9 @@ func _render_detail() -> void:
 
 	var toggle_row := SettingsRow.new()
 	toggle_row.setup("启用")
-	var check := UiStyle.make_check_box("")
-	check.set_pressed_no_signal(ModLoader.is_enabled(mod_id))
-	check.toggled.connect(_on_toggled.bind(mod_id))
-	toggle_row.add_control(check)
+	var toggle := _make_toggle_button(ModLoader.is_enabled(mod_id))
+	toggle.pressed.connect(_toggle.bind(mod_id))
+	toggle_row.add_control(toggle)
 	_detail.add_child(toggle_row)
 
 	## 常量走 `class_name`（autoload 实例上取常量不稳妥）
