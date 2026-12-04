@@ -30,21 +30,35 @@ const LIST_BG := Color(0.090196, 0.094118, 0.137255, 1.0)
 const LIST_SELECTED := Color(0.078431, 0.705882, 0.058824, 1.0)
 const LIST_TEXT := Color(0.921569, 0.882353, 0.705882, 1.0)
 const ERROR_COLOR := Color(1.0, 0.45, 0.35, 1.0)
+## 原版输入框配色（`LawnCommon.cpp` 的 `gLawnEditWidgetColors`）：
+## COLOR_BKG / COLOR_OUTLINE 是全透明（底由 IMAGE_EDITBOX 贴图提供，pak 里只有 gif、
+## Godot 导不进来，这里退成暗底 + 描边），COLOR_TEXT=240,240,255，
+## COLOR_HILITE=白、COLOR_HILITE_TEXT=黑。
+const EDIT_TEXT := Color(0.941176, 0.941176, 1.0)
+const EDIT_SELECTION := Color(1.0, 1.0, 1.0, 1.0)
+const EDIT_SELECTION_TEXT := Color(0.0, 0.0, 0.0, 1.0)
 ## 原版对话框标题 / 正文金色（LawnDialog 的 Color(0xE0, 0xBB, 0x62)）
 const GOLD_COLOR := Color(0.878431, 0.733333, 0.384314, 1.0)
 const OUTLINE_COLOR := Color(0.14, 0.09, 0.05, 1.0)
 const SFX_TAP := "res://pak/sounds/tap.ogg"
 const SFX_BLEEP := "res://pak/sounds/bleep.ogg"
 
-## 原版 UserDialog 的尺寸：宽 107+93*2+120=413，高 45+97+54*4+148=506
-const PANEL_SIZE := Vector2(413.0, 506.0)
-const PANEL_HALF := PANEL_SIZE * 0.5
-## 列表区（原版 mUserList 的 200 高 + 左右留白；这里放在 9-slice 中段）
-const LIST_RECT := Rect2(36.0, 146.0, 331.0, 200.0)
-const LIST_ERROR_RECT := Rect2(36.0, 348.0, 331.0, 20.0)
+## 原版 UserDialog 的尺寸：宽 107+93*2+120=413；
+## 列表页高 45+97+54*4+148=506，输入 / 删除确认页用 45+97+54*1+148=344（比原版 290 多留一行给错误提示）
+const PANEL_WIDTH := 413.0
+const PANEL_HEIGHT_LIST := 506.0
+const PANEL_HEIGHT_FORM := 344.0
+const PANEL_HEIGHT_CONFIRM := 344.0
+## 列表区：原版 `GetWidth()-60` 宽、200 高；放到 9-slice 中段
+const LIST_RECT := Rect2(71.0, 146.0, 271.0, 200.0)
+const LIST_ERROR_RECT := Rect2(71.0, 348.0, 271.0, 20.0)
 const BUTTON_GRID_POS := Vector2(84.0, 370.0)
 const BUTTON_SIZE := Vector2(117.0, 46.0)
-const FORM_RECT := Rect2(36.0, 146.0, 331.0, 324.0)
+const CONTENT_LEFT := 36.0
+const CONTENT_TOP := 146.0
+const CONTENT_WIDTH := 331.0
+## 输入 / 删除确认页内容区高度：面板高 - 标题下沿 - 底部留白（左右留白取同值）
+const CONTENT_HEIGHT_FORM := PANEL_HEIGHT_FORM - CONTENT_TOP - CONTENT_LEFT
 const ROW_HEIGHT := 24.0
 const FONT_TITLE := 24
 const FONT_BODY := 18
@@ -386,19 +400,15 @@ func _build_ui() -> void:
 	add_child(blocker)
 
 	_panel = PvzDialogFrame.new()
-	_panel.custom_minimum_size = PANEL_SIZE
 	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.offset_left = -PANEL_HALF.x
-	_panel.offset_top = -PANEL_HALF.y
-	_panel.offset_right = PANEL_HALF.x
-	_panel.offset_bottom = PANEL_HALF.y
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	add_child(_panel)
+	_apply_panel_size(Mode.LIST)
 
 	_title_label = _make_label("你是谁？", FONT_TITLE, GOLD_COLOR)
 	_title_label.position = Vector2(0.0, 4.0)
-	_title_label.size = Vector2(PANEL_SIZE.x, 60.0)
+	_title_label.size = Vector2(PANEL_WIDTH, 60.0)
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title_label.add_theme_constant_override("outline_size", 2)
@@ -467,8 +477,8 @@ func _build_list_view() -> void:
 
 func _build_form_view() -> void:
 	_form_view = VBoxContainer.new()
-	_form_view.position = FORM_RECT.position
-	_form_view.size = FORM_RECT.size
+	_form_view.position = Vector2(CONTENT_LEFT, CONTENT_TOP)
+	_form_view.size = Vector2(CONTENT_WIDTH, CONTENT_HEIGHT_FORM)
 	_form_view.alignment = BoxContainer.ALIGNMENT_CENTER
 	_form_view.add_theme_constant_override("separation", 12)
 	_form_view.visible = false
@@ -504,8 +514,8 @@ func _build_form_view() -> void:
 
 func _build_confirm_view() -> void:
 	_confirm_view = VBoxContainer.new()
-	_confirm_view.position = FORM_RECT.position
-	_confirm_view.size = FORM_RECT.size
+	_confirm_view.position = Vector2(CONTENT_LEFT, CONTENT_TOP)
+	_confirm_view.size = Vector2(CONTENT_WIDTH, CONTENT_HEIGHT_FORM)
 	_confirm_view.alignment = BoxContainer.ALIGNMENT_CENTER
 	_confirm_view.add_theme_constant_override("separation", 18)
 	_confirm_view.visible = false
@@ -529,8 +539,30 @@ func _build_confirm_view() -> void:
 	buttons.add_child(_confirm_no)
 
 
+## 每页的面板高度：列表页 4 个中部块，输入 / 删除确认页 1 个
+func _panel_height(mode: Mode) -> float:
+	match mode:
+		Mode.LIST:
+			return PANEL_HEIGHT_LIST
+		Mode.CONFIRM_DELETE:
+			return PANEL_HEIGHT_CONFIRM
+		_:
+			return PANEL_HEIGHT_FORM
+
+
+## 改尺寸后重新按中心对齐：9-slice 的重复次数由 size 推出，所以只变高不变宽
+func _apply_panel_size(mode: Mode) -> void:
+	var panel_size := Vector2(PANEL_WIDTH, _panel_height(mode))
+	_panel.custom_minimum_size = panel_size
+	_panel.offset_left = -panel_size.x * 0.5
+	_panel.offset_top = -panel_size.y * 0.5
+	_panel.offset_right = panel_size.x * 0.5
+	_panel.offset_bottom = panel_size.y * 0.5
+
+
 func _show_mode(mode: Mode) -> void:
 	_mode = mode
+	_apply_panel_size(mode)
 	_list_view.visible = mode == Mode.LIST
 	_action_grid.visible = mode == Mode.LIST
 	_form_view.visible = mode == Mode.CREATE or mode == Mode.RENAME
@@ -627,8 +659,10 @@ func _make_line_edit() -> LineEdit:
 	if face != null:
 		edit.add_theme_font_override("font", face)
 	edit.add_theme_font_size_override("font_size", FONT_BODY)
-	edit.add_theme_color_override("font_color", LIST_TEXT)
-	edit.add_theme_color_override("caret_color", Color.WHITE)
+	edit.add_theme_color_override("font_color", EDIT_TEXT)
+	edit.add_theme_color_override("caret_color", EDIT_SELECTION)
+	edit.add_theme_color_override("selection_color", EDIT_SELECTION)
+	edit.add_theme_color_override("font_selected_color", EDIT_SELECTION_TEXT)
 	edit.add_theme_stylebox_override("normal", _make_edit_style(false))
 	edit.add_theme_stylebox_override("focus", _make_edit_style(true))
 	return edit
