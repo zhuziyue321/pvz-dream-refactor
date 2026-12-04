@@ -237,14 +237,14 @@ hframes = 10
 frame = 1
 
 [node name="SecondNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText"]
-position = Vector2(31, 9)
+position = Vector2(29, 11)
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 1
 
 [node name="SecondNumberLow" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText"]
 visible = false
-position = Vector2(42, 10)
+position = Vector2(38, 12)
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 0

@@ -52,6 +52,11 @@ const ITEM_BUTTON_PATHS: Array[String] = [
 	"BG_Right/Item/TextureButton2",
 	"BG_Right/Item/TextureButton3",
 ]
+## 关卡号三个 Sprite2D 的基准本地坐标（照原版 `GameSelector::DrawOverlay` 的 +486/+509/+518 换算到 LevelText 内）
+const LEVEL_FIRST_HOME := Vector2(6.0, 8.0)
+const LEVEL_SECOND_HOME := Vector2(29.0, 11.0)
+const LEVEL_SECOND_LOW_HOME := Vector2(38.0, 12.0)
+
 ## 冒险模式木牌的两套贴图：没开打（Start Adventure）/ 已开打（Adventure + 关卡号）
 ## 原版 `GameSelector::SyncProfile` 的 `mShowStartButton` 决定用哪套。
 const ADVENTURE_TEXTURE_PATH := "res://pak/reanim/SelectorScreen_Adventure_button.png"
@@ -167,7 +172,21 @@ func _apply_adventure_state(profile: PlayerProfile) -> void:
 		return
 	var stage := profile.get_adventure_stage()
 	var sub_level := profile.get_adventure_sub_level()
+
+	## 原版的 1px 微调：大关 1 往下 1px、大关 4 往左 1px；小关 3 往左 1px（只动小关数字）
+	var area_offset := Vector2.ZERO
+	if stage == 1:
+		area_offset.y += 1.0
+	elif stage == 4:
+		area_offset.x -= 1.0
+	var sub_offset := Vector2.ZERO
+	if sub_level == 3:
+		sub_offset.x -= 1.0
+
+	_level_first.position = LEVEL_FIRST_HOME + area_offset
 	_level_first.frame = clampi(stage, 0, 9)
+	_level_second.position = LEVEL_SECOND_HOME + sub_offset
+	_level_second_low.position = LEVEL_SECOND_LOW_HOME + sub_offset
 	if sub_level >= 10:
 		_level_second.frame = 1
 		_level_second_low.visible = true

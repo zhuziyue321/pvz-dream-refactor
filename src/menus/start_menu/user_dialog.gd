@@ -6,6 +6,9 @@ extends Control
 ## 这里收进一个常驻 Control：列表页 ↔ 输入页 ↔ 删除确认页，一次只显示一页，
 ## 省得在主菜单里管理多个实例。视觉走项目自制的 `UiStyle`（没有搬 Dream 的 pvz_theme.tres）。
 ##
+## 视觉边界：只有面板 / 弹窗（本类、`MessageBox`、`SettingsPanel`）走自绘 `UiStyle`；
+## 主菜单的木牌、冒险按钮、关卡号、模式 / 道具图标一律用原版素材，别把自定义样式扩散出去。
+##
 ## 行为对齐原版：
 ##   · 列表里当前用户排第一，其余按创建顺序；选中行绿底白字（原版 ListWidget 的 mSelect）。
 ##   · 双击列表项 = 点「好」（原版 ListClicked 的 clickCount == 2 → FinishUserDialog(true)）。
@@ -170,11 +173,14 @@ func _rebuild_rows() -> void:
 	_row_buttons.clear()
 	_row_order.clear()
 
-	## 原版列表当前用户排第一，其余保持创建顺序
+	## 原版列表当前用户排第一，其余按名字不区分大小写排序（ProfileMgr 的 StringLessNoCase）
 	var names := UserManager.get_user_names()
 	var current_name := UserManager.get_current_user_name()
-	if not current_name.is_empty() and names.has(current_name):
+	var has_current := not current_name.is_empty() and names.has(current_name)
+	if has_current:
 		names.erase(current_name)
+	names.sort_custom(_name_less)
+	if has_current:
 		names.insert(0, current_name)
 	for user_name: String in names:
 		var row := _make_row_button(user_name)
@@ -299,6 +305,11 @@ func _submit_form() -> void:
 func _canonical_name(user_name: String) -> String:
 	var profile := UserManager.get_profile(user_name)
 	return profile.name if profile != null else user_name
+
+
+## 原版 `StringLessNoCase` 的排序口径
+func _name_less(a: String, b: String) -> bool:
+	return a.to_lower() < b.to_lower()
 
 
 func _show_form_error(text: String) -> void:
