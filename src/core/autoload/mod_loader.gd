@@ -2,11 +2,14 @@ extends Node
 class_name ModLoaderClass
 ## 模组加载器（autoload: ModLoader）
 ##
-## 类 Minecraft Forge 的模组入口，目前落地了三块：**模组发现 + 安装队列 + 事件总线**。
-## 注册表（卡片 / 角色 / 关卡等 id 注册）与依赖排序尚未实现，见 `docs/架构.md` §4。
+## 类 Minecraft Forge 的模组入口，目前落地了四块：**模组发现 + 安装队列 + 事件总线 + 注册表**。
+## 依赖排序尚未实现，见 `docs/架构.md` §4。
 ##
-## 业务代码只认这里：取事件总线用 `ModLoader.events`，查模组用 `get_mod()`；
-## **不允许**业务代码自己扫 `res://mods/` 或实例化模组脚本。
+## 业务代码只认这里：取事件总线用 `ModLoader.events`，取内容用 `ModLoader.registries`，
+## 查模组用 `get_mod()`；**不允许**业务代码自己扫 `res://mods/` 或实例化模组脚本。
+##
+## 注册表时序：`prepare_install()` → 各模组 `on_load()` / `on_all_loaded()` 登记 →
+## 全部装完 `registries.freeze_all()` → 发 `core.mods_loaded`（此后登记一律被拒）。
 ##
 ## 模组结构（一个目录一个模组）：
 ##   res://mods/<目录>/mod.json   ## id / name / version / entry / enabled
@@ -26,6 +29,8 @@ const DEFAULT_ENTRY := "main.gd"
 var installed_mods: Dictionary = {}
 ## 事件总线（面向模组；核心事件也走这里发）
 var events: ModEventBus
+## 注册表集合（卡片 / 植物 / 僵尸 / 关卡等内容表；标识符带命名空间，见 `ModId`）
+var registries: ModRegistries
 
 ## 待装队列：Array[Dictionary{dir: String, manifest: Dictionary}]
 var _queue: Array[Dictionary] = []
@@ -37,11 +42,13 @@ var _all_loaded_fired := false
 
 func _init() -> void:
 	events = ModEventBus.new()
+	registries = ModRegistries.new()
 
 
 ## 扫描 `res://mods/` 并排好待装队列，返回本次待装个数
 ##
 ## 每次调用都会重置队列与 `installed_mods`；当前只在启动时调一次。
+## **不清注册表**：热重载请先 `unload_all()`（那里会清表），否则表还是冻结的，登记会被拒。
 func prepare_install() -> int:
 	_queue.clear()
 	_mods.clear()
@@ -93,7 +100,8 @@ func unload_all() -> void:
 	installed_mods.clear()
 	_all_loaded_fired = false
 	events.clear()
-	Log.info("ModLoader：已卸载全部模组并清空事件监听")
+	registries.clear()
+	Log.info("ModLoader：已卸载全部模组，事件监听与注册表一并清空")
 
 
 #region 发现
@@ -154,7 +162,7 @@ func _install_one(entry: Dictionary) -> void:
 		installed_mods[mod_id] = false
 		Log.error("ModLoader：模组「%s」入口脚本不是 ModBase 子类：%s" % [mod_id, script_path])
 		return
-	instance.setup(manifest, mod_dir, events)
+	instance.setup(manifest, mod_dir, events, registries)
 	_mods[mod_id] = instance
 	installed_mods[mod_id] = true
 	instance.on_load()
@@ -162,11 +170,16 @@ func _install_one(entry: Dictionary) -> void:
 	events.emit(&"mod.loaded", {"id": mod_id, "name": instance.display_name, "mod": instance})
 
 
-## 通知所有模组「全部装完」并广播核心事件（空载也广播一次，监听方不用判空）
+## 通知所有模组「全部装完」、冻结注册表、再广播核心事件（空载也广播一次，监听方不用判空）
+##
+## 冻结必须在 `on_all_loaded()` 之后、`core.mods_loaded` 之前：
+## 前者是最后一个合法登记窗口，后者的监听方要能安全地只读内容表。
 func _fire_all_loaded() -> void:
 	_all_loaded_fired = true
 	for mod: ModBase in _mods.values():
 		mod.on_all_loaded()
+	registries.freeze_all()
 	events.emit(&"core.mods_loaded", {"count": _mods.size()})
-	Log.info("ModLoader：全部模组加载完成（%d 个）" % _mods.size())
+	Log.info("ModLoader：全部模组加载完成（%d 个，%d 张注册表 / %d 条内容已冻结）"
+		% [_mods.size(), registries.size(), registries.get_total_entries()])
 #endregion

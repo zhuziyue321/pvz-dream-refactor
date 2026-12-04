@@ -3,12 +3,16 @@ class_name ModBase
 ## 所有模组的基类：入口脚本写 `extends ModBase`，由 `ModLoader` 按 `mod.json` 的 entry 实例化
 ##
 ## 生命周期（都由 `ModLoader` 调用，模组不要自己调）：
-##   setup()          → 填 id / 名称 / 版本 / 目录 / 事件总线
-##   on_load()        → 加载条推进到本模组那一步时（装在这里：注册监听、注册资源）
+##   setup()          → 填 id / 名称 / 版本 / 目录 / 事件总线 / 注册表
+##   on_load()        → 加载条推进到本模组那一步时（装在这里：注册监听、注册资源、登记内容）
 ##   on_all_loaded()  → 本次待装模组全部装完（依赖别的模组时用这里，别用 on_load 互相等）
 ##   on_unload()      → `ModLoader.unload_all()`；随后总线会自动退掉 `listen()` 注册的监听
 ##
 ## 取资源仍走 `AssetRegistry`，日志仍走 `Log.*`（项目红线），不要写裸 `load()`。
+##
+## 内容一律进注册表，标识符带命名空间（见 `ModId`）。模组里用 `register()`：
+##   register(&"card", "demo_pea", {...})   ## → example_mod:demo_pea
+## 命名空间自动取 `namespace_name`（= 模组 id），不要手写前缀，也不要往核心命名空间里塞东西。
 
 ## 模组 id（取自 `mod.json`，缺省用目录名）
 var id: String = ""
@@ -18,8 +22,14 @@ var display_name: String = ""
 var version: String = ""
 ## 模组目录（`res://mods/<目录>`，拼自己的素材路径用）
 var mod_dir: String = ""
+## 注册表命名空间（由 id 派生；`register()` 用它前缀，跨模组数据互通就靠它）
+##
+## 字段名不叫 `namespace`：`namespace` 是 GDScript 保留字。
+var namespace_name: StringName = &""
 ## 事件总线（= `ModLoader.events`，模组之间共用同一条）
 var events: ModEventBus = null
+## 注册表集合（= `ModLoader.registries`，只读核心表可以，别往别人的命名空间里登记）
+var registries: ModRegistries = null
 ## 模组私有数据区：同模组内跨回调共享状态，别的模组不应读写
 var data: Dictionary = {}
 
@@ -28,17 +38,52 @@ var _subscriptions: Array[Dictionary] = []
 
 
 ## 由 `ModLoader` 在实例化后立即调用
-func setup(manifest: Dictionary, dir: String, bus: ModEventBus) -> void:
+func setup(manifest: Dictionary, dir: String, bus: ModEventBus, regs: ModRegistries) -> void:
 	id = String(manifest.get("id", dir.get_file()))
 	display_name = String(manifest.get("name", id))
 	version = String(manifest.get("version", "0.0.0"))
 	mod_dir = dir
 	events = bus
+	registries = regs
+	namespace_name = _derive_namespace(id)
 
 
-## 安装：总线已就绪，可订阅事件 / 向 AssetRegistry 注册资源
+## 安装：总线与注册表已就绪，可订阅事件 / 向 AssetRegistry 注册资源 / 登记内容
 func on_load() -> void:
 	pass
+
+
+## 往注册表登记一条内容，`path` 自动挂在本模组命名空间下（`demo_pea` → `example_mod:demo_pea`）
+##
+## 失败（表已冻结 / 重复登记 / 名字非法）只记日志并返回 false，调用方不必硬判。
+func register(registry_name: StringName, path: String, value: Variant) -> bool:
+	if registries == null:
+		Log.error("ModBase.register：注册表未注入（模组 %s）" % id)
+		return false
+	if namespace_name == &"":
+		Log.error("ModBase.register：模组「%s」没有可用命名空间，先修 mod.json 的 id" % id)
+		return false
+	return registries.register(registry_name, String(namespace_name) + ModId.SEPARATOR + path, value)
+
+
+## 取一张注册表（只读；核心表可以直接读，别往里写别人的命名空间）
+func get_registry(registry_name: StringName) -> ModRegistry:
+	if registries == null:
+		Log.error("ModBase.get_registry：注册表未注入（模组 %s）" % id)
+		return null
+	return registries.get_registry(registry_name)
+
+
+## 命名空间由模组 id 派生：合法就原样，不合法净化后告警（一个模组只该有一个命名空间）
+func _derive_namespace(mod_id: String) -> StringName:
+	if ModId.is_valid_namespace(mod_id):
+		return StringName(mod_id)
+	var sanitized := ModId.sanitize_namespace(mod_id)
+	if sanitized.is_empty():
+		Log.error("ModBase：模组 id「%s」无法派生命名空间，注册表登记会失败" % mod_id)
+		return &""
+	Log.warn("ModBase：模组 id「%s」不是合法命名空间，注册表命名空间改为「%s」" % [mod_id, sanitized])
+	return StringName(sanitized)
 
 
 ## 本次待装的模组全部装完（此时所有模组的 on_load 都已执行过）
