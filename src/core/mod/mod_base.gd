@@ -3,10 +3,14 @@ class_name ModBase
 ## 所有模组的基类：入口脚本写 `extends ModBase`，由 `ModLoader` 按 `mod.json` 的 entry 实例化
 ##
 ## 生命周期（都由 `ModLoader` 调用，模组不要自己调）：
-##   setup()          → 填 id / 名称 / 版本 / 目录 / 事件总线 / 注册表
+##   setup()          → 填 id / 名称 / 版本 / 目录 / 事件总线 / 注册表 / 依赖清单
 ##   on_load()        → 加载条推进到本模组那一步时（装在这里：注册监听、注册资源、登记内容）
-##   on_all_loaded()  → 本次待装模组全部装完（依赖别的模组时用这里，别用 on_load 互相等）
+##   on_all_loaded()  → 本次待装模组全部装完（可选依赖要观望时用这里，必需依赖用 on_load 就够）
 ##   on_unload()      → `ModLoader.unload_all()`；随后总线会自动退掉 `listen()` 注册的监听
+##
+## 依赖写在 `mod.json` 的 `dependencies`（写法见 `ModDependency`）：必需依赖由 `ModLoader`
+## 保证**在本模组之前装好**，所以 `on_load()` 里就能 `ModLoader.get_mod()` 取到；
+## 可选依赖只保证「在就排前面」，缺席别当错误。
 ##
 ## 取资源仍走 `AssetRegistry`，日志仍走 `Log.*`（项目红线），不要写裸 `load()`。
 ##
@@ -30,6 +34,10 @@ var namespace_name: StringName = &""
 var events: ModEventBus = null
 ## 注册表集合（= `ModLoader.registries`，只读核心表可以，别往别人的命名空间里登记）
 var registries: ModRegistries = null
+## 必需依赖 id（装载时已保证它们排在本模组之前；满足不了的话本模组根本不会被装）
+var dependencies: Array[String] = []
+## 可选依赖 id（有就排在前面，没有也不影响安装）
+var optional_dependencies: Array[String] = []
 ## 模组私有数据区：同模组内跨回调共享状态，别的模组不应读写
 var data: Dictionary = {}
 
@@ -46,6 +54,14 @@ func setup(manifest: Dictionary, dir: String, bus: ModEventBus, regs: ModRegistr
 	events = bus
 	registries = regs
 	namespace_name = _derive_namespace(id)
+
+	dependencies.clear()
+	optional_dependencies.clear()
+	for dep: ModDependency in ModDependency.parse_list(manifest):
+		if dep.optional:
+			optional_dependencies.append(dep.mod_id)
+		else:
+			dependencies.append(dep.mod_id)
 
 
 ## 安装：总线与注册表已就绪，可订阅事件 / 向 AssetRegistry 注册资源 / 登记内容
