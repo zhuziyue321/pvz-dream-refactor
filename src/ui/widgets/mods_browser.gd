@@ -222,7 +222,28 @@ func _render_detail() -> void:
 	var name_text := String(manifest.get("name", mod_id))
 	var version := String(manifest.get("version", "0.0.0"))
 
-	_detail.add_child(UiStyle.label(name_text, UiStyle.FONT_SIZE_SECTION))
+	## 顶部一行：名字在左，状态与启停键贴右边（状态属于「这个模组怎么样」，跟名字同一视线）
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
+	_detail.add_child(header)
+
+	var title := UiStyle.label(name_text, UiStyle.FONT_SIZE_SECTION)
+	title.clip_text = true
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var status := UiStyle.label(_status_text(mod_id),
+		UiStyle.FONT_SIZE_SMALL, _status_color(mod_id))
+	status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	status.mouse_filter = Control.MOUSE_FILTER_STOP
+	status.tooltip_text = _status_hint(mod_id)
+	header.add_child(status)
+
+	var toggle := _make_toggle_button(ModLoader.is_enabled(mod_id))
+	toggle.pressed.connect(_toggle.bind(mod_id))
+	header.add_child(toggle)
+
 	_detail.add_child(UiStyle.label("v%s · %s" % [version, mod_id], UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED))
 	_detail.add_child(UiStyle.divider())
 
@@ -234,18 +255,12 @@ func _render_detail() -> void:
 	_detail.add_child(_wrapped(description if not description.is_empty() else "（这个模组没有写简介）",
 		description.is_empty()))
 
+	## 被跳过的原因放在这里：顶部那行只放一个词，长原因塞不下
+	var reason := ModLoader.get_skip_reason(mod_id)
+	if not reason.is_empty():
+		_detail.add_child(_wrapped("跳过原因：%s" % reason, true))
+
 	_detail.add_child(UiStyle.divider())
-	_detail.add_child(_wrapped("状态：" + _status_text(mod_id)))
-
-	var toggle_row := SettingsRow.new()
-	toggle_row.setup("启用")
-	var toggle := _make_toggle_button(ModLoader.is_enabled(mod_id))
-	toggle.pressed.connect(_toggle.bind(mod_id))
-	toggle_row.add_control(toggle)
-	_detail.add_child(toggle_row)
-
-	## 常量走 `class_name`（autoload 实例上取常量不稳妥）
-	_detail.add_child(_wrapped("开关写入 %s，重启游戏后生效。" % ModLoaderClass.OVERRIDE_PATH, true))
 
 	var deps := ModLoader.get_dependencies(mod_id)
 	var dependents := ModLoader.get_dependents(mod_id)
@@ -254,18 +269,43 @@ func _render_detail() -> void:
 	if not dependents.is_empty():
 		_detail.add_child(_wrapped("被依赖：%s" % "、".join(PackedStringArray(dependents)), true))
 
+	## 常量走 `class_name`（autoload 实例上取常量不稳妥）
+	_detail.add_child(_wrapped("开关写入 %s，重启游戏后生效。" % ModLoaderClass.OVERRIDE_PATH, true))
 
-## 状态文案：运行中 / 已禁用 / 跳过原因（跳过原因来自 `ModLoader.get_skip_reason()`）
+
+## 顶部状态文案：只放一个短词，细节进 tooltip / 下方的跳过原因
 func _status_text(mod_id: String) -> String:
 	if ModLoader.is_loaded(mod_id):
-		if ModLoader.is_enabled(mod_id):
-			return "运行中"
-		return "运行中 · 已禁用（重启后卸载）"
+		return "运行中" if ModLoader.is_enabled(mod_id) else "重启后卸载"
 	if not ModLoader.is_enabled(mod_id):
 		return "已禁用"
+	return "加载失败" if not ModLoader.get_skip_reason(mod_id).is_empty() else "未加载"
+
+
+## 状态颜色：正常态次要色，需要玩家注意的（待重启 / 失败）用提示色
+func _status_color(mod_id: String) -> Color:
+	var loaded := ModLoader.is_loaded(mod_id)
+	var enabled := ModLoader.is_enabled(mod_id)
+	if loaded and enabled:
+		return UiStyle.TEXT_MUTED
+	if not loaded and not enabled:
+		return UiStyle.TEXT_MUTED
+	return UiStyle.TEXT_CAPTURING
+
+
+## 状态的长说明（tooltip 用）
+func _status_hint(mod_id: String) -> String:
+	var loaded := ModLoader.is_loaded(mod_id)
+	var enabled := ModLoader.is_enabled(mod_id)
+	if loaded and enabled:
+		return "已在本次运行中加载"
+	if loaded:
+		return "本次仍在运行，重启游戏后卸载"
+	if not enabled:
+		return "已禁用，重启后也不会加载"
 	var reason := ModLoader.get_skip_reason(mod_id)
 	if reason.is_empty():
-		return "未加载"
+		return "尚未加载"
 	return "加载失败：%s" % reason
 
 
