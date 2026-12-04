@@ -4,13 +4,13 @@ extends Control
 ##
 ## 原版的用户界面是三个独立对话框（UserDialog / NewUserDialog / ConfirmDeleteUserDialog），
 ## 这里收进一个常驻 Control：列表页 ↔ 输入页 ↔ 删除确认页，一次只显示一页，
-## 省得在主菜单里管理多个实例。视觉走项目自制的 `UiStyle`（没有搬 Dream 的 pvz_theme.tres）。
+## 省得在主菜单里管理多个实例。
 ##
-## 视觉边界：只有面板 / 弹窗（本类、`MessageBox`、`SettingsPanel`）走自绘 `UiStyle`；
-## 主菜单的木牌、冒险按钮、关卡号、模式 / 道具图标一律用原版素材，别把自定义样式扩散出去。
+## 视觉边界：用户面板照搬原版 `LawnDialog` —— `dialog_*` 9-slice 石框 + `button_*` 石按钮，
+## 不用 `UiStyle`；`MessageBox` / `SettingsPanel` 才走自绘 `UiStyle`。
 ##
 ## 行为对齐原版：
-##   · 列表里当前用户排第一，其余按创建顺序；选中行绿底白字（原版 ListWidget 的 mSelect）。
+##   · 列表里当前用户排第一，其余按名字不区分大小写排序；选中行绿底白字（原版 ListWidget 的 mSelect）。
 ##   · 双击列表项 = 点「好」（原版 ListClicked 的 clickCount == 2 → FinishUserDialog(true)）。
 ##   · 用户少于 8 个才显示「（建立一位新用户）」那一行。
 ##   · 名字最长 12 个字符，空名 / 重名由 `UserManager` 拒绝，错误原因显示在输入框下方。
@@ -30,8 +30,25 @@ const LIST_BG := Color(0.090196, 0.094118, 0.137255, 1.0)
 const LIST_SELECTED := Color(0.078431, 0.705882, 0.058824, 1.0)
 const LIST_TEXT := Color(0.921569, 0.882353, 0.705882, 1.0)
 const ERROR_COLOR := Color(1.0, 0.45, 0.35, 1.0)
+## 原版对话框标题 / 正文金色（LawnDialog 的 Color(0xE0, 0xBB, 0x62)）
+const GOLD_COLOR := Color(0.878431, 0.733333, 0.384314, 1.0)
+const OUTLINE_COLOR := Color(0.14, 0.09, 0.05, 1.0)
 const SFX_TAP := "res://pak/sounds/tap.ogg"
 const SFX_BLEEP := "res://pak/sounds/bleep.ogg"
+
+## 原版 UserDialog 的尺寸：宽 107+93*2+120=413，高 45+97+54*4+148=506
+const PANEL_SIZE := Vector2(413.0, 506.0)
+const PANEL_HALF := PANEL_SIZE * 0.5
+## 列表区（原版 mUserList 的 200 高 + 左右留白；这里放在 9-slice 中段）
+const LIST_RECT := Rect2(36.0, 146.0, 331.0, 200.0)
+const LIST_ERROR_RECT := Rect2(36.0, 348.0, 331.0, 20.0)
+const BUTTON_GRID_POS := Vector2(84.0, 370.0)
+const BUTTON_SIZE := Vector2(117.0, 46.0)
+const FORM_RECT := Rect2(36.0, 146.0, 331.0, 324.0)
+const ROW_HEIGHT := 24.0
+const FONT_TITLE := 24
+const FONT_BODY := 18
+const FONT_LIST := 16
 
 var _mode: Mode = Mode.LIST
 var _selected_name := ""
@@ -39,26 +56,27 @@ var _rename_old_name := ""
 var _last_clicked_name := ""
 var _last_clicked_msec := 0
 
-var _panel: PanelContainer
+var _panel: PvzDialogFrame
+var _title_label: Label
 var _list_view: VBoxContainer
+var _action_grid: GridContainer
 var _rows: VBoxContainer
 var _list_error: Label
 var _button_create: Button
-var _button_rename: Button
-var _button_delete: Button
-var _button_ok: Button
-var _button_cancel: Button
+var _button_rename: PvzStoneButton
+var _button_delete: PvzStoneButton
+var _button_ok: PvzStoneButton
+var _button_cancel: PvzStoneButton
 var _form_view: VBoxContainer
-var _form_title: Label
 var _form_prompt: Label
 var _name_edit: LineEdit
 var _form_error: Label
-var _form_ok: Button
-var _form_cancel: Button
+var _form_ok: PvzStoneButton
+var _form_cancel: PvzStoneButton
 var _confirm_view: VBoxContainer
 var _confirm_label: Label
-var _confirm_yes: Button
-var _confirm_no: Button
+var _confirm_yes: PvzStoneButton
+var _confirm_no: PvzStoneButton
 ## 用户名 → 行按钮；`_row_order` 保证列表顺序不依赖 Dictionary 的键序
 var _row_buttons: Dictionary = {}
 var _row_order: Array[String] = []
@@ -76,14 +94,15 @@ func _ready() -> void:
 ## 打开用户列表，默认选中当前用户
 func open_list() -> void:
 	visible = true
+	_set_header("你是谁？")
 	_open_list(UserManager.get_current_user_name())
 
 
 ## 打开「建立新用户」。首次启动没有任何用户时由主菜单直接调这个
 func open_create() -> void:
 	visible = true
+	_set_header("建立新用户")
 	_rename_old_name = ""
-	_form_title.text = "建立新用户"
 	_form_prompt.text = "请输入你的名字："
 	_form_error.visible = false
 	_name_edit.text = ""
@@ -96,8 +115,8 @@ func open_create() -> void:
 ## 打开改名页，预填旧名字并把光标放到末尾（原版 NewUserDialog::SetName）
 func open_rename(user_name: String) -> void:
 	visible = true
+	_set_header("重命名用户")
 	_rename_old_name = user_name
-	_form_title.text = "重命名用户"
 	_form_prompt.text = "请输入新的名字："
 	_form_error.visible = false
 	_name_edit.text = user_name
@@ -152,6 +171,7 @@ func _handle_cancel() -> void:
 
 #region 列表页
 func _open_list(preferred_name: String) -> void:
+	_set_header("你是谁？")
 	_rebuild_rows()
 	_last_clicked_name = ""
 
@@ -211,9 +231,9 @@ func _refresh_action_buttons() -> void:
 	_set_action_enabled(_button_ok, has_selection)
 
 
-func _set_action_enabled(button: Button, enabled: bool) -> void:
+func _set_action_enabled(button: PvzStoneButton, enabled: bool) -> void:
 	button.disabled = not enabled
-	button.modulate = Color.WHITE if enabled else Color(1.0, 1.0, 1.0, 0.45)
+	button.queue_redraw()
 
 
 func _show_list_error(text: String) -> void:
@@ -250,6 +270,7 @@ func _on_delete_pressed() -> void:
 		_show_list_error("请选择一个用户")
 		return
 	_confirm_label.text = "确定要删除用户 \"" + _selected_name + "\" 吗？\n该操作无法撤销！"
+	_set_header("删除用户")
 	_show_mode(Mode.CONFIRM_DELETE)
 
 
@@ -358,48 +379,47 @@ func _previous_name(user_name: String) -> String:
 
 #region 构建界面
 func _build_ui() -> void:
-	var dim := ColorRect.new()
-	dim.color = Color(0.0, 0.0, 0.0, 0.45)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	# 原版对话框是模态的，但没有压暗背景：用一层全屏透明 Control 拦住下面的按钮
+	var blocker := Control.new()
+	blocker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(blocker)
 
-	_panel = PanelContainer.new()
-	_panel.custom_minimum_size = Vector2(640.0, 540.0)
+	_panel = PvzDialogFrame.new()
+	_panel.custom_minimum_size = PANEL_SIZE
 	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.offset_left = -320.0
-	_panel.offset_top = -270.0
-	_panel.offset_right = 320.0
-	_panel.offset_bottom = 270.0
+	_panel.offset_left = -PANEL_HALF.x
+	_panel.offset_top = -PANEL_HALF.y
+	_panel.offset_right = PANEL_HALF.x
+	_panel.offset_bottom = PANEL_HALF.y
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_panel.add_theme_stylebox_override("panel", UiStyle.panel_box(24.0))
 	add_child(_panel)
 
-	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
-	_panel.add_child(root)
+	_title_label = _make_label("你是谁？", FONT_TITLE, GOLD_COLOR)
+	_title_label.position = Vector2(0.0, 4.0)
+	_title_label.size = Vector2(PANEL_SIZE.x, 60.0)
+	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_title_label.add_theme_constant_override("outline_size", 2)
+	_title_label.add_theme_color_override("font_outline_color", OUTLINE_COLOR)
+	_panel.add_child(_title_label)
 
-	var title := UiStyle.label("你是谁？", UiStyle.FONT_SIZE_TITLE + 4)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root.add_child(title)
-	root.add_child(UiStyle.divider(0.3))
-
-	_build_list_view(root)
-	_build_form_view(root)
-	_build_confirm_view(root)
+	_build_list_view()
+	_build_form_view()
+	_build_confirm_view()
 
 
-func _build_list_view(parent: VBoxContainer) -> void:
+func _build_list_view() -> void:
 	_list_view = VBoxContainer.new()
-	_list_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_list_view.add_theme_constant_override("separation", 10)
-	parent.add_child(_list_view)
+	_list_view.position = LIST_RECT.position
+	_list_view.size = Vector2(LIST_RECT.size.x, LIST_RECT.size.y + 22.0)
+	_list_view.add_theme_constant_override("separation", 2)
+	_panel.add_child(_list_view)
 
 	var list_frame := PanelContainer.new()
-	list_frame.custom_minimum_size = Vector2(0.0, 290.0)
-	list_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_frame.custom_minimum_size = LIST_RECT.size
+	list_frame.size = LIST_RECT.size
 	list_frame.add_theme_stylebox_override("panel", _make_list_style())
 	_list_view.add_child(list_frame)
 
@@ -418,17 +438,20 @@ func _build_list_view(parent: VBoxContainer) -> void:
 	_button_create.pressed.connect(_on_create_pressed)
 	_rows.add_child(_button_create)
 
-	_list_error = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, ERROR_COLOR)
+	_list_error = _make_label("", FONT_BODY - 2, ERROR_COLOR)
 	_list_error.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_list_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list_error.custom_minimum_size = Vector2(0.0, 20.0)
 	_list_error.visible = false
 	_list_view.add_child(_list_error)
 
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 20)
-	grid.add_theme_constant_override("v_separation", 8)
-	_list_view.add_child(grid)
+	_action_grid = GridContainer.new()
+	_action_grid.columns = 2
+	_action_grid.position = BUTTON_GRID_POS
+	_action_grid.size = Vector2(BUTTON_SIZE.x * 2.0 + 12.0, BUTTON_SIZE.y * 2.0 + 8.0)
+	_action_grid.add_theme_constant_override("h_separation", 12)
+	_action_grid.add_theme_constant_override("v_separation", 8)
+	_panel.add_child(_action_grid)
 
 	_button_rename = _make_action_button("重命名")
 	_button_delete = _make_action_button("删除")
@@ -438,34 +461,29 @@ func _build_list_view(parent: VBoxContainer) -> void:
 	_button_delete.pressed.connect(_on_delete_pressed)
 	_button_ok.pressed.connect(_on_ok_pressed)
 	_button_cancel.pressed.connect(_on_cancel_pressed)
-	for button: Button in [_button_rename, _button_delete, _button_ok, _button_cancel]:
-		grid.add_child(button)
+	for button: PvzStoneButton in [_button_rename, _button_delete, _button_ok, _button_cancel]:
+		_action_grid.add_child(button)
 
 
-func _build_form_view(parent: VBoxContainer) -> void:
+func _build_form_view() -> void:
 	_form_view = VBoxContainer.new()
+	_form_view.position = FORM_RECT.position
+	_form_view.size = FORM_RECT.size
 	_form_view.alignment = BoxContainer.ALIGNMENT_CENTER
-	_form_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_form_view.add_theme_constant_override("separation", 12)
 	_form_view.visible = false
-	parent.add_child(_form_view)
+	_panel.add_child(_form_view)
 
-	_form_title = UiStyle.label("", UiStyle.FONT_SIZE_SECTION + 4)
-	_form_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_form_view.add_child(_form_title)
-
-	_form_prompt = UiStyle.label("", UiStyle.FONT_SIZE, UiStyle.TEXT_MUTED)
+	_form_prompt = _make_label("", FONT_BODY, GOLD_COLOR)
 	_form_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_form_view.add_child(_form_prompt)
 
-	_name_edit = UiStyle.make_line_edit("")
-	_name_edit.max_length = UserManager.MAX_NAME_LENGTH
-	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_name_edit = _make_line_edit()
 	_name_edit.text_changed.connect(_on_name_changed)
 	_name_edit.text_submitted.connect(_on_name_submitted)
 	_form_view.add_child(_name_edit)
 
-	_form_error = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, ERROR_COLOR)
+	_form_error = _make_label("", FONT_BODY - 3, ERROR_COLOR)
 	_form_error.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_form_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_form_error.visible = false
@@ -473,7 +491,7 @@ func _build_form_view(parent: VBoxContainer) -> void:
 
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 20)
+	buttons.add_theme_constant_override("separation", 12)
 	_form_view.add_child(buttons)
 
 	_form_ok = _make_action_button("好")
@@ -484,26 +502,23 @@ func _build_form_view(parent: VBoxContainer) -> void:
 	buttons.add_child(_form_cancel)
 
 
-func _build_confirm_view(parent: VBoxContainer) -> void:
+func _build_confirm_view() -> void:
 	_confirm_view = VBoxContainer.new()
+	_confirm_view.position = FORM_RECT.position
+	_confirm_view.size = FORM_RECT.size
 	_confirm_view.alignment = BoxContainer.ALIGNMENT_CENTER
-	_confirm_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_confirm_view.add_theme_constant_override("separation", 18)
 	_confirm_view.visible = false
-	parent.add_child(_confirm_view)
+	_panel.add_child(_confirm_view)
 
-	var title := UiStyle.label("删除用户", UiStyle.FONT_SIZE_SECTION + 4)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_confirm_view.add_child(title)
-
-	_confirm_label = UiStyle.label("", UiStyle.FONT_SIZE)
+	_confirm_label = _make_label("", FONT_BODY, LIST_TEXT)
 	_confirm_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_confirm_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_confirm_view.add_child(_confirm_label)
 
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 20)
+	buttons.add_theme_constant_override("separation", 12)
 	_confirm_view.add_child(buttons)
 
 	_confirm_yes = _make_action_button("是")
@@ -517,13 +532,21 @@ func _build_confirm_view(parent: VBoxContainer) -> void:
 func _show_mode(mode: Mode) -> void:
 	_mode = mode
 	_list_view.visible = mode == Mode.LIST
+	_action_grid.visible = mode == Mode.LIST
 	_form_view.visible = mode == Mode.CREATE or mode == Mode.RENAME
 	_confirm_view.visible = mode == Mode.CONFIRM_DELETE
 
 
-func _make_action_button(text: String) -> Button:
-	var button := UiStyle.make_button(text, 200.0)
-	button.custom_minimum_size = Vector2(200.0, 44.0)
+## 原版三个对话框各有自己的标题（WHO ARE YOU? / NEW USER / RENAME USER），这里用同一个石拱换字
+func _set_header(text: String) -> void:
+	if _title_label != null:
+		_title_label.text = text
+
+
+func _make_action_button(text: String) -> PvzStoneButton:
+	var button := PvzStoneButton.new()
+	button.label_text = text
+	button.custom_minimum_size = BUTTON_SIZE
 	button.mouse_entered.connect(_play_sfx.bind(SFX_BLEEP))
 	button.pressed.connect(_play_sfx.bind(SFX_TAP))
 	return button
@@ -534,9 +557,9 @@ func _make_row_button(text: String) -> Button:
 	button.text = text
 	button.focus_mode = Control.FOCUS_NONE
 	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.custom_minimum_size = Vector2(0.0, 36.0)
+	button.custom_minimum_size = Vector2(0.0, ROW_HEIGHT)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.add_theme_font_size_override("font_size", UiStyle.FONT_SIZE_SECTION)
+	button.add_theme_font_size_override("font_size", FONT_LIST)
 	var face := UiStyle.font()
 	if face != null:
 		button.add_theme_font_override("font", face)
@@ -563,8 +586,8 @@ func _make_row_style(bg: Color) -> StyleBoxFlat:
 	style.set_corner_radius_all(0)
 	style.content_margin_left = 8.0
 	style.content_margin_right = 8.0
-	style.content_margin_top = 4.0
-	style.content_margin_bottom = 4.0
+	style.content_margin_top = 2.0
+	style.content_margin_bottom = 2.0
 	style.anti_aliasing = true
 	return style
 
@@ -574,11 +597,53 @@ func _make_list_style() -> StyleBoxFlat:
 	style.bg_color = LIST_BG
 	style.border_color = Color(0.0, 0.0, 0.0, 1.0)
 	style.set_border_width_all(2)
-	style.set_corner_radius_all(6)
+	style.set_corner_radius_all(0)
 	style.content_margin_left = 2.0
 	style.content_margin_right = 2.0
 	style.content_margin_top = 2.0
 	style.content_margin_bottom = 2.0
+	style.anti_aliasing = true
+	return style
+
+
+func _make_label(text: String, font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	var face := UiStyle.font()
+	if face != null:
+		label.add_theme_font_override("font", face)
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+func _make_line_edit() -> LineEdit:
+	var edit := LineEdit.new()
+	edit.max_length = UserManager.MAX_NAME_LENGTH
+	edit.custom_minimum_size = Vector2(0.0, 32.0)
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var face := UiStyle.font()
+	if face != null:
+		edit.add_theme_font_override("font", face)
+	edit.add_theme_font_size_override("font_size", FONT_BODY)
+	edit.add_theme_color_override("font_color", LIST_TEXT)
+	edit.add_theme_color_override("caret_color", Color.WHITE)
+	edit.add_theme_stylebox_override("normal", _make_edit_style(false))
+	edit.add_theme_stylebox_override("focus", _make_edit_style(true))
+	return edit
+
+
+func _make_edit_style(focused: bool) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.05, 0.08, 1.0)
+	style.border_color = GOLD_COLOR.darkened(0.35) if focused else Color(0.0, 0.0, 0.0, 1.0)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(0)
+	style.content_margin_left = 8.0
+	style.content_margin_right = 8.0
+	style.content_margin_top = 4.0
+	style.content_margin_bottom = 4.0
 	style.anti_aliasing = true
 	return style
 
