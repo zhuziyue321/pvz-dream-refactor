@@ -10,10 +10,12 @@ extends VBoxContainer
 ##   · `add_slider(...)`               滑条 + 数值显示行
 ##   · `add_gap(8)` / `add_node(x)`    空白 / 任意控件
 ##   · `add_footer_node(x)`            页脚（固定贴在页面底部，不随内容滚动）
+##   · `set_body(x)`                   整页换成自定义布局（左右分栏这类，藏掉默认滚动列表）
 ##
 ## 横向滚动关掉：内容宽度跟着面板走；纵向由 ScrollContainer 兜住。
 
 var _list: VBoxContainer
+var _scroll: ScrollContainer
 var _footer: HBoxContainer
 
 
@@ -22,16 +24,16 @@ func setup() -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 10)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(_scroll)
 
 	_list = VBoxContainer.new()
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 10)
-	scroll.add_child(_list)
+	_scroll.add_child(_list)
 
 	## 页脚放在 ScrollContainer 外面：内容再长也贴着页面底部
 	_footer = HBoxContainer.new()
@@ -83,6 +85,20 @@ func add_node(control: Control) -> Control:
 func add_footer_node(control: Control) -> Control:
 	_footer.add_child(control)
 	_footer.visible = true
+	return control
+
+
+## 整页换成自定义布局：藏掉默认的滚动列表，插一个撑满页面的控件（页脚位置不变）
+##
+## 用于左右分栏这类「自己管滚动」的页面（如模组列表 `ModsBrowser`）。
+## 换完之后不要再调本页的 `add_*` —— 那些会落到已隐藏的默认列表里，看不见。
+func set_body(control: Control) -> Control:
+	_scroll.visible = false
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	control.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(control)
+	## 插在页脚前面，页脚才还在最底下
+	move_child(control, _footer.get_index())
 	return control
 
 

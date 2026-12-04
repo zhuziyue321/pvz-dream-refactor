@@ -20,6 +20,10 @@ class_name ModLoaderClass
 ##
 ## 安装顺序：依赖优先，同层按目录名升序（确定性优先）。
 ## 加载条：`prepare_install()` 扫一次并排好序，标题画面每帧 `install_step()` 装一个。
+##
+## 启用状态：`mod.json` 的 `enabled` 是默认值；设置面板的开关写 `user://mods.cfg`，
+## 重启后 `prepare_install()` 时生效（`set_enabled()` / `get_pending_changes()`）。
+## 想不重启就换一套模组走 `reload_mods()`（实验性：会清注册表与事件监听）。
 
 ## 模组根目录
 const MODS_ROOT := "res://mods"
@@ -27,6 +31,10 @@ const MODS_ROOT := "res://mods"
 const MANIFEST_FILE := "mod.json"
 ## 清单未写 entry 时的入口脚本
 const DEFAULT_ENTRY := "main.gd"
+## 启用状态覆盖表（设置面板写这里；与 KeyBindings 的 `user://settings.cfg` 分开存，避免互相覆盖段）
+const OVERRIDE_PATH := "user://mods.cfg"
+## 覆盖表的段名：一条 `id = true/false`
+const OVERRIDE_SECTION := "enabled"
 
 ## 已安装模组：id → bool（运行期关掉 / 清单里禁用 / 依赖不满足 / 安装失败的留 false，不能按 size 算个数）
 var installed_mods: Dictionary = {}
@@ -47,6 +55,10 @@ var _skipped_mods: Dictionary = {}
 var _dependents: Dictionary = {}
 ## 候选模组清单：id → mod.json（`get_dependencies()` 等查询用）
 var _manifests: Dictionary = {}
+## 用户覆盖的启用状态：id → bool（`user://mods.cfg`；`prepare_install()` 时优先于清单里的 enabled）
+var _overrides: Dictionary = {}
+## 本次因「被禁用」而没装的模组：id → true（判断「重启后会不会有变化」用，跳过原因里区分）
+var _disabled_mods: Dictionary = {}
 ## 本轮是否已经发过 `core.mods_loaded`（空载时也要发一次）
 var _all_loaded_fired := false
 
@@ -54,6 +66,7 @@ var _all_loaded_fired := false
 func _init() -> void:
 	events = ModEventBus.new()
 	registries = ModRegistries.new()
+	_read_overrides()
 
 
 ## 扫描 `res://mods/`、解析依赖、排好待装队列，返回本次待装个数
@@ -68,6 +81,7 @@ func prepare_install() -> int:
 	_skipped_mods.clear()
 	_dependents.clear()
 	_manifests.clear()
+	_disabled_mods.clear()
 	_all_loaded_fired = false
 
 	## 候选：清单里启用的模组；目录名升序进来，同层排序的确定性靠它
@@ -80,8 +94,9 @@ func prepare_install() -> int:
 			Log.error("ModLoader：模组 id 重复「%s」，跳过 %s" % [mod_id, String(entry["dir"])])
 			continue
 		_manifests[mod_id] = manifest
-		if not bool(manifest.get("enabled", true)):
-			_mark_skipped(mod_id, "清单里 enabled = false", false)
+		if not _effective_enabled(mod_id, manifest):
+			_disabled_mods[mod_id] = true
+			_mark_skipped(mod_id, "已被禁用（mod.json 的 enabled 或设置面板的开关）", false)
 			continue
 		candidates.append({
 			"id": mod_id,
@@ -169,6 +184,90 @@ func get_dependents(mod_id: String) -> Array[String]:
 	return out
 
 
+#region 启用状态（设置面板用；改动默认重启后生效）
+## 全部候选模组的 id，按 id 升序（含被禁用的与装失败的；没扫到模组时为空）
+func get_mod_ids() -> Array[String]:
+	var out: Array[String] = []
+	out.assign(_manifests.keys())
+	out.sort()
+	return out
+
+
+## 某个模组的清单副本（没这个 id 返回空字典）；`name` / `version` / `author` / `description` 都在这
+func get_manifest(mod_id: String) -> Dictionary:
+	var manifest: Variant = _manifests.get(mod_id)
+	if manifest is Dictionary:
+		return (manifest as Dictionary).duplicate(true)
+	return {}
+
+
+## 下次启动会不会装这个模组：清单的 `enabled` 与用户覆盖合并后的结果，**不代表当前已装**
+func is_enabled(mod_id: String) -> bool:
+	var manifest: Variant = _manifests.get(mod_id)
+	if not (manifest is Dictionary):
+		return false
+	return _effective_enabled(mod_id, manifest)
+
+
+## 改启用状态：只写 `user://mods.cfg`，**重启后生效**（不碰运行中的实例）
+##
+## 返回是否真的改了；不认识的 id 返回 false。想立刻生效走 `reload_mods()`（实验性，会清注册表）。
+func set_enabled(mod_id: String, enabled: bool) -> bool:
+	var found: Variant = _manifests.get(mod_id)
+	if not (found is Dictionary):
+		Log.warn("ModLoader：未知模组「%s」，无法切换启用状态" % mod_id)
+		return false
+	var manifest := found as Dictionary
+	if _effective_enabled(mod_id, manifest) == enabled:
+		return false
+	## 覆盖表只存「与清单不一致」的项：改回清单默认值就把覆盖删掉，免得配置越攒越脏
+	if enabled == bool(manifest.get("enabled", true)):
+		_overrides.erase(mod_id)
+	else:
+		_overrides[mod_id] = enabled
+	_save_overrides()
+	Log.info("ModLoader：模组「%s」将于下次启动%s" % [mod_id, "启用" if enabled else "禁用"])
+	return true
+
+
+## 本次运行与配置不一致的模组：id → 重启后是否启用（空字典 = 开关都已生效）
+func get_pending_changes() -> Dictionary:
+	var out: Dictionary = {}
+	for mod_id: String in _manifests:
+		var want := _effective_enabled(mod_id, _manifests[mod_id])
+		if want and _disabled_mods.has(mod_id):
+			out[mod_id] = true
+		elif not want and _mods.has(mod_id):
+			out[mod_id] = false
+	return out
+
+
+## 清掉全部启用覆盖（恢复成各模组清单里的 enabled），同样重启后生效
+func reset_enabled_overrides() -> void:
+	if _overrides.is_empty():
+		return
+	_overrides.clear()
+	_save_overrides()
+	Log.info("ModLoader：启用状态覆盖已清空，恢复按各模组清单执行")
+
+
+## 热重载（实验性）：卸全部 → 重新扫描 → 一次装完，返回本次装上的个数
+##
+## 走的是 `unload_all()` 的语义：**事件监听与注册表都被清空**，已经构建好的场景若抓着
+## 旧内容引用（卡片 / 植物表里的数据）会失效。界面默认只做「重启后生效」，这个口子留给
+## 无界面流程或以后补上「原地重建」后再接按钮。
+func reload_mods() -> int:
+	unload_all()
+	prepare_install()
+	install_all()
+	var count := 0
+	for mod_id: String in installed_mods:
+		if bool(installed_mods[mod_id]):
+			count += 1
+	return count
+#endregion
+
+
 ## 卸掉全部模组并清空事件监听（主要给「回主菜单后热重载模组」预留）
 func unload_all() -> void:
 	for mod: ModBase in _mods.values():
@@ -180,6 +279,7 @@ func unload_all() -> void:
 	_skipped_mods.clear()
 	_dependents.clear()
 	_manifests.clear()
+	_disabled_mods.clear()
 	_all_loaded_fired = false
 	events.clear()
 	registries.clear()
@@ -312,4 +412,34 @@ func _drop_pending_dependents(failed_id: String) -> void:
 			continue
 		_queue.remove_at(i)
 		_mark_skipped(pending_id, "依赖「%s」未能安装" % String(dead[pending_id]))
+#endregion
+
+
+#region 启用覆盖存档
+## 清单 enabled 与用户覆盖合并后的结果（覆盖优先；覆盖表只存与清单不一致的项）
+func _effective_enabled(mod_id: String, manifest: Dictionary) -> bool:
+	if _overrides.has(mod_id):
+		return bool(_overrides[mod_id])
+	return bool(manifest.get("enabled", true))
+
+
+func _save_overrides() -> void:
+	var cfg := ConfigFile.new()
+	for mod_id: String in _overrides:
+		cfg.set_value(OVERRIDE_SECTION, mod_id, bool(_overrides[mod_id]))
+	var err := cfg.save(OVERRIDE_PATH)
+	if err != OK:
+		Log.warn("ModLoader：写入 %s 失败（err=%d）" % [OVERRIDE_PATH, err])
+
+
+func _read_overrides() -> void:
+	_overrides.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(OVERRIDE_PATH) != OK:
+		return
+	## 文件在但没有这一段（第一次写别的段 / 手改过）也算没配置，别让 get_section_keys 报错
+	if not cfg.has_section(OVERRIDE_SECTION):
+		return
+	for key: String in cfg.get_section_keys(OVERRIDE_SECTION):
+		_overrides[key] = bool(cfg.get_value(OVERRIDE_SECTION, key))
 #endregion

@@ -7,7 +7,7 @@ extends Control
 ## （`SettingsPanel.register_page()` → `add_page()`，运行期追加，key 去重）。
 ##
 ## 只做「壳 + 页路由」，内容全在 `SettingsPage` 里拼，组件见 `src/ui/widgets/`：
-##   SettingsPage / SettingsSection / SettingsRow / SettingsTabButton / KeyBindingRow
+##   SettingsPage / SettingsSection / SettingsRow / SettingsTabButton / KeyBindingRow / ModsBrowser
 ##
 ## 尺寸按 1066x600 基准算：面板 760x470 居中偏左，右边留 132 给页签。
 
@@ -31,6 +31,8 @@ var _pages: Array[SettingsPage] = []
 var _page_keys: Array[StringName] = []
 var _tab_buttons: Array[SettingsTabButton] = []
 var _binding_rows: Array[KeyBindingRow] = []
+## 模组页内容（左侧列表 + 右侧详情）；打开面板时刷新一次
+var _mods_browser: ModsBrowser = null
 var _active_page := 0
 var _capturing_rows := 0
 
@@ -54,6 +56,9 @@ func open() -> void:
 	visible = true
 	## 模组可能刚摘掉页签，下标要夹回合法范围
 	_select_page(clampi(_active_page, 0, _pages.size() - 1))
+	## 模组列表顺着运行期走：每次打开重读一遍候选 / 启用状态
+	if _mods_browser != null:
+		_mods_browser.refresh()
 
 
 func close() -> void:
@@ -113,9 +118,18 @@ func _build_tabs() -> void:
 
 func _build_pages() -> void:
 	_build_key_page(_add_page("快捷键", &"core.key_bindings"))
-	## 模组页留空：等模组系统接口定稿（`docs/架构.md` §4），界面先占位
-	_add_page("模组", &"core.mods")
+	_build_mods_page(_add_page("模组", &"core.mods"))
 	_select_page(0)
+
+
+## 模组页：左侧列表 + 右侧详情（`ModsBrowser`），开关只写配置、重启后生效
+func _build_mods_page(page: SettingsPage) -> void:
+	var browser := ModsBrowser.new()
+	browser.name = "ModsBrowser"
+	browser.setup()
+	page.set_body(browser)
+	browser.enabled_changed.connect(_on_mod_enabled_changed)
+	_mods_browser = browser
 
 
 func _build_key_page(page: SettingsPage) -> void:
@@ -265,4 +279,12 @@ func _cancel_all_captures() -> void:
 
 func _on_close_pressed() -> void:
 	close()
+#endregion
+
+
+#region 模组页
+## 启用开关只落盘、重启生效；这里记一条，方便和启动日志里的「被跳过」对上
+func _on_mod_enabled_changed(mod_id: String) -> void:
+	Log.info("设置面板：模组「%s」的启用状态已改（待重启 %d 处）"
+		% [mod_id, ModLoader.get_pending_changes().size()])
 #endregion

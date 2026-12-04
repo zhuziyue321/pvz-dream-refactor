@@ -1,0 +1,261 @@
+class_name ModsBrowser
+extends HBoxContainer
+## 设置面板「模组」页的内容：左侧列表（名字 + 启用开关）+ 右侧详情
+##
+## 数据全来自 `ModLoader`（红线：业务代码不扫 `res://mods/`）：
+##   · 候选清单 `get_mod_ids()` / `get_manifest()`
+##   · 启用状态 `is_enabled()`（清单 enabled 与用户覆盖合并后的结果）
+##   · 切换       `set_enabled()` —— **只写 `user://mods.cfg`，重启后生效**，不碰运行中的实例
+##
+## 热重载另有 `ModLoader.reload_mods()`，本界面不调：它会清注册表与事件监听，
+## 已构建的场景抓着旧内容引用会失效，属于「留给无界面流程 / 以后原地重建」的口子。
+##
+## 布局：左右两块都是半透明圆角面板，各自带 ScrollContainer；整块由设置页 `set_body()` 撑满。
+
+## 某个模组的启用状态被改动（参数是模组 id；面板可据此提示「重启后生效」）
+signal enabled_changed(mod_id: String)
+
+## 左侧列表宽（面板内容区约 724 宽，右边详情占剩下的）
+const LIST_WIDTH := 250.0
+## 列表行高
+const ROW_HEIGHT := 34.0
+## 内嵌小面板：比主面板淡一点，避免和面板边框打架
+const BOX_BG := Color(0.0, 0.0, 0.0, 0.35)
+const BOX_BORDER := Color(1.0, 1.0, 1.0, 0.35)
+## 列表选中行的底色
+const ROW_SELECTED := Color(1.0, 1.0, 1.0, 0.18)
+
+var _list: VBoxContainer
+var _detail: VBoxContainer
+var _summary: Label
+## 当前选中的模组 id（空串 = 还没选 / 一个都没有）
+var _selected_id := ""
+## id → 左侧行里的复选框（改完同步用；`set_pressed_no_signal` 避免回环）
+var _checks: Dictionary = {}
+
+
+## 构建界面（由 `SettingsPage.set_body()` 挂上去后调用）
+func setup() -> void:
+	add_theme_constant_override("separation", 12)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_build_list_panel()
+	_build_detail_panel()
+	refresh()
+
+
+## 重新读一遍 `ModLoader` 并重建两侧（面板打开时也调一次，对齐运行期变化）
+func refresh() -> void:
+	_rebuild_list()
+	var ids := ModLoader.get_mod_ids()
+	if _selected_id.is_empty() or not ids.has(_selected_id):
+		_selected_id = ids[0] if not ids.is_empty() else ""
+	_render_detail()
+	_update_summary()
+
+
+#region 搭建
+func _build_list_panel() -> void:
+	var panel := _make_panel()
+	panel.custom_minimum_size = Vector2(LIST_WIDTH, 0.0)
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(panel)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 8)
+	panel.add_child(column)
+
+	_summary = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
+	column.add_child(_summary)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+
+	_list = VBoxContainer.new()
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 4)
+	scroll.add_child(_list)
+
+
+func _build_detail_panel() -> void:
+	var panel := _make_panel()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(panel)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+
+	_detail = VBoxContainer.new()
+	_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail.add_theme_constant_override("separation", 8)
+	scroll.add_child(_detail)
+
+
+func _make_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",
+		UiStyle.box(BOX_BG, UiStyle.BUTTON_RADIUS, BOX_BORDER, 1, 10.0))
+	return panel
+#endregion
+
+
+#region 左侧列表
+func _rebuild_list() -> void:
+	_clear(_list)
+	_checks.clear()
+	var ids := ModLoader.get_mod_ids()
+	if ids.is_empty():
+		_list.add_child(UiStyle.label("尚未扫描到模组", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED))
+		return
+	for mod_id: String in ids:
+		_list.add_child(_make_row(mod_id))
+
+
+## 一行 = 名字按钮（点击看详情）+ 启用开关；选中行底色更亮
+func _make_row(mod_id: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+
+	var name_button := UiStyle.make_button("")
+	name_button.text = String(ModLoader.get_manifest(mod_id).get("name", mod_id))
+	name_button.tooltip_text = mod_id
+	name_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	name_button.clip_text = true
+	name_button.custom_minimum_size = Vector2(0.0, ROW_HEIGHT)
+	name_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mod_id == _selected_id:
+		name_button.add_theme_stylebox_override("normal", UiStyle.button_box(ROW_SELECTED))
+	name_button.pressed.connect(_on_row_pressed.bind(mod_id))
+	row.add_child(name_button)
+
+	var check := UiStyle.make_check_box("")
+	check.tooltip_text = "启用 / 禁用（重启后生效）"
+	check.set_pressed_no_signal(ModLoader.is_enabled(mod_id))
+	check.toggled.connect(_on_toggled.bind(mod_id))
+	row.add_child(check)
+	_checks[mod_id] = check
+	return row
+
+
+func _on_row_pressed(mod_id: String) -> void:
+	if mod_id == _selected_id:
+		return
+	_selected_id = mod_id
+	## 重建是为了换选中底色（按钮的 normal 样式是构建期定死的）
+	_rebuild_list()
+	_render_detail()
+
+
+func _on_toggled(pressed: bool, mod_id: String) -> void:
+	if not ModLoader.set_enabled(mod_id, pressed):
+		return
+	_sync_check(mod_id)
+	_update_summary()
+	enabled_changed.emit(mod_id)
+	if mod_id == _selected_id:
+		## 详情里的复选框也要跟上；信号回调里直接 free 掉自己不安全，延到帧末重建
+		_render_detail.call_deferred()
+
+
+## 把左侧行复选框拉回 `ModLoader` 的状态（不触发 `toggled`）
+func _sync_check(mod_id: String) -> void:
+	var check: Variant = _checks.get(mod_id)
+	if check is CheckBox:
+		(check as CheckBox).set_pressed_no_signal(ModLoader.is_enabled(mod_id))
+
+
+func _update_summary() -> void:
+	var ids := ModLoader.get_mod_ids()
+	var running := 0
+	for mod_id: String in ids:
+		if ModLoader.is_loaded(mod_id):
+			running += 1
+	var text := "共 %d 个 · 运行中 %d 个" % [ids.size(), running]
+	var pending := ModLoader.get_pending_changes()
+	if not pending.is_empty():
+		text += "\n%d 处改动待重启生效" % pending.size()
+	_summary.text = text
+#endregion
+
+
+#region 右侧详情
+func _render_detail() -> void:
+	_clear(_detail)
+	if _selected_id.is_empty():
+		_detail.add_child(UiStyle.label("左侧没有可选的模组", UiStyle.FONT_SIZE, UiStyle.TEXT_MUTED))
+		return
+
+	var mod_id := _selected_id
+	var manifest := ModLoader.get_manifest(mod_id)
+	var name_text := String(manifest.get("name", mod_id))
+	var version := String(manifest.get("version", "0.0.0"))
+
+	_detail.add_child(UiStyle.label(name_text, UiStyle.FONT_SIZE_SECTION))
+	_detail.add_child(UiStyle.label("v%s · %s" % [version, mod_id], UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED))
+	_detail.add_child(UiStyle.divider())
+
+	var author := String(manifest.get("author", ""))
+	if not author.is_empty():
+		_detail.add_child(UiStyle.label("作者：%s" % author, UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED))
+
+	var description := String(manifest.get("description", ""))
+	_detail.add_child(_wrapped(description if not description.is_empty() else "（这个模组没有写简介）",
+		description.is_empty()))
+
+	_detail.add_child(UiStyle.divider())
+	_detail.add_child(_wrapped("状态：" + _status_text(mod_id)))
+
+	var toggle_row := SettingsRow.new()
+	toggle_row.setup("启用")
+	var check := UiStyle.make_check_box("")
+	check.set_pressed_no_signal(ModLoader.is_enabled(mod_id))
+	check.toggled.connect(_on_toggled.bind(mod_id))
+	toggle_row.add_control(check)
+	_detail.add_child(toggle_row)
+
+	## 常量走 `class_name`（autoload 实例上取常量不稳妥）
+	_detail.add_child(_wrapped("开关写入 %s，重启游戏后生效。" % ModLoaderClass.OVERRIDE_PATH, true))
+
+	var deps := ModLoader.get_dependencies(mod_id)
+	var dependents := ModLoader.get_dependents(mod_id)
+	if not deps.is_empty():
+		_detail.add_child(_wrapped("依赖：%s" % "、".join(PackedStringArray(deps)), true))
+	if not dependents.is_empty():
+		_detail.add_child(_wrapped("被依赖：%s" % "、".join(PackedStringArray(dependents)), true))
+
+
+## 状态文案：运行中 / 已禁用 / 跳过原因（跳过原因来自 `ModLoader.get_skip_reason()`）
+func _status_text(mod_id: String) -> String:
+	if ModLoader.is_loaded(mod_id):
+		if ModLoader.is_enabled(mod_id):
+			return "运行中"
+		return "运行中 · 已禁用（重启后卸载）"
+	if not ModLoader.is_enabled(mod_id):
+		return "已禁用"
+	var reason := ModLoader.get_skip_reason(mod_id)
+	if reason.is_empty():
+		return "未加载"
+	return "加载失败：%s" % reason
+
+
+func _wrapped(text: String, muted: bool = false) -> Label:
+	var label := UiStyle.label(text,
+		UiStyle.FONT_SIZE_SMALL if muted else UiStyle.FONT_SIZE,
+		UiStyle.TEXT_MUTED if muted else UiStyle.TEXT)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label
+#endregion
+
+
+## 清空容器：先摘出树再排队释放，免得同一帧里新旧节点叠在一起
+func _clear(container: VBoxContainer) -> void:
+	for child: Node in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
