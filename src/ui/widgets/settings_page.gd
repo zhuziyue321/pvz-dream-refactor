@@ -14,6 +14,10 @@ extends VBoxContainer
 ##   · `add_footer_node(x)`            页脚（固定贴在页面底部，不随内容滚动）
 ##   · `set_body(x)`                   整页换成自定义布局（左右分栏这类，藏掉默认滚动列表）
 ##
+## 两种搭法：
+##   · `setup()`        —— 独占一页，自带 ScrollContainer（设置面板的页签页）
+##   · `setup_inline()` —— 内嵌，不建滚动区，`add_*` 直接落在本节点下（模组详情里嵌设置项）
+##
 ## 横向滚动关掉：内容宽度跟着面板走；纵向由 ScrollContainer 兜住。
 
 var _list: VBoxContainer
@@ -21,10 +25,9 @@ var _scroll: ScrollContainer
 var _footer: HBoxContainer
 
 
+## 独占一页：内容超长时由自己的 ScrollContainer 滚动
 func setup() -> void:
-	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 10)
+	_apply_common()
 
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -32,12 +35,35 @@ func setup() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
 
-	_list = VBoxContainer.new()
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 10)
+	_list = _make_list()
 	_scroll.add_child(_list)
+	_build_footer()
 
-	## 页脚放在 ScrollContainer 外面：内容再长也贴着页面底部
+
+## 内嵌用：外层已经有滚动容器时用这个，避免 ScrollContainer 套 ScrollContainer
+## （内层算不出高度，内容会被压扁）。模组详情里的设置项就是这样嵌进去的。
+func setup_inline() -> void:
+	_apply_common()
+	_list = _make_list()
+	add_child(_list)
+	_build_footer()
+
+
+func _apply_common() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 10)
+
+
+func _make_list() -> VBoxContainer:
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	return list
+
+
+## 页脚放在滚动区外面：内容再长也贴着页面底部
+func _build_footer() -> void:
 	_footer = HBoxContainer.new()
 	_footer.alignment = BoxContainer.ALIGNMENT_END
 	_footer.add_theme_constant_override("separation", 8)
@@ -94,8 +120,10 @@ func add_footer_node(control: Control) -> Control:
 ##
 ## 用于左右分栏这类「自己管滚动」的页面（如模组列表 `ModsBrowser`）。
 ## 换完之后不要再调本页的 `add_*` —— 那些会落到已隐藏的默认列表里，看不见。
+## 只在 `setup()` 模式下有意义；`setup_inline()` 没有自己的滚动区，这里只挪位置。
 func set_body(control: Control) -> Control:
-	_scroll.visible = false
+	if _scroll != null:
+		_scroll.visible = false
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	control.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(control)

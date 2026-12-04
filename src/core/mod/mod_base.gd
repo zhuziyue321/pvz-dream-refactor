@@ -40,6 +40,11 @@ var dependencies: Array[String] = []
 var optional_dependencies: Array[String] = []
 ## 模组私有数据区：同模组内跨回调共享状态，别的模组不应读写
 var data: Dictionary = {}
+## 设置项构建器（可空）：设置面板「模组」页选中本模组时，在右侧详情里调它拼设置项
+##
+## 不要自己建界面：构建器收到 `SettingsPage`，用它的 `add_toggle/add_slider/add_option/add_text`
+## 拼行即可——面板负责摆位、滚动与重建，模组只负责「有哪些设置项、改了写哪」。
+var settings_builder: Callable = Callable()
 
 ## 本模组通过 `listen()` 注册的监听（卸载时按这张表退订）
 var _subscriptions: Array[Dictionary] = []
@@ -67,6 +72,26 @@ func setup(manifest: Dictionary, dir: String, bus: ModEventBus, regs: ModRegistr
 ## 安装：总线与注册表已就绪，可订阅事件 / 向 AssetRegistry 注册资源 / 登记内容
 func on_load() -> void:
 	pass
+
+
+## 交出设置项构建器（在 `on_load()` 里调，参数形如 `_build_settings`）；不交就是没有设置
+##
+## 设置项显示在设置面板「模组」页的右侧详情里（选中本模组时），不另开页签。
+func set_settings_builder(builder: Callable) -> void:
+	settings_builder = builder
+
+
+## 有没有可展示的设置项（面板据此决定要不要画「设置」一段）
+func has_settings() -> bool:
+	return settings_builder.is_valid()
+
+
+## 由设置面板调用：把设置项拼进给定页面
+##
+## 参数实际类型是 `SettingsPage`，这里故意不收窄：`core/` 不反向依赖 `ui/` 的控件类型。
+func build_settings(page: Node) -> void:
+	if settings_builder.is_valid():
+		settings_builder.call(page)
 
 
 ## 往注册表登记一条内容，`path` 自动挂在本模组命名空间下（`demo_pea` → `example_mod:demo_pea`）

@@ -11,6 +11,7 @@ extends HBoxContainer
 ## 已构建的场景抓着旧内容引用会失效，属于「留给无界面流程 / 以后原地重建」的口子。
 ##
 ## 布局：左右两块都是半透明圆角面板，各自带 ScrollContainer；整块由设置页 `set_body()` 撑满。
+## 右侧详情末尾接模组自己的设置项（`ModBase.set_settings_builder()`），所以模组不另开页签。
 
 ## 某个模组的启用状态被改动（参数是模组 id；面板可据此提示「重启后生效」）
 signal enabled_changed(mod_id: String)
@@ -267,6 +268,26 @@ func _render_detail() -> void:
 	var reason := ModLoader.get_skip_reason(mod_id)
 	if not reason.is_empty():
 		_detail.add_child(_wrapped("跳过原因：%s" % reason, true))
+
+	## 模组自己的设置项接在最底下：先看清「这是什么」，再动手改
+	_add_settings(mod_id)
+
+
+## 详情的「设置」一段：模组在 `on_load()` 里交出的构建器往 `SettingsPage` 里拼行
+##
+## 走 `ModLoader.get_mod()` 拿实例（不扫模组目录）；没加载 / 被禁用的模组没有实例，
+## 也就不画这一段 —— 免得给「重启后才会出现」的控件做一份假界面。
+func _add_settings(mod_id: String) -> void:
+	var mod := ModLoader.get_mod(mod_id)
+	if mod == null or not mod.has_settings():
+		return
+	_detail.add_child(UiStyle.divider())
+	_detail.add_child(UiStyle.label("设置", UiStyle.FONT_SIZE_SECTION))
+	## 详情本身在 ScrollContainer 里，这里用内嵌模式，不再套一层滚动
+	var page := SettingsPage.new()
+	page.setup_inline()
+	_detail.add_child(page)
+	mod.build_settings(page)
 
 
 ## 顶部状态文案：只放一个短词，细节进 tooltip / 下方的跳过原因
