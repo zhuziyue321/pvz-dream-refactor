@@ -1,0 +1,176 @@
+class_name UiStyle
+extends RefCounted
+## 自制 UI 的统一样式工厂（静态方法，跨界面复用）
+##
+## 项目里没有 Theme 资源（`docs/模块/主菜单.md` 记了「没搬 Dream 的 pvz_theme.tres」），
+## 自制面板一律用 `StyleBoxFlat` + `theme_override_*` 现场拼。这里把「半透明黑底 /
+## 白色边框 / 白字 / 圆角矩形」这一套集中成常量与工厂，改风格只改本文件。
+##
+## 用法：`UiStyle.make_button("确定")` / `UiStyle.panel_box()` / `UiStyle.label("标题", 26)`
+## 字体取 `assets/fonts/方正少儿_GBK.ttf`，走 `AssetRegistry`（红线：不写裸 `load()`）。
+
+#region 配色
+## 正文白字
+const TEXT := Color(1.0, 1.0, 1.0, 1.0)
+## 次要说明文字（半透明白）
+const TEXT_MUTED := Color(1.0, 1.0, 1.0, 0.62)
+## 等待玩家按键时的提示色
+const TEXT_CAPTURING := Color(1.0, 0.92, 0.45, 1.0)
+## 面板底：半透明黑
+const PANEL_BG := Color(0.0, 0.0, 0.0, 0.75)
+## 面板边框：白
+const PANEL_BORDER := Color(1.0, 1.0, 1.0, 0.9)
+## 未选中页签的底色 / 边框
+const TAB_BG := Color(0.0, 0.0, 0.0, 0.45)
+const TAB_BORDER := Color(1.0, 1.0, 1.0, 0.45)
+## 按钮三态
+const BUTTON_BG := Color(0.0, 0.0, 0.0, 0.4)
+const BUTTON_BG_HOVER := Color(1.0, 1.0, 1.0, 0.14)
+const BUTTON_BG_PRESSED := Color(1.0, 1.0, 1.0, 0.26)
+#endregion
+
+#region 尺寸
+const FONT_PATH := "res://assets/fonts/方正少儿_GBK.ttf"
+const FONT_SIZE := 18
+const FONT_SIZE_SMALL := 14
+const FONT_SIZE_SECTION := 20
+const FONT_SIZE_TITLE := 26
+const RADIUS := 12
+const BUTTON_RADIUS := 8
+const BORDER_WIDTH := 2
+#endregion
+
+
+#region 字体与文字
+## 统一字体（AssetRegistry 里有缓存，重复取不会重复加载）
+static func font() -> Font:
+	return AssetRegistry.get_font(FONT_PATH)
+
+
+## 一个套好字体 / 字号 / 颜色的 Label
+static func label(text: String, font_size: int = FONT_SIZE, color: Color = TEXT) -> Label:
+	var node := Label.new()
+	node.text = text
+	node.add_theme_color_override("font_color", color)
+	node.add_theme_font_size_override("font_size", font_size)
+	var face := font()
+	if face != null:
+		node.add_theme_font_override("font", face)
+	return node
+
+
+## 一条 1px 白色分隔线（颜色靠 alpha 调淡）
+static func divider(alpha: float = 0.22) -> ColorRect:
+	var line := ColorRect.new()
+	line.color = Color(1.0, 1.0, 1.0, alpha)
+	line.custom_minimum_size = Vector2(0.0, 1.0)
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return line
+#endregion
+
+
+#region StyleBox
+## 圆角矩形：半透明底 + 可选边框
+static func box(bg: Color, radius: int = RADIUS, border: Color = PANEL_BORDER,
+		border_width: int = BORDER_WIDTH, padding: float = 0.0) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.set_corner_radius_all(radius)
+	style.set_border_width_all(border_width)
+	style.border_color = border
+	if padding > 0.0:
+		style.set_content_margin_all(padding)
+	style.anti_aliasing = true
+	return style
+
+
+## 面板主体：半透明黑 + 白边 + 圆角 + 内边距
+static func panel_box(padding: float = 18.0) -> StyleBoxFlat:
+	var style := box(PANEL_BG, RADIUS, PANEL_BORDER, BORDER_WIDTH, padding)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	style.shadow_size = 8
+	style.shadow_offset = Vector2(0.0, 3.0)
+	return style
+
+
+## 页签：左侧贴住面板 → 左边两角不圆、左边框为 0，看起来和面板连成一体
+static func tab_box(active: bool, hover: bool = false) -> StyleBoxFlat:
+	var bg := PANEL_BG if active else TAB_BG
+	var border := PANEL_BORDER if active else (Color(1.0, 1.0, 1.0, 0.75) if hover else TAB_BORDER)
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.corner_radius_top_left = 0
+	style.corner_radius_bottom_left = 0
+	style.corner_radius_top_right = RADIUS
+	style.corner_radius_bottom_right = RADIUS
+	style.border_width_left = 0
+	style.border_width_top = BORDER_WIDTH
+	style.border_width_right = BORDER_WIDTH
+	style.border_width_bottom = BORDER_WIDTH
+	style.border_color = border
+	style.content_margin_left = 10.0
+	style.content_margin_right = 12.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	style.anti_aliasing = true
+	return style
+
+
+## 小圆角按钮底
+static func button_box(bg: Color) -> StyleBoxFlat:
+	var style := box(bg, BUTTON_RADIUS, Color(1.0, 1.0, 1.0, 0.7), 1, 0.0)
+	style.content_margin_left = 14.0
+	style.content_margin_right = 14.0
+	style.content_margin_top = 6.0
+	style.content_margin_bottom = 6.0
+	return style
+#endregion
+
+
+#region 常用控件
+## 白字按钮（三态都是白字，靠底色区分）
+static func make_button(text: String, min_width: float = 0.0) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	if min_width > 0.0:
+		button.custom_minimum_size = Vector2(min_width, 0.0)
+	button.add_theme_font_size_override("font_size", FONT_SIZE)
+	var face := font()
+	if face != null:
+		button.add_theme_font_override("font", face)
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color",
+			"font_focus_color", "font_disabled_color"]:
+		button.add_theme_color_override(key, TEXT)
+	button.add_theme_stylebox_override("normal", button_box(BUTTON_BG))
+	button.add_theme_stylebox_override("hover", button_box(BUTTON_BG_HOVER))
+	button.add_theme_stylebox_override("pressed", button_box(BUTTON_BG_PRESSED))
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	return button
+
+
+## 白字勾选框（预留给后续开关型设置项）
+static func make_check_box(text: String) -> CheckBox:
+	var check := CheckBox.new()
+	check.text = text
+	check.focus_mode = Control.FOCUS_NONE
+	check.add_theme_font_size_override("font_size", FONT_SIZE)
+	var face := font()
+	if face != null:
+		check.add_theme_font_override("font", face)
+	for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		check.add_theme_color_override(key, TEXT)
+	return check
+
+
+## 白字滑条（预留给后续数值型设置项）
+static func make_slider(min_value: float, max_value: float, step: float) -> HSlider:
+	var slider := HSlider.new()
+	slider.min_value = min_value
+	slider.max_value = max_value
+	slider.step = step
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.custom_minimum_size = Vector2(160.0, 0.0)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return slider
+#endregion

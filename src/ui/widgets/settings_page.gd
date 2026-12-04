@@ -1,0 +1,116 @@
+class_name SettingsPage
+extends VBoxContainer
+## 设置面板里的一个页面（可滚动）
+##
+## 组件清单（后续加功能直接拼，不用碰面板壳）：
+##   · `add_section(title)`            分组标题 + 分隔线
+##   · `add_row("名称")`               名称 + 右侧控件槽
+##   · `add_hint("说明")`              灰色说明文字（自动换行）
+##   · `add_toggle(...)`               开关行
+##   · `add_slider(...)`               滑条 + 数值显示行
+##   · `add_gap(8)` / `add_node(x)`    空白 / 任意控件
+##   · `add_footer_node(x)`            页脚（固定贴在页面底部，不随内容滚动）
+##
+## 横向滚动关掉：内容宽度跟着面板走；纵向由 ScrollContainer 兜住。
+
+var _list: VBoxContainer
+var _footer: HBoxContainer
+
+
+func setup() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 10)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
+
+	_list = VBoxContainer.new()
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 10)
+	scroll.add_child(_list)
+
+	## 页脚放在 ScrollContainer 外面：内容再长也贴着页面底部
+	_footer = HBoxContainer.new()
+	_footer.alignment = BoxContainer.ALIGNMENT_END
+	_footer.add_theme_constant_override("separation", 8)
+	_footer.visible = false
+	add_child(_footer)
+
+
+#region 内容
+func add_section(title: String) -> SettingsSection:
+	var section := SettingsSection.new()
+	section.setup(title)
+	_list.add_child(section)
+	return section
+
+
+func add_row(label_text: String) -> SettingsRow:
+	var row := SettingsRow.new()
+	row.setup(label_text)
+	_list.add_child(row)
+	return row
+
+
+## 灰色说明文字；换行交给 Godot（`AUTOWRAP_WORD_SMART` 对中文按字断，长了会断在词中间，
+## 需要固定断点时在文案里手写 `\n`）
+func add_hint(text: String) -> Label:
+	var hint := UiStyle.label(text, UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list.add_child(hint)
+	return hint
+
+
+## 空白间隔（名字不能叫 `add_spacer`：BoxContainer 自带同名方法，重写会签名冲突）
+func add_gap(height: float) -> Control:
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0.0, height)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_list.add_child(gap)
+	return gap
+
+
+func add_node(control: Control) -> Control:
+	_list.add_child(control)
+	return control
+
+
+## 页脚控件（右对齐、贴页面底部；放了东西才显示）
+func add_footer_node(control: Control) -> Control:
+	_footer.add_child(control)
+	_footer.visible = true
+	return control
+
+
+## 开关型设置项；[param on_toggled] 收到 bool
+func add_toggle(label_text: String, value: bool, on_toggled: Callable = Callable()) -> SettingsRow:
+	var row := add_row(label_text)
+	var check := UiStyle.make_check_box("")
+	check.button_pressed = value
+	if on_toggled.is_valid():
+		check.toggled.connect(func(pressed: bool) -> void: on_toggled.call(pressed))
+	row.add_control(check)
+	return row
+
+
+## 数值型设置项（滑条 + 右侧数值）；[param on_changed] 收到 float
+func add_slider(label_text: String, min_value: float, max_value: float, step: float,
+		value: float, on_changed: Callable = Callable()) -> SettingsRow:
+	var row := add_row(label_text)
+	var slider := UiStyle.make_slider(min_value, max_value, step)
+	slider.value = value
+	var value_label := UiStyle.label(str(snappedf(value, step)), UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
+	value_label.custom_minimum_size = Vector2(48.0, 0.0)
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	slider.value_changed.connect(func(new_value: float) -> void:
+		value_label.text = str(snappedf(new_value, step))
+		if on_changed.is_valid():
+			on_changed.call(new_value))
+	row.add_control(slider)
+	row.add_control(value_label)
+	return row
+#endregion
