@@ -9,6 +9,7 @@ class_name SettingsPanelClass
 ##   · 本文件 —— 生命周期、层号、输入拦截（开关 / 面板开着时吃掉按键）
 ##   · `SettingsScreen` —— 界面壳（样式、页签、页路由）
 ##   · `KeyBindings` —— 快捷键数据（默认值 / 改绑 / 存档）
+##   · 模组 —— 走 `register_page()` 挂自己的页签（`unregister_page()` 摘）
 ##
 ## 输入拦截的两个要点：
 ##   1. 开关走 `_input`（早于下层的 `_unhandled_input`），否则标题画面「任意按键进主菜单」
@@ -74,4 +75,28 @@ func close() -> void:
 
 func is_open() -> bool:
 	return screen.visible
+#endregion
+
+
+#region 页签注册（模组用）
+## 给设置面板加一个页签 + 一页，返回是否成功
+##
+## 模组在自己的 `on_load()` 里调；`key` 全局唯一（建议 `<模组id>:<用途>`），
+## 重复注册只告警不覆盖。`builder` 收到 `SettingsPage`，用它的 `add_*` 拼内容；
+## 不传就是一个空页（内容以后再补）。
+func register_page(key: StringName, tab_title: String, builder: Callable = Callable()) -> bool:
+	if screen == null:
+		Log.error("设置面板：界面尚未就绪，无法注册页签「%s」" % tab_title)
+		return false
+	return screen.add_page(key, tab_title, builder)
+
+
+## 摘掉模组注册的页签（模组 `on_unload()` 里调；核心页签不能用这个摘）
+func unregister_page(key: StringName) -> bool:
+	if screen == null:
+		return false
+	if not screen.remove_page(key):
+		Log.warn("设置面板：页签 key「%s」不存在，无法移除" % key)
+		return false
+	return true
 #endregion

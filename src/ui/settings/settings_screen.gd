@@ -3,7 +3,8 @@ extends Control
 ## 设置面板的界面壳（由 autoload `SettingsPanel` 实例化并常驻）
 ##
 ## 样式：半透明黑底 + 白色边框 + 白字 + 圆角矩形（`UiStyle`）；
-## 页签贴在面板**右侧**、由上到下竖排：「快捷键」「模组」。
+## 页签贴在面板**右侧**、由上到下竖排：核心页「快捷键」「模组」，模组注册的页接在后面
+## （`SettingsPanel.register_page()` → `add_page()`，运行期追加，key 去重）。
 ##
 ## 只做「壳 + 页路由」，内容全在 `SettingsPage` 里拼，组件见 `src/ui/widgets/`：
 ##   SettingsPage / SettingsSection / SettingsRow / SettingsTabButton / KeyBindingRow
@@ -26,6 +27,8 @@ var _body: PanelContainer
 var _tabs: VBoxContainer
 var _page_holder: Control
 var _pages: Array[SettingsPage] = []
+## 与 `_pages` 一一对应的页签 key（核心页 `core.*`，模组页用自己命名空间）
+var _page_keys: Array[StringName] = []
 var _tab_buttons: Array[SettingsTabButton] = []
 var _binding_rows: Array[KeyBindingRow] = []
 var _active_page := 0
@@ -49,7 +52,8 @@ func _ready() -> void:
 func open() -> void:
 	_cancel_all_captures()
 	visible = true
-	_select_page(_active_page)
+	## 模组可能刚摘掉页签，下标要夹回合法范围
+	_select_page(clampi(_active_page, 0, _pages.size() - 1))
 
 
 func close() -> void:
@@ -108,9 +112,9 @@ func _build_tabs() -> void:
 
 
 func _build_pages() -> void:
-	_build_key_page(_add_page("快捷键"))
+	_build_key_page(_add_page("快捷键", &"core.key_bindings"))
 	## 模组页留空：等模组系统接口定稿（`docs/架构.md` §4），界面先占位
-	_add_page("模组")
+	_add_page("模组", &"core.mods")
 	_select_page(0)
 
 
@@ -133,20 +137,71 @@ func _build_key_page(page: SettingsPage) -> void:
 	page.add_footer_node(reset_all)
 
 
-## 加一个页面 + 一个页签，返回页面本体
-func _add_page(tab_title: String) -> SettingsPage:
+## 加一个页面 + 一个页签，返回页面本体；`key` 用于去重与卸载
+func _add_page(tab_title: String, key: StringName) -> SettingsPage:
 	var page := SettingsPage.new()
 	page.setup()
 	_page_holder.add_child(page)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_pages.append(page)
+	_page_keys.append(key)
 
 	var button := SettingsTabButton.new()
 	button.setup(tab_title)
-	button.pressed.connect(_select_page.bind(_pages.size() - 1))
+	## 绑 key 而不是下标：摘页签时下标会挪，key 不会
+	button.pressed.connect(_select_page_by_key.bind(key))
 	_tabs.add_child(button)
 	_tab_buttons.append(button)
 	return page
+
+
+#region 页签注册（模组用）
+## 追加一个页签 + 一个空页，返回是否成功；`builder` 收到 `SettingsPage`，往里拼内容
+##
+## `key` 全局唯一（建议 `<模组id>:<用途>`）：重复注册只告警并返回 false，
+## 卸载用同一个 key 调 `remove_page()`。`builder` 留空就是一个空页。
+func add_page(key: StringName, tab_title: String, builder: Callable = Callable()) -> bool:
+	if key == &"":
+		Log.error("设置面板：页签 key 不能为空（页签「%s」）" % tab_title)
+		return false
+	if find_page(key) >= 0:
+		Log.warn("设置面板：页签 key「%s」重复注册，忽略（页签「%s」）" % [key, tab_title])
+		return false
+	var page := _add_page(tab_title, key)
+	if builder.is_valid():
+		builder.call(page)
+	Log.info("设置面板：新增页签「%s」（key=%s）" % [tab_title, key])
+	return true
+
+
+## 按 key 摘掉页签与页面；摘的是当前页时回落到首页
+func remove_page(key: StringName) -> bool:
+	var index := find_page(key)
+	if index < 0:
+		return false
+	var tab_title := _tab_buttons[index].text
+	var was_active := _active_page == index
+	var page := _pages[index]
+	var button := _tab_buttons[index]
+	_pages.remove_at(index)
+	_page_keys.remove_at(index)
+	_tab_buttons.remove_at(index)
+	page.queue_free()
+	button.queue_free()
+	## 下标挪了：活动页跟着左移，被摘掉就回首页
+	if _active_page > index:
+		_active_page -= 1
+	elif was_active:
+		_active_page = 0
+	_select_page(_active_page)
+	Log.info("设置面板：移除页签「%s」（key=%s）" % [tab_title, key])
+	return true
+
+
+## 页签 key 的下标；没有返回 -1
+func find_page(key: StringName) -> int:
+	return _page_keys.find(key)
+#endregion
 
 
 func _select_page(index: int) -> void:
@@ -158,6 +213,10 @@ func _select_page(index: int) -> void:
 		_pages[i].visible = i == index
 	for i in _tab_buttons.size():
 		_tab_buttons[i].set_active(i == index)
+
+
+func _select_page_by_key(key: StringName) -> void:
+	_select_page(find_page(key))
 
 
 ## 居中摆放：面板在左、页签贴它右边；面板尺寸变了只动这里
