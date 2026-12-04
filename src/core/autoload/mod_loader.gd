@@ -2,19 +2,171 @@ extends Node
 class_name ModLoaderClass
 ## 模组加载器（autoload: ModLoader）
 ##
-## 目标架构：**类 Minecraft Forge**（事件总线 / 注册表 / 生命周期钩子），设计待定，
-## 见 `docs/架构.md` §4。当前只提供标题画面加载条需要的「安装队列」三件套，
-## 让加载流程先跑通；真正的发现 / 依赖排序 / 事件分发后续再补。
+## 类 Minecraft Forge 的模组入口，目前落地了三块：**模组发现 + 安装队列 + 事件总线**。
+## 注册表（卡片 / 角色 / 关卡等 id 注册）与依赖排序尚未实现，见 `docs/架构.md` §4。
+##
+## 业务代码只认这里：取事件总线用 `ModLoader.events`，查模组用 `get_mod()`；
+## **不允许**业务代码自己扫 `res://mods/` 或实例化模组脚本。
+##
+## 模组结构（一个目录一个模组）：
+##   res://mods/<目录>/mod.json   ## id / name / version / entry / enabled
+##   res://mods/<目录>/main.gd    ## extends ModBase（文件名可用 entry 改）
+##
+## 安装顺序：目录名升序（确定性优先，依赖排序以后再做）。
+## 加载条：`prepare_install()` 扫一次排队，标题画面每帧 `install_step()` 装一个。
 
-## 已安装模组：id → bool（运行期关掉的模组留 false，不能按 size 算个数）
+## 模组根目录
+const MODS_ROOT := "res://mods"
+## 模组清单文件名
+const MANIFEST_FILE := "mod.json"
+## 清单未写 entry 时的入口脚本
+const DEFAULT_ENTRY := "main.gd"
+
+## 已安装模组：id → bool（运行期关掉 / 清单里禁用 / 安装失败的留 false，不能按 size 算个数）
 var installed_mods: Dictionary = {}
+## 事件总线（面向模组；核心事件也走这里发）
+var events: ModEventBus
+
+## 待装队列：Array[Dictionary{dir: String, manifest: Dictionary}]
+var _queue: Array[Dictionary] = []
+## 已装模组实例：id → ModBase
+var _mods: Dictionary = {}
+## 本轮是否已经发过 `core.mods_loaded`（空载时也要发一次）
+var _all_loaded_fired := false
 
 
-## 排队待装模组，返回本次待装个数（当前无模组，恒为 0）
+func _init() -> void:
+	events = ModEventBus.new()
+
+
+## 扫描 `res://mods/` 并排好待装队列，返回本次待装个数
+##
+## 每次调用都会重置队列与 `installed_mods`；当前只在启动时调一次。
 func prepare_install() -> int:
-	return 0
+	_queue.clear()
+	_mods.clear()
+	installed_mods.clear()
+	_all_loaded_fired = false
+	for entry: Dictionary in _scan_mod_dirs():
+		var manifest: Dictionary = entry["manifest"]
+		var mod_id := String(manifest["id"])
+		if installed_mods.has(mod_id):
+			Log.error("ModLoader：模组 id 重复「%s」，跳过 %s" % [mod_id, String(entry["dir"])])
+			continue
+		if not bool(manifest.get("enabled", true)):
+			installed_mods[mod_id] = false
+			Log.info("ModLoader：模组「%s」在清单里被禁用，跳过" % mod_id)
+			continue
+		_queue.append(entry)
+	Log.info("ModLoader：扫描 %s，待装 %d 个模组" % [MODS_ROOT, _queue.size()])
+	return _queue.size()
 
 
 ## 装一个模组（加载条一帧调一次）；返回是否已全部装完
 func install_step() -> bool:
-	return true
+	if not _queue.is_empty():
+		_install_one(_queue.pop_front())
+	if _queue.is_empty() and not _all_loaded_fired:
+		_fire_all_loaded()
+	return _queue.is_empty()
+
+
+## 一次性装完全部（无头 / 探针跳过加载条动画时用；正常启动走 prepare_install + install_step）
+func install_all() -> void:
+	while not _queue.is_empty():
+		_install_one(_queue.pop_front())
+	if not _all_loaded_fired:
+		_fire_all_loaded()
+
+
+## 取已安装的模组实例（没装 / 装失败返回 null）
+func get_mod(mod_id: String) -> ModBase:
+	return _mods.get(mod_id) as ModBase
+
+
+## 卸掉全部模组并清空事件监听（主要给「回主菜单后热重载模组」预留）
+func unload_all() -> void:
+	for mod: ModBase in _mods.values():
+		mod._release()
+	_mods.clear()
+	_queue.clear()
+	installed_mods.clear()
+	_all_loaded_fired = false
+	events.clear()
+	Log.info("ModLoader：已卸载全部模组并清空事件监听")
+
+
+#region 发现
+## 扫 `mods/` 子目录并读清单：有效的按目录名升序返回，没有 `mod.json` 的目录跳过
+func _scan_mod_dirs() -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	var dir := DirAccess.open(MODS_ROOT)
+	if dir == null:
+		return found
+	for sub: String in dir.get_directories():
+		var mod_dir := MODS_ROOT + "/" + sub
+		var manifest := _read_manifest(mod_dir)
+		if manifest.is_empty():
+			Log.warn("ModLoader：%s 下没有有效的 %s，跳过" % [mod_dir, MANIFEST_FILE])
+			continue
+		found.append({"dir": mod_dir, "manifest": manifest})
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a["dir"]) < String(b["dir"]))
+	return found
+
+
+## 读一个模组目录的清单；失败返回空字典（调用方据此跳过该目录）
+func _read_manifest(mod_dir: String) -> Dictionary:
+	var path := mod_dir + "/" + MANIFEST_FILE
+	if not FileAccess.file_exists(path):
+		return {}
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		Log.error("ModLoader：模组清单打不开（%s，err=%d）" % [path, FileAccess.get_open_error()])
+		return {}
+	var text := file.get_as_text()
+	file.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		Log.error("ModLoader：模组清单不是合法 JSON 对象（%s）" % path)
+		return {}
+	var manifest: Dictionary = parsed
+	if String(manifest.get("id", "")).is_empty():
+		manifest["id"] = mod_dir.get_file()
+	return manifest
+#endregion
+
+
+#region 安装
+## 实例化并跑一个模组的 on_load；失败只记日志，不让加载条卡死
+func _install_one(entry: Dictionary) -> void:
+	var mod_dir: String = entry["dir"]
+	var manifest: Dictionary = entry["manifest"]
+	var mod_id := String(manifest["id"])
+	var script_path := mod_dir + "/" + String(manifest.get("entry", DEFAULT_ENTRY))
+	var script := AssetRegistry.get_resource(script_path) as Script
+	if script == null:
+		installed_mods[mod_id] = false
+		Log.error("ModLoader：模组「%s」入口脚本取不到，跳过：%s" % [mod_id, script_path])
+		return
+	var instance := script.new() as ModBase
+	if instance == null:
+		installed_mods[mod_id] = false
+		Log.error("ModLoader：模组「%s」入口脚本不是 ModBase 子类：%s" % [mod_id, script_path])
+		return
+	instance.setup(manifest, mod_dir, events)
+	_mods[mod_id] = instance
+	installed_mods[mod_id] = true
+	instance.on_load()
+	Log.info("ModLoader：模组「%s」（%s v%s）安装完成" % [mod_id, instance.display_name, instance.version])
+	events.emit(&"mod.loaded", {"id": mod_id, "name": instance.display_name, "mod": instance})
+
+
+## 通知所有模组「全部装完」并广播核心事件（空载也广播一次，监听方不用判空）
+func _fire_all_loaded() -> void:
+	_all_loaded_fired = true
+	for mod: ModBase in _mods.values():
+		mod.on_all_loaded()
+	events.emit(&"core.mods_loaded", {"count": _mods.size()})
+	Log.info("ModLoader：全部模组加载完成（%d 个）" % _mods.size())
+#endregion

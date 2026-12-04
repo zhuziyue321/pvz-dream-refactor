@@ -23,6 +23,7 @@ func change_scene(scene_path: String) -> void:
 	if scene_path.is_empty():
 		Log.error("GlobalUtils.change_scene：场景路径为空，忽略本次切换")
 		return
+	ModLoader.events.emit(&"core.scene_changing", {"path": scene_path})
 	_switch_serial += 1
 	_change_scene_async(scene_path, _switch_serial)
 

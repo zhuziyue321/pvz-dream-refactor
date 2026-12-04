@@ -226,7 +226,10 @@ func _ready() -> void:
 
 	## 无头（CI / 探针）与探针跑批没有观看者：跳过 logo / 加载条动画，直接进主菜单。
 	## 探针等 start_menu 的超时只有几秒，不能被这段启动动画吃掉。
+	## 模组仍要装：探针可能就是要验模组改出来的行为（同步装完，没有加载条可推进）。
 	if _should_skip_animation():
+		ModLoader.prepare_install()
+		ModLoader.install_all()
 		_finish()
 		return
 
@@ -334,6 +337,10 @@ func _enter_ready() -> void:
 	_status.mouse_filter = Control.MOUSE_FILTER_STOP
 	Log.info("标题画面：资源加载完成（%d 条，%.2f s，缓存 %d 条），等待玩家点击开始"
 		% [_paths.size(), _elapsed_sec(), AssetRegistry.get_cached_count()])
+	ModLoader.events.emit(&"core.title_screen_ready", {
+		"resource_count": _paths.size(),
+		"cached_count": AssetRegistry.get_cached_count(),
+	})
 	_log_stage_timing()
 	_save_stage_ms()
 
