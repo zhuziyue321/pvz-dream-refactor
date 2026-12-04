@@ -42,6 +42,10 @@ const BORDER_WIDTH := 2
 
 
 #region 字体与文字
+## 自绘图标缓存：勾选框图标每帧重画没必要，按「勾选 / 未勾选」各存一份
+static var _check_icons: Dictionary = {}
+
+
 ## 统一字体（AssetRegistry 里有缓存，重复取不会重复加载）
 static func font() -> Font:
 	return AssetRegistry.get_font(FONT_PATH)
@@ -149,7 +153,10 @@ static func make_button(text: String, min_width: float = 0.0) -> Button:
 	return button
 
 
-## 白字勾选框（预留给后续开关型设置项）
+## 白字勾选框（开关型设置项）
+##
+## 图标自绘：引擎默认主题的空方框在面板暗底上几乎看不见（等于没控件），
+## 这里画一个 18px 的白边方框 —— **关闭状态也始终有边框**，勾选后再叠一个对勾。
 static func make_check_box(text: String) -> CheckBox:
 	var check := CheckBox.new()
 	check.text = text
@@ -160,7 +167,66 @@ static func make_check_box(text: String) -> CheckBox:
 		check.add_theme_font_override("font", face)
 	for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		check.add_theme_color_override(key, TEXT)
+	check.add_theme_icon_override("unchecked", check_box_icon(false))
+	check.add_theme_icon_override("checked", check_box_icon(true))
 	return check
+
+
+## 勾选框图标（18×18，带缓存）：白边方框 + 可选对勾
+##
+## 不用 `UiStyle.box()` 那种 StyleBox：`CheckBox` 的方框是 icon 画的，
+## 主题里的 stylebox 只当背景，改边框改不到它。
+static func check_box_icon(checked: bool) -> ImageTexture:
+	var key := "checked" if checked else "unchecked"
+	if _check_icons.has(key):
+		return _check_icons[key]
+	var side := 18
+	var img := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	## 边框 2px：勾选时略亮，未勾选也留边（否则暗底上看不见控件）
+	var border := Color(1.0, 1.0, 1.0, 0.95 if checked else 0.75)
+	for i in side:
+		for t in 2:
+			img.set_pixel(i, t, border)
+			img.set_pixel(i, side - 1 - t, border)
+			img.set_pixel(t, i, border)
+			img.set_pixel(side - 1 - t, i, border)
+	if checked:
+		_paint_line(img, Vector2i(4, 9), Vector2i(8, 12), TEXT)
+		_paint_line(img, Vector2i(8, 12), Vector2i(13, 5), TEXT)
+	var tex := ImageTexture.create_from_image(img)
+	_check_icons[key] = tex
+	return tex
+
+
+## 在 Image 上画 2px 粗的线（Bresenham + 每点 2×2）
+static func _paint_line(img: Image, from: Vector2i, to: Vector2i, color: Color) -> void:
+	var dx := absi(to.x - from.x)
+	var dy := -absi(to.y - from.y)
+	var sx := 1 if from.x < to.x else -1
+	var sy := 1 if from.y < to.y else -1
+	var err := dx + dy
+	var point := from
+	while true:
+		_paint_dot(img, point, color)
+		if point == to:
+			break
+		var doubled := err * 2
+		if doubled >= dy:
+			err += dy
+			point.x += sx
+		if doubled <= dx:
+			err += dx
+			point.y += sy
+
+
+static func _paint_dot(img: Image, point: Vector2i, color: Color) -> void:
+	for ox in 2:
+		for oy in 2:
+			var x := point.x + ox
+			var y := point.y + oy
+			if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+				img.set_pixel(x, y, color)
 
 
 ## 白字滑条（数值型设置项）
