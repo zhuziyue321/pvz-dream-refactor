@@ -10,6 +10,14 @@ extends Node2D
 ##   · `SystemAlpha "1,95 0,100"` → 前 95% 全不透明，最后 5% 线性淡到 0；
 ##   · 每颗粒子开局随机定格一帧（原版没开 `Animated`）。
 ##
+## 命中溅射那批 emitter 还用到四个可选键（旧调用方不给时行为不变）：
+##   · `random_angle`：原版 `LaunchAngle` 恒 0 时按圆发射器随机取 0~360°；
+##   · `count_min` / `count_max`：`SpawnMinActive [6 10]` 这种区间撒点；
+##   · `scale_start_min/max` + `scale_ramp_ticks`：`ParticleScale [.4 .6] [.8 1.2]`
+##     这类从起始区间长到 `scale_min/max` 的轨道（`scale_ramp_ticks` 省略时按整段寿命）；
+##   · `alpha`：`ParticleAlpha .9,70 0` 这类**恒定**不透明度（寿命短于轨道起点时不会淡出），
+##     与 `alpha_fade_from`（`SystemAlpha` 轨道）相乘。
+##
 ## 比种植特效多出来的两样（`ZombieHead.xml` / `ZombieArm.xml` 用到）：
 ##   · `ground_y`（原版 `GroundConstraint`）：粒子掉到这个本地 y 就停在地面；
 ##   · `bounce` / `collision_spin_min/max`（原版 `CollisionReflect` / `CollisionSpin`）：
@@ -37,8 +45,12 @@ class Particle:
 	var spin: float = 0.0
 	## 每 tick 的旋转增量（弧度）
 	var spin_speed: float = 0.0
-	## 等比缩放，原版 `ParticleScale`
+	## 等比缩放，原版 `ParticleScale` 当前值
 	var scale: float = 1.0
+	## 缩放轨道的起点 / 终点 / 爬升 tick 数（没给轨道时三者相同）
+	var scale_start: float = 1.0
+	var scale_end: float = 1.0
+	var scale_ramp: int = 1
 	## 已经活了几个 tick
 	var age: int = 0
 	## 总共能活几个 tick（`ParticleDuration`）
@@ -112,7 +124,11 @@ func _setup_particles() -> bool:
 		Log.error("粒子：帧表为空（%s）" % path)
 		return false
 	## 原版一次「补足到 SpawnMinActive 个」，这批粒子同时出生
-	for _i in int(_definition.get("count", 1)):
+	var count := int(_definition.get("count", 1))
+	if _definition.has("count_min") or _definition.has("count_max"):
+		count = randi_range(int(_definition.get("count_min", count)),
+				int(_definition.get("count_max", count)))
+	for _i in count:
 		_particles.append(_make_particle())
 	queue_redraw()
 	return true
@@ -122,8 +138,11 @@ func _setup_particles() -> bool:
 ## （原版 `SpawnParticle()` 末尾也调一次 `UpdateParticle()`）
 func _make_particle() -> Particle:
 	var particle := Particle.new()
+	## 原版 `FloatTrackIsConstantZero(mLaunchAngle)` 时圆发射器随机取角度
 	var angle := deg_to_rad(randf_range(
 		float(_definition.get("angle_min", 0.0)), float(_definition.get("angle_max", 0.0))))
+	if bool(_definition.get("random_angle", false)):
+		angle = randf() * TAU
 	var direction := Vector2(sin(angle), cos(angle))
 	var radius := randf_range(
 		float(_definition.get("radius_min", 0.0)), float(_definition.get("radius_max", 0.0)))
@@ -132,14 +151,22 @@ func _make_particle() -> Particle:
 	particle.region = _regions[randi() % _regions.size()]
 	particle.offset = direction * radius
 	particle.velocity = direction * speed
-	particle.scale = randf_range(
+	particle.scale_end = randf_range(
 		float(_definition.get("scale_min", 1.0)), float(_definition.get("scale_max", 1.0)))
+	if _definition.has("scale_start_min") or _definition.has("scale_start_max"):
+		particle.scale_start = randf_range(
+			float(_definition.get("scale_start_min", 1.0)),
+			float(_definition.get("scale_start_max", 1.0)))
+	else:
+		particle.scale_start = particle.scale_end
+	particle.duration = maxi(int(_definition.get("duration",
+		_definition.get("system_duration", 1))), 1)
+	particle.scale_ramp = maxi(int(_definition.get("scale_ramp_ticks", particle.duration)), 1)
+	particle.scale = particle.scale_start
 	if bool(_definition.get("random_launch_spin", false)):
 		particle.spin = randf() * TAU
 	particle.spin_speed = _random_spin_speed(
 		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0)))
-	particle.duration = maxi(int(_definition.get("duration",
-		_definition.get("system_duration", 1))), 1)
 	_advance(particle)
 	return particle
 
@@ -198,6 +225,9 @@ func _advance(particle: Particle) -> bool:
 	particle.offset += particle.velocity
 	particle.spin += particle.spin_speed
 	particle.age += 1
+	if not is_equal_approx(particle.scale_start, particle.scale_end):
+		var t := clampf(float(particle.age) / float(particle.scale_ramp), 0.0, 1.0)
+		particle.scale = lerpf(particle.scale_start, particle.scale_end, t)
 	_apply_ground_constraint(particle)
 	return true
 
@@ -238,7 +268,8 @@ func _evaluate_alpha() -> float:
 func _draw() -> void:
 	if _texture == null:
 		return
-	var color := Color(1.0, 1.0, 1.0, _alpha)
+	var color := Color(1.0, 1.0, 1.0,
+		_alpha * float(_definition.get("alpha", 1.0)))
 	for particle: Particle in _particles:
 		draw_set_transform(particle.offset, particle.spin,
 			Vector2(particle.scale, particle.scale))

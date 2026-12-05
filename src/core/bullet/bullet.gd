@@ -14,8 +14,9 @@ extends Entity
 ##   · 生命周期：`lifetime` 到期 / 命中后按穿透决定收场；
 ##   · 命中：阵营自检 → 扣血 → `hit_target` → `_after_hit()` → 穿透 / `die()`。
 ##
-## 差异点留给子类：溅射 / 减速 / 眩晕等效果覆盖 `_after_hit()`；命中演出覆盖 `_on_died()`；
-## 新的弹道覆盖 `_drive(delta)`。**本类不认识任何具体子弹**。
+## 效果：`chills` 这类**数据标记**在 `_after_hit()` 里统一结算；溅射 / 眩晕等还没接的
+## 效果留给子类覆盖 `_after_hit()`，命中演出覆盖 `_on_died()`，新弹道覆盖 `_drive(delta)`。
+## **本类不认识任何具体子弹**。
 ##
 ## 建法：
 ##   var bullet := BulletRegistry.spawn(ModLoader.registries, &"pvz:pea", global_position,
@@ -238,9 +239,23 @@ func _update_visual() -> void:
 
 
 #region 命中
+## 碰撞矩形（原版 `Projectile::GetProjectileRect()`）；位置口径与原版一致：`position` 是 40x40 框左上角
+func get_collision_rect() -> Rect2:
+	if definition == null:
+		return Rect2(position, Vector2(40.0, 40.0))
+	match definition.motion:
+		BulletDef.MOTION_STRAIGHT, BulletDef.MOTION_BACKWARDS, BulletDef.MOTION_PUFF:
+			## 豌豆类：`Rect(mX - 15, mY, mWidth + 15, mHeight)`
+			return Rect2(position + Vector2(-15.0, 0.0), Vector2(55.0, 40.0))
+		_:
+			return Rect2(position, Vector2(40.0, 40.0))
+
+
 ## 这个目标现在能不能打：活着 + 敌对 + 本次飞行还没打过
 func can_hit(target: Entity) -> bool:
 	if target == null or not is_alive():
+		return false
+	if not target.is_alive():
 		return false
 	if not is_hostile_to(target):
 		return false
@@ -272,9 +287,19 @@ func hit(target: Entity) -> bool:
 	return true
 
 
-## 命中后的子类扩展（溅射 / 减速 / 眩晕 / 特殊效果；默认什么都不做）
-func _after_hit(_target: Entity) -> void:
-	pass
+## 命中后的效果（减速 / 溅射 / 眩晕这类「看数据标记」的通用效果都在这里）
+##
+## 白日植物的子弹只用到 `chills`（寒冰豌豆）；火豌豆的 `burns`、玉米的 `stuns` 等
+## 要等僵尸侧的燃烧 / 眩晕状态落地再加。
+func _after_hit(target: Entity) -> void:
+	if definition == null:
+		return
+	var zombie := target as Zombie
+	if zombie != null:
+		## 命中溅射 + 撞击音（原版 `Projectile::DoImpact()`）；闪白在 `Zombie.take_damage()`
+		ZombieParticles.hit(zombie, self)
+		if definition.chills():
+			zombie.apply_chill()
 #endregion
 
 

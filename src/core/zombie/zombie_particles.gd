@@ -162,6 +162,12 @@ static func drop_arm(zombie: Zombie) -> void:
 	_spawn(zombie, ARM, ARM_TRACK, ARM_FALLBACK)
 
 
+## 子弹命中僵尸的溅射 / 撞击音：具体分弹种演出交给 `BulletImpactEffect`
+## （原版 `Projectile::DoImpact()` 的 `AddAttachedParticle()` + `PlayImpactSound()`）
+static func hit(zombie: Zombie, bullet: Bullet) -> void:
+	BulletImpactEffect.play(zombie, bullet)
+
+
 #region 内部
 ## 头盔 / 护盾按破损档取贴图（0 完好 / 1 一档破 / 2 二档破）
 static func get_gear_texture(kind: StringName, damage_index: int) -> String:
@@ -220,4 +226,6 @@ static func _track_offset(zombie: Zombie, track: StringName, fallback: Vector2) 
 		return fallback
 	## 动画把 track 变换写在 `Sprite2D.position` 上（R2GA 场景根 = reanim 原点）
 	return sprite.global_position - zombie.global_position
+
+
 #endregion
