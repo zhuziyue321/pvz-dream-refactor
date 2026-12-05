@@ -1,0 +1,110 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://src/menus/store_screen/store_screen.gd" id="1_root"]
+[ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_Background.jpg" id="3_bg"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_MainMenuButton.png" id="4_back"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_MainMenuButtonHighlight.png" id="5_back_hl"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_MainMenuButtonDown.png" id="6_back_down"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_PrevButton.png" id="7_prev"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_PrevButtonHighlight.png" id="8_prev_hl"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_NextButton.png" id="9_next"]
+[ext_resource type="Texture2D" path="res://pak/images/Store_NextButtonHighlight.png" id="10_next_hl"]
+
+[node name="StoreScreen" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_root")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 1)
+
+[node name="Stage" type="Control" parent="."]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -300.0
+offset_right = 400.0
+offset_bottom = 300.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="BG" type="TextureRect" parent="Stage"]
+offset_right = 800.0
+offset_bottom = 600.0
+mouse_filter = 2
+texture = ExtResource("3_bg")
+
+[node name="PageLabel" type="Label" parent="Stage"]
+offset_left = 40.0
+offset_top = 14.0
+offset_right = 560.0
+offset_bottom = 46.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.941176, 0.4, 1)
+theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.1, 1)
+theme_override_constants/outline_size = 3
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 20
+vertical_alignment = 1
+
+[node name="Slots" type="Control" parent="Stage"]
+offset_right = 800.0
+offset_bottom = 600.0
+mouse_filter = 2
+
+[node name="PrevButton" type="TextureButton" parent="Stage"]
+offset_left = 252.0
+offset_top = 402.0
+offset_right = 348.0
+offset_bottom = 477.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("7_prev")
+texture_hover = ExtResource("8_prev_hl")
+texture_pressed = ExtResource("8_prev_hl")
+texture_disabled = ExtResource("7_prev")
+
+[node name="NextButton" type="TextureButton" parent="Stage"]
+offset_left = 596.0
+offset_top = 402.0
+offset_right = 732.0
+offset_bottom = 485.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("9_next")
+texture_hover = ExtResource("10_next_hl")
+texture_pressed = ExtResource("10_next_hl")
+texture_disabled = ExtResource("9_next")
+
+[node name="BackButton" type="TextureButton" parent="Stage"]
+offset_left = 366.0
+offset_top = 512.0
+offset_right = 504.0
+offset_bottom = 592.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("4_back")
+texture_hover = ExtResource("5_back_hl")
+texture_pressed = ExtResource("6_back_down")
+
+[node name="Label" type="Label" parent="Stage/BackButton"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.384314, 0.6, 0.921569, 1)
+theme_override_colors/font_outline_color = Color(0.05, 0.1, 0.2, 1)
+theme_override_constants/outline_size = 3
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 18
+text = "主菜单"
+horizontal_alignment = 1
+vertical_alignment = 1

@@ -14,11 +14,18 @@ extends Control
 ## 木牌贴屏幕左上；`Backdrop` 是窗口比 16:9 还宽时的黑底兜底。
 ##
 ## 状态：用户系统已接入（`UserManager` + `UserDialog`），木牌名字 / 冒险关卡号 /
-## 模式解锁 / 道具入口都按当前用户档算；存档 / 选关 / 商店 / 图鉴仍未移植 ——
+## 模式解锁 / 道具入口都按当前用户档算 ——
 ##   · 没开打冒险模式：Start Adventure 木牌，不显示关卡号
 ##   · 迷你游戏 / 解谜 / 生存 未解锁 → 置灰，点击给解锁提示
 ##   · 花园 / 图鉴 / 商店 未获得 → 整块隐藏
-## 所有入口都还没有目标场景，点击只弹提示，不切场景。
+##
+## 二级界面接线（全部对标 `GameSelector::ButtonDepress`）：
+##   · 冒险模式 → 僵尸手破土过场（`assets/reanim/Zombie_hand.tscn`，R2Ga 从原版 reanim 转出）
+##   · 三个模式 → 选关界面（`challenge_screen.tscn`，按页号进）
+##   · 选项     → 场景内模态面板（`options_dialog.tscn`）
+##   · 帮助     → 僵尸笔记页（`help_screen.tscn`）
+##   · 花园 / 图鉴 / 商店 → 各自的框架场景（棋盘 / 图鉴 / 商品数据都没移植）
+##   · 成就墙：原版只有 `_HAS_ACHIEVEMENTS` 版本才有入口，主菜单里没这一格，所以不连
 
 #region 常量
 ## 三块背景滑入后的最终位置（原版 reanim 的末帧）
@@ -73,6 +80,37 @@ const PLACEHOLDER_PLAYER_NAME := "玩家"
 
 ## 用户面板场景（列表页；新建 / 删除确认两页由它自己按兄弟节点挂出来）
 const USER_DIALOG_SCENE := "res://src/menus/start_menu/user_dialog.tscn"
+## 二级界面（原版 `GameSelector::ButtonDepress` 各个分支的目标）
+const CHALLENGE_SCREEN_SCENE := "res://src/menus/challenge_screen/challenge_screen.tscn"
+const OPTIONS_DIALOG_SCENE := "res://src/menus/start_menu/options_dialog.tscn"
+const HELP_SCREEN_SCENE := "res://src/menus/help_screen/help_screen.tscn"
+const STORE_SCREEN_SCENE := "res://src/menus/store_screen/store_screen.tscn"
+const ALMANAC_SCREEN_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
+const ZEN_GARDEN_SCENE := "res://src/menus/zen_garden/zen_garden_screen.tscn"
+const ACHIEVEMENTS_SCENE := "res://src/menus/achievements/achievements_screen.tscn"
+## 道具入口 → 目标场景（顺序与 `ITEM_BUTTON_PATHS` 一致：花园 / 图鉴 / 商店）
+const ITEM_SCENES := {
+	"BG_Right/Item/TextureButton": ZEN_GARDEN_SCENE,
+	"BG_Right/Item/TextureButton2": ALMANAC_SCREEN_SCENE,
+	"BG_Right/Item/TextureButton3": STORE_SCREEN_SCENE,
+}
+## 模式按钮 → 选关界面的页号（原版 `GameSelector_MiniGame/Puzzle/Survival` 的 `ChallengePage`）
+const MODE_PAGES := {
+	"BG_Right/Menu/Button2": ChallengeDefs.PAGE_CHALLENGE,
+	"BG_Right/Menu/Button3": ChallengeDefs.PAGE_PUZZLE,
+	"BG_Right/Menu/Button4": ChallengeDefs.PAGE_SURVIVAL,
+}
+
+## 僵尸手破土过场（R2Ga 从 `pak/reanim/Zombie_hand.reanim` 转出的场景，动画名 `ALL_ANIMS`）
+const ZOMBIE_HAND_SCENE := "res://assets/reanim/Zombie_hand.tscn"
+const ZOMBIE_HAND_ANIM := "ALL_ANIMS"
+## 原版 `AddReanimation(-70, 10)` + 宽屏偏移 133（Stage 是 1066 宽、内容居中）
+const ZOMBIE_HAND_OFFSET := Vector2(63.0, 10.0)
+## 原版 `mStartCounter`：125 tick 播 evil laugh、450 tick 进关（100 tick/秒）
+const ADVENTURE_LAUGH_TIME := 1.25
+const ADVENTURE_HOLD_TIME := 4.5
+## 起程时冒险木牌每 20 tick 闪一次（原版 `mStartButton->SetColor(Color(128,128,128))` 的开关）
+const ADVENTURE_BLINK_INTERVAL := 0.2
 
 ## 原版音效对应关系（`pak/sounds/` 文件名即原版资源名）
 const SFX_BLEEP := "res://pak/sounds/bleep.ogg"            ## 悬停：FOLEY_BLEEP
@@ -80,6 +118,9 @@ const SFX_TAP := "res://pak/sounds/tap.ogg"                ## 普通按钮：SOU
 const SFX_GRAVEBUTTON := "res://pak/sounds/gravebutton.ogg" ## 模式木牌：SOUND_GRAVEBUTTON
 const SFX_ROLL_IN := "res://pak/sounds/roll_in.ogg"        ## 开场滚动：SOUND_ROLL_IN
 const SFX_LIMBS_POP := "res://pak/sounds/limbs_pop.ogg"    ## 点花：FOLEY_LIMBS_POP
+const SFX_DIRT_RISE := "res://pak/sounds/dirt_rise.ogg"    ## 僵尸手破土：FOLEY_DIRT_RISE
+const SFX_EVILLAUGH := "res://pak/sounds/evillaugh.ogg"    ## 起程奸笑：SOUND_EVIL_LAUGH
+const SFX_LOSEMUSIC := "res://pak/sounds/losemusic.ogg"    ## 起程停乐：SOUND_LOSEMUSIC
 
 ## 每朵云横向漂移的速度（像素/秒），顺序与场景里 `Cloud` 下的子节点一致
 const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
@@ -118,6 +159,18 @@ var _confirm_action := Callable()
 var _clouds: Array[TextureRect] = []
 ## 用户切换列表（从 `user_dialog.tscn` 实例化，常驻本场景；新建 / 删除确认页是它的兄弟节点）
 var _user_dialog: UserDialog
+## 选项面板（同样是场景内模态，常驻本场景）
+var _options_dialog: OptionsDialog
+## 僵尸手过场是否正在播（进行中整屏按钮不可点，对应原版 `DisableButtons(true)`）
+var _starting_game := false
+## 过场已播时长（秒，对应原版 `mStartCounter`）
+var _adventure_elapsed := 0.0
+## 奸笑是否已播（原版只在 counter == 125 时播一次）
+var _adventure_laugh_played := false
+## 木牌闪烁的累计时间
+var _adventure_blink := 0.0
+## 过场里的僵尸手节点
+var _adventure_hand: Node2D
 
 
 func _ready() -> void:
@@ -128,6 +181,12 @@ func _ready() -> void:
 		add_child(_user_dialog)
 	else:
 		Log.error("主菜单：用户面板场景加载失败（%s）" % USER_DIALOG_SCENE)
+	_options_dialog = AssetRegistry.instantiate(OPTIONS_DIALOG_SCENE) as OptionsDialog
+	if _options_dialog != null:
+		_options_dialog.name = "OptionsDialog"
+		add_child(_options_dialog)
+	else:
+		Log.error("主菜单：选项面板场景加载失败（%s）" % OPTIONS_DIALOG_SCENE)
 	UserManager.current_user_changed.connect(_on_current_user_changed)
 	_apply_player_state()
 	_wire_buttons()
@@ -141,11 +200,13 @@ func _ready() -> void:
 			_user_dialog.open_create()
 		else:
 			open_tween.finished.connect(_user_dialog.open_create, CONNECT_ONE_SHOT)
-	Log.info("主菜单：已进入（用户系统已接入；存档 / 选关未移植）")
+	Log.info("主菜单：已进入（用户系统 + 全部二级界面入口已接入）")
 
 
 func _process(delta: float) -> void:
 	_drift_clouds(delta)
+	if _starting_game:
+		_update_adventure_transition(delta)
 
 
 #region 状态（当前用户）
@@ -322,6 +383,7 @@ func _wire_buttons() -> void:
 	_wire_menu_button("BG_Right/Option/TextureButton2", _on_help_pressed)
 	_wire_menu_button("BG_Right/Option/TextureButton3", _on_quit_pressed)
 	_wire_menu_button("WoodSign/ChangeUserButton", _on_change_user_pressed)
+	_wire_menu_button("BG_Left/AchievementsButton", _on_achievements_pressed)
 	for path: String in ITEM_BUTTON_PATHS:
 		_wire_menu_button(path, _on_item_pressed.bind(path))
 
@@ -361,28 +423,36 @@ func _play_sfx(path: String) -> void:
 
 
 #region 入口
-## 冒险模式：原版会播僵尸手破土过场再进关；关卡系统未移植，这里只给提示
+## 冒险模式（原版 `ClickedAdventure`）：停乐 → 僵尸手破土 → 木牌闪烁 → 进关。
+## 关卡玩法没移植，所以过场播完（原版该进关的那一刻）收手回到菜单并给提示。
 func _on_adventure_pressed() -> void:
+	if _starting_game:
+		return
 	_play_sfx(SFX_GRAVEBUTTON)
-	_show_tip("冒险模式关卡尚未移植")
+	_start_adventure()
 
 
+## 三个模式：进对应的选关页（原版 `GameSelector_MiniGame/Puzzle/Survival`）
 func _on_mode_pressed(button_path: String) -> void:
 	_play_sfx(SFX_GRAVEBUTTON)
 	if not _is_mode_unlocked(button_path):
 		_show_tip(String(MODE_UNLOCK_TIP.get(button_path, "")))
 		return
-	_show_tip("该模式的选关界面尚未移植")
+	ChallengeScreen.requested_page = int(MODE_PAGES.get(button_path, ChallengeDefs.PAGE_CHALLENGE))
+	GlobalUtils.change_scene(CHALLENGE_SCREEN_SCENE)
 
 
+## 选项（原版 `GameSelector_Options` → `DoNewOptions`，是场景内弹窗不是切场景）
 func _on_options_pressed() -> void:
 	_play_sfx(SFX_TAP)
-	_show_tip("「选项」界面尚未移植")
+	if _options_dialog != null:
+		_options_dialog.open()
 
 
+## 帮助（原版 `GameSelector_Help` → 僵尸笔记页）
 func _on_help_pressed() -> void:
 	_play_sfx(SFX_TAP)
-	_show_tip("「帮助」界面尚未移植")
+	GlobalUtils.change_scene(HELP_SCREEN_SCENE)
 
 
 func _on_quit_pressed() -> void:
@@ -397,15 +467,85 @@ func _on_change_user_pressed() -> void:
 		_user_dialog.open_list()
 
 
+## 左侧底座（原版 `_HAS_ACHIEVEMENTS` 的 `mAchievementsButton`）→ 成就墙
+func _on_achievements_pressed() -> void:
+	_play_sfx(SFX_TAP)
+	GlobalUtils.change_scene(ACHIEVEMENTS_SCENE)
+
+
 ## 当前用户切换 / 改名 / 删除后重算整屏状态（原版 `GameSelector::SyncProfile`）
 func _on_current_user_changed(_user_name: String) -> void:
 	_apply_player_state()
 
 
-## 花园 / 图鉴 / 商店：未解锁时整块隐藏，这里只做兜底提示
-func _on_item_pressed(_button_path: String) -> void:
+## 花园 / 图鉴 / 商店（原版 `GameSelector_Store / Almanac / ZenGarden`）
+func _on_item_pressed(button_path: String) -> void:
 	_play_sfx(SFX_TAP)
-	_show_tip("这个入口尚未移植")
+	var scene_path := String(ITEM_SCENES.get(button_path, ""))
+	if scene_path.is_empty():
+		Log.warn("主菜单：道具入口 %s 没有配场景" % button_path)
+		return
+	GlobalUtils.change_scene(scene_path)
+#endregion
+
+
+#region 僵尸手过场
+## 原版 `ClickedAdventure`：`AddReanimation(-70, 10, REANIM_ZOMBIE_HAND)` + `PlayFoley(FOLEY_DIRT_RISE)`
+func _start_adventure() -> void:
+	_starting_game = true
+	_adventure_elapsed = 0.0
+	_adventure_laugh_played = false
+	_adventure_blink = 0.0
+	_set_buttons_disabled(true)
+	_message_box.visible = false
+	_play_sfx(SFX_LOSEMUSIC)
+	_play_sfx(SFX_DIRT_RISE)
+
+	_adventure_hand = AssetRegistry.instantiate(ZOMBIE_HAND_SCENE) as Node2D
+	if _adventure_hand == null:
+		Log.error("主菜单：僵尸手场景加载失败（%s）" % ZOMBIE_HAND_SCENE)
+		_finish_adventure()
+		return
+	_adventure_hand.position = ZOMBIE_HAND_OFFSET
+	_stage.add_child(_adventure_hand)
+	var player := _adventure_hand.get_node_or_null("AnimLib") as AnimationPlayer
+	if player != null:
+		player.play(ZOMBIE_HAND_ANIM)
+	else:
+		Log.warn("主菜单：僵尸手场景里没有 AnimLib")
+
+
+## 过场推进：奸笑 → 木牌闪烁 → 到点收尾（原版 `Update` 里 `mStartCounter` 的那段）
+func _update_adventure_transition(delta: float) -> void:
+	_adventure_elapsed += delta
+	if not _adventure_laugh_played and _adventure_elapsed >= ADVENTURE_LAUGH_TIME:
+		_adventure_laugh_played = true
+		_play_sfx(SFX_EVILLAUGH)
+	_adventure_blink += delta
+	if _adventure_blink >= ADVENTURE_BLINK_INTERVAL:
+		_adventure_blink = 0.0
+		var dark := _adventure_button.modulate == LOCKED_TINT
+		_adventure_button.modulate = Color.WHITE if dark else LOCKED_TINT
+	if _adventure_elapsed >= ADVENTURE_HOLD_TIME:
+		_finish_adventure()
+
+
+## 关卡玩法没移植：收掉僵尸手、恢复按钮，给一次提示
+func _finish_adventure() -> void:
+	_starting_game = false
+	if is_instance_valid(_adventure_hand):
+		_adventure_hand.queue_free()
+	_adventure_hand = null
+	_adventure_button.modulate = Color.WHITE
+	_set_buttons_disabled(false)
+	_show_tip("关卡玩法尚未移植\n（僵尸手过场已按原版播放）")
+
+
+## 过场期间整屏按钮不可点（原版 `DisableButtons(true)`）
+func _set_buttons_disabled(disabled: bool) -> void:
+	for node: Node in find_children("*", "TextureButton", true, false):
+		(node as TextureButton).disabled = disabled
+#endregion
 
 
 func _quit_game() -> void:

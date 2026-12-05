@@ -1,0 +1,91 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://src/menus/almanac_screen/almanac_screen.gd" id="1_root"]
+[ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
+[ext_resource type="Texture2D" path="res://pak/images/Almanac_PlantBack.jpg" id="3_plant_back"]
+[ext_resource type="Texture2D" path="res://pak/images/Almanac_CloseButton.png" id="4_close"]
+[ext_resource type="Texture2D" path="res://pak/images/Almanac_CloseButtonHighlight.png" id="5_close_hl"]
+[ext_resource type="Texture2D" path="res://pak/images/Almanac_IndexButton.png" id="6_index"]
+[ext_resource type="Texture2D" path="res://pak/images/Almanac_IndexButtonHighlight.png" id="7_index_hl"]
+[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_stone_button.tscn" id="8_stone"]
+
+[node name="AlmanacScreen" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_root")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 1)
+
+[node name="Stage" type="Control" parent="."]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -300.0
+offset_right = 400.0
+offset_bottom = 300.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Back" type="TextureRect" parent="Stage"]
+offset_right = 800.0
+offset_bottom = 600.0
+mouse_filter = 2
+texture = ExtResource("3_plant_back")
+
+[node name="Hint" type="Label" parent="Stage"]
+offset_left = 40.0
+offset_top = 250.0
+offset_right = 760.0
+offset_bottom = 282.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.1, 1)
+theme_override_constants/outline_size = 4
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 22
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="PlantButton" parent="Stage" instance=ExtResource("8_stone")]
+offset_left = 130.0
+offset_top = 345.0
+offset_right = 286.0
+offset_bottom = 387.0
+label_text = "植物"
+
+[node name="ZombieButton" parent="Stage" instance=ExtResource("8_stone")]
+offset_left = 487.0
+offset_top = 345.0
+offset_right = 697.0
+offset_bottom = 393.0
+label_text = "僵尸"
+
+[node name="CloseButton" type="TextureButton" parent="Stage"]
+offset_left = 676.0
+offset_top = 567.0
+offset_right = 765.0
+offset_bottom = 593.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("4_close")
+texture_hover = ExtResource("5_close_hl")
+texture_pressed = ExtResource("5_close_hl")
+
+[node name="IndexButton" type="TextureButton" parent="Stage"]
+offset_left = 32.0
+offset_top = 567.0
+offset_right = 196.0
+offset_bottom = 593.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("6_index")
+texture_hover = ExtResource("7_index_hl")
+texture_pressed = ExtResource("7_index_hl")

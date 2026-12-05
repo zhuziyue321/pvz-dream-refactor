@@ -49,6 +49,8 @@
 [ext_resource type="Texture2D" uid="uid://d3u1ir3ecoj2h" path="res://pak/images/SelectorScreen_LevelNumbers.png" id="47_levelnum"]
 [ext_resource type="Texture2D" uid="uid://bcckyxdfjnw42" path="res://pak/images/reloaded/mainmenu/SelectorScreen_WoodSign2.png" id="48_woodsign2"]
 [ext_resource type="Texture2D" uid="uid://brrqitg1ybucc" path="res://pak/images/reloaded/mainmenu/SelectorScreen_WoodSign2_press.png" id="49_woodsign2_press"]
+[ext_resource type="Texture2D" path="res://pak/images/Achievements_pedestal.png" id="50_pedestal"]
+[ext_resource type="Texture2D" path="res://pak/images/Achievements_pedestal_press.png" id="51_pedestal_press"]
 
 [node name="StartMenu" type="Control" unique_id=1267181265]
 layout_mode = 3
@@ -182,6 +184,16 @@ offset_right = 476.0
 grow_vertical = 0
 mouse_filter = 2
 texture = ExtResource("6_bg_left")
+
+[node name="AchievementsButton" type="TextureButton" parent="BG_Left"]
+offset_left = 20.0
+offset_top = 560.0
+offset_right = 159.0
+offset_bottom = 725.0
+mouse_default_cursor_shape = 2
+texture_normal = ExtResource("50_pedestal")
+texture_hover = ExtResource("51_pedestal_press")
+texture_pressed = ExtResource("51_pedestal_press")
 
 [node name="BG_Right" type="TextureRect" parent="." unique_id=219405079]
 layout_mode = 1
