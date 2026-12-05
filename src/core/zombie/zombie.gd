@@ -224,16 +224,20 @@ func _update_damage_states() -> void:
 		_drop_head()
 
 
-## 掉胳膊：藏 `Zombie_outerarm_*`（原版 `SetupReanimForLostArm()` 的 default 分支）
+## 掉胳膊：藏 `Zombie_outerarm_*`（原版 `SetupReanimForLostArm()` 的 default 分支），
+## 同时喷手臂粒子 + `limbs_pop`（原版同函数尾部 + `DropArm()` 的 `FOLEY_LIMBS_POP`）
 func _drop_arm() -> void:
 	_has_arm = false
 	_add_hidden_prefixes(LOST_ARM_PREFIXES)
+	ZombieParticles.drop_arm(self)
 
 
-## 掉头：藏 `anim_head` / `anim_hair` / `anim_tongue`（原版 `SetupReanimForLostHead()`）
+## 掉头：藏 `anim_head` / `anim_hair` / `anim_tongue`（原版 `SetupReanimForLostHead()`），
+## 同时喷头部粒子 + `limbs_pop`（原版 `DropHead()` 末尾）
 func _drop_head() -> void:
 	_has_head = false
 	_add_hidden_prefixes(LOST_HEAD_PREFIXES)
+	ZombieParticles.drop_head(self)
 
 
 ## 给部件遮罩追加隐藏前缀（掉头 / 掉胳膊这类运行时变化；静态遮罩仍归 `ZombieDef`）

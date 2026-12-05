@@ -1,0 +1,247 @@
+class_name TodParticle
+extends Node2D
+## 一次性原版粒子系统（`Sexy.TodLib::TodParticleSystem` 的简化版）：播完自己 `queue_free()`。
+##
+## 与 `PlantingEffect`（`src/battle/plant/planting_effect.gd`）同一套口径 —— 参数逐项照原版
+## `.xml`，**原版 tick 100 次/秒**：
+##   · `LaunchSpeed` / `ParticleSpinSpeed` / `Acceleration` 都是「每 tick」量，运行时 ×0.01；
+##   · `LaunchAngle` 单位是度，`0` = 正下方（方向 = `(sin θ, cos θ)`，180° 即正上方）；
+##   · `Friction` 每 tick 先把速度乘 `1 - f`，再加速度；
+##   · `SystemAlpha "1,95 0,100"` → 前 95% 全不透明，最后 5% 线性淡到 0；
+##   · 每颗粒子开局随机定格一帧（原版没开 `Animated`）。
+##
+## 比种植特效多出来的两样（`ZombieHead.xml` / `ZombieArm.xml` 用到）：
+##   · `ground_y`（原版 `GroundConstraint`）：粒子掉到这个本地 y 就停在地面；
+##   · `bounce` / `collision_spin_min/max`（原版 `CollisionReflect` / `CollisionSpin`）：
+##     落地反弹系数与落地后的自转（度/秒，同样 ×0.01 转弧度/tick）。
+##
+## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
+## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
+
+## 原版粒子系统的刷新率（`TodParticle` 每 tick 更新一次）
+const TICK_RATE := 100.0
+## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要一次性推完整个寿命
+const MAX_TICKS_PER_FRAME := 5
+## 默认画在植物 / 僵尸之上（与 `PlantingEffect.Z_INDEX` 同值）
+const DEFAULT_Z_INDEX := 100
+
+## 一颗粒子（原版 `TodParticle` 的字段子集）
+class Particle:
+	## 这一帧在贴图上的取图矩形
+	var region: Rect2 = Rect2()
+	## 相对特效原点的位置，原版 `mPosition`
+	var offset: Vector2 = Vector2.ZERO
+	## 每 tick 的位移增量，原版 `mVelocity`
+	var velocity: Vector2 = Vector2.ZERO
+	## 当前旋转（弧度），原版 `mSpinPosition`
+	var spin: float = 0.0
+	## 每 tick 的旋转增量（弧度）
+	var spin_speed: float = 0.0
+	## 等比缩放，原版 `ParticleScale`
+	var scale: float = 1.0
+	## 已经活了几个 tick
+	var age: int = 0
+	## 总共能活几个 tick（`ParticleDuration`）
+	var duration: int = 1
+	## 是否已经碰过地面（`GroundConstraint` 只弹一次）
+	var grounded := false
+
+## 参数表（调用方给的 `.xml` 翻译结果）
+var _definition: Dictionary = {}
+## 本次播的音效路径（空 = 不播）
+var _foley := ""
+var _texture: Texture2D = null
+var _cel_size := Vector2.ONE
+var _regions: Array[Rect2] = []
+var _particles: Array[Particle] = []
+## 系统已活 tick 数（原版 `mSystemAge`）
+var _system_age := -1
+var _alpha := 1.0
+var _accum := 0.0
+
+
+#region 对外入口
+## 在原地播一次粒子（节点立即入树，播完自毁）
+##
+## [param parent] 挂哪：草坪层（`BattleMap.get_lawn()`，坐标 = 原版 800x600 板坐标）
+## [param at] 粒子系统中心（相对 `parent`）
+## [param definition] `TodParticle` 参数表（键见文件头；缺省键按原版默认值兜底）
+## [param foley] 同一时刻播的音效路径（`res://pak/sounds/...`；空 = 不播）
+static func spawn(parent: Node, at: Vector2, definition: Dictionary,
+		foley: String = "") -> TodParticle:
+	if parent == null or definition.is_empty():
+		return null
+	var effect := TodParticle.new()
+	effect.name = "TodParticle"
+	effect._definition = definition
+	effect._foley = foley
+	effect.position = at
+	parent.add_child(effect)
+	return effect
+#endregion
+
+
+func _ready() -> void:
+	z_index = int(_definition.get("z_index", DEFAULT_Z_INDEX))
+	_play_foley()
+	if not _setup_particles():
+		queue_free()
+		return
+	set_process(true)
+
+
+#region 装配
+## 取贴图、切帧、撒第一批粒子；取不到贴图返回 false（已打日志）
+func _setup_particles() -> bool:
+	var path := String(_definition.get("texture", ""))
+	_texture = AssetRegistry.get_texture(path)
+	if _texture == null:
+		Log.error("粒子：取不到贴图 %s" % path)
+		return false
+	var cols := maxi(int(_definition.get("cols", 1)), 1)
+	var rows := maxi(int(_definition.get("rows", 1)), 1)
+	var texture_size := _texture.get_size()
+	_cel_size = Vector2(texture_size.x / float(cols), texture_size.y / float(rows))
+	var frames := mini(int(_definition.get("frames", cols)), cols)
+	var row := clampi(int(_definition.get("row", 0)), 0, rows - 1)
+	_regions.clear()
+	for frame in frames:
+		_regions.append(Rect2(Vector2(float(frame) * _cel_size.x, float(row) * _cel_size.y),
+			_cel_size))
+	if _regions.is_empty():
+		Log.error("粒子：帧表为空（%s）" % path)
+		return false
+	## 原版一次「补足到 SpawnMinActive 个」，这批粒子同时出生
+	for _i in int(_definition.get("count", 1)):
+		_particles.append(_make_particle())
+	queue_redraw()
+	return true
+
+
+## 造一颗粒子：随机帧 / 缩放 / 发射角与初速 / 自转；建完当帧先走一步
+## （原版 `SpawnParticle()` 末尾也调一次 `UpdateParticle()`）
+func _make_particle() -> Particle:
+	var particle := Particle.new()
+	var angle := deg_to_rad(randf_range(
+		float(_definition.get("angle_min", 0.0)), float(_definition.get("angle_max", 0.0))))
+	var direction := Vector2(sin(angle), cos(angle))
+	var radius := randf_range(
+		float(_definition.get("radius_min", 0.0)), float(_definition.get("radius_max", 0.0)))
+	var speed := randf_range(
+		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0))) * 0.01
+	particle.region = _regions[randi() % _regions.size()]
+	particle.offset = direction * radius
+	particle.velocity = direction * speed
+	particle.scale = randf_range(
+		float(_definition.get("scale_min", 1.0)), float(_definition.get("scale_max", 1.0)))
+	if bool(_definition.get("random_launch_spin", false)):
+		particle.spin = randf() * TAU
+	particle.spin_speed = _random_spin_speed(
+		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0)))
+	particle.duration = maxi(int(_definition.get("duration",
+		_definition.get("system_duration", 1))), 1)
+	_advance(particle)
+	return particle
+
+
+## 播一条 foley（走 `AssetRegistry` 缓存 + 音效池）
+func _play_foley() -> void:
+	if _foley.is_empty():
+		return
+	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(_foley))
+
+
+## `.xml` 里的角速度是「度/秒」，×0.01 变成「度/tick」再转弧度
+func _random_spin_speed(min_deg: float, max_deg: float) -> float:
+	return deg_to_rad(randf_range(min_deg, max_deg) * 0.01)
+#endregion
+
+
+#region 推进
+func _process(delta: float) -> void:
+	_accum += delta * TICK_RATE
+	var ticks := mini(floori(_accum), MAX_TICKS_PER_FRAME)
+	if ticks <= 0:
+		return
+	_accum = minf(_accum - float(ticks), float(MAX_TICKS_PER_FRAME))
+	for _i in ticks:
+		_tick()
+
+
+## 推一 tick：系统进度前进、每颗粒子走一步、走完的摘掉，全没了就释放自己
+func _tick() -> void:
+	_system_age += 1
+	_alpha = _evaluate_alpha()
+	var alive: Array[Particle] = []
+	for particle: Particle in _particles:
+		if _advance(particle):
+			alive.append(particle)
+	_particles = alive
+	if _particles.is_empty():
+		queue_free()
+		return
+	queue_redraw()
+
+
+## 推进一颗粒子（顺序照原版 `TodParticleEmitter::UpdateParticle()`）；
+## 返回 false = 这一颗到此为止
+func _advance(particle: Particle) -> bool:
+	if particle.age >= particle.duration:
+		return false
+	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（+0.01 × a）
+	particle.velocity = Vector2(
+		particle.velocity.x * (1.0 - float(_definition.get("friction_x", 0.0))),
+		particle.velocity.y * (1.0 - float(_definition.get("friction_y", 0.0))))
+	particle.velocity += Vector2(
+		0.01 * float(_definition.get("accel_x", 0.0)),
+		0.01 * float(_definition.get("accel_y", 0.0)))
+	particle.offset += particle.velocity
+	particle.spin += particle.spin_speed
+	particle.age += 1
+	_apply_ground_constraint(particle)
+	return true
+
+
+## 原版 `GroundConstraint` + `CollisionReflect`：掉到地面就夹住，按系数反弹并换成落地自转
+func _apply_ground_constraint(particle: Particle) -> void:
+	if not _definition.has("ground_y"):
+		return
+	var ground_y := float(_definition.get("ground_y", 0.0))
+	if particle.offset.y < ground_y:
+		return
+	particle.offset.y = ground_y
+	if particle.grounded:
+		return
+	particle.grounded = true
+	var bounce := clampf(float(_definition.get("bounce", 0.0)), 0.0, 1.0)
+	particle.velocity = Vector2(particle.velocity.x * bounce, -particle.velocity.y * bounce)
+	particle.spin_speed = _random_spin_speed(
+		float(_definition.get("collision_spin_min", 0.0)),
+		float(_definition.get("collision_spin_max", 0.0)))
+
+
+## 原版 `SystemAlpha` 轨道：`alpha_fade_from`（0.95）之前恒 1，之后线性淡到 0
+func _evaluate_alpha() -> float:
+	var fade_from := clampf(float(_definition.get("alpha_fade_from", 1.0)), 0.0, 1.0)
+	var system_duration := maxi(int(_definition.get("system_duration", 1)), 2)
+	var value := clampf(float(_system_age) / float(system_duration - 1), 0.0, 1.0)
+	if value <= fade_from:
+		return 1.0
+	if fade_from >= 1.0:
+		return 1.0
+	return 1.0 - (value - fade_from) / (1.0 - fade_from)
+#endregion
+
+
+#region 绘制
+## 每颗粒子画一张居中、旋转、缩放的 cel（原版 `RenderParticle()` 的变换）
+func _draw() -> void:
+	if _texture == null:
+		return
+	var color := Color(1.0, 1.0, 1.0, _alpha)
+	for particle: Particle in _particles:
+		draw_set_transform(particle.offset, particle.spin,
+			Vector2(particle.scale, particle.scale))
+		draw_texture_rect_region(_texture,
+			Rect2(-_cel_size * 0.5, _cel_size), particle.region, color)
+#endregion
