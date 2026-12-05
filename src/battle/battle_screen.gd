@@ -66,6 +66,7 @@ const READY_CARD_SECONDS := 0.6
 @onready var _sun_layer: Control = $SunLayer
 @onready var _sun_spawner: SkySunSpawner = $SunLayer/SkySunSpawner
 @onready var _camera: BattleCamera = $BattleCamera
+@onready var _ui_layer: CanvasLayer = $UILayer
 @onready var _hud_slot: Control = $UILayer/HudSlot
 @onready var _overlay: Control = $UILayer/Overlay
 @onready var _pause_dialog: OptionsDialog = $UILayer/Overlay/PauseDialog
@@ -409,15 +410,18 @@ func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
 
 
-## 建手持物系统：留在默认画布（跟地图一起随镜头走），靠 z_index 压住地图、让给 UI 层
+## 建手持物系统：挂进 `UILayer`（CanvasLayer 10），z 介于卡槽栏(4090)与全屏面板(4096)之间
 ##
-## HUD / Overlay 已挪进独立 CanvasLayer（层 10，不跟随相机），天然盖住手持物；
-## 所以这里不再按 HUD 的兄弟下标插队（跨父节点那个下标已无意义）。
+## 层级照原版 `Board::Draw()`：`mSeedBank->Draw()`（Board.cpp 8771）之后才画
+## `mCursorObject->Draw()`（9583），所以跟手的植物要**盖住卡槽 / 铲子 / 菜单**，
+## 但仍让给暂停菜单 / 图鉴 / 结算这些全屏面板。
+## 手持物本身是屏幕坐标的东西（原版 `CursorObject` 只减宽屏偏移、不跟镜头），
+## 挂进 `UILayer` 正好免掉相机变换；落格幽灵 `PlantPlacementPreview` 仍留在草坪层跟着地图走。
 ## 卡 / 铲子的「拿起 → 点草坪 → 触发」都走这里；具体做什么由 `HeldItem.callback` 决定。
 func _create_hand() -> bool:
 	_hand = HandSystem.new()
 	_hand.name = "HandSystem"
-	add_child(_hand)
+	_ui_layer.add_child(_hand)
 	_hand.item_taken.connect(_on_hand_item_taken)
 	_hand.item_cleared.connect(_on_hand_item_cleared)
 	_hand.item_triggered.connect(_on_hand_item_triggered)

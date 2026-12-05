@@ -1,8 +1,12 @@
 class_name HandSystem
 extends Control
-## 手持物系统：一场战斗一个（`battle_screen` 建在地图之上、HUD 之下，全屏面板又压在 HUD 上）。
+## 手持物系统：一场战斗一个（`battle_screen` 建在 `UILayer` 里：卡槽栏之上、全屏面板之下）。
 ##
-## 层级是刻意的：跟手预览属于「棋盘上的东西」，不该盖住卡槽 / 铲子 / 菜单这类 UI。
+## 层级是刻意的：跟手预览属于「鼠标上的东西」，原版也是最后才画
+## （`Board::Draw()`：`mSeedBank->Draw()` 在 Board.cpp 8771、`mCursorObject->Draw()` 在 9583），
+## 所以它盖住卡槽 / 铲子 / 菜单，但仍让给 `Overlay` 上的暂停菜单 / 图鉴 / 结算。
+## 也正因为挂在 CanvasLayer 上、不跟相机，预览用的是屏幕坐标（原版 `CursorObject` 同样只减
+## 宽屏偏移、不跟镜头）；落格幽灵 `PlantPlacementPreview` 才是跟着地图走的那一份。
 ##
 ## 只做三件事：
 ##   1. `take(item)` 把手持物拿到鼠标上；同一时间只拿一件，换手直接覆盖；
@@ -36,6 +40,9 @@ var _click_enabled := true
 
 
 func _ready() -> void:
+	## 跟前预览压住 HUD 卡槽栏(4090)，但仍让给全屏面板(4096)
+	## （原版 `Board::Draw()`：`mCursorObject->Draw()` 排在 `mSeedBank->Draw()` 之后）
+	z_index = 4092
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process(true)
@@ -156,7 +163,7 @@ func _place_visual(node: CanvasItem, offset: Vector2) -> void:
 		(node as Control).position = offset
 
 
-## 预览跟着鼠标走（本节点的局部坐标；全屏铺满时与画布坐标一致）
+## 预览跟着鼠标走（本节点铺满屏又挂在 `UILayer` 上，局部坐标 = 屏幕坐标，与相机无关）
 func _update_preview() -> void:
 	if _preview == null or not is_instance_valid(_preview):
 		return

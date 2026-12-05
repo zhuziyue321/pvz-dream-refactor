@@ -6,7 +6,8 @@ extends Camera2D
 ## SINE + EASE_IN_OUT，互斥 kill 上一个 Tween；本作视口 1066x600、草坪原点 133，
 ## 所以停靠点按「底图宽 1400 + 地图当前原点」实时算，不写死 800x600 的魔数。
 ##
-## HUD / Overlay 在独立 CanvasLayer（不跟随相机），地图 / 阳光 / 手持物留在默认画布跟着走。
+## HUD / Overlay / 手持物在独立 CanvasLayer（不跟随相机；跟手预览本来就是屏幕坐标的
+## `CursorObject`，见 `HandSystem`），地图 / 阳光留在默认画布跟着走。
 
 const MOVE_SECONDS := 2.0
 ## 底图宽（原版 1400x600 宽屏图，与 `BattleMap.BACKGROUND_OFFSET_X` 配套）
