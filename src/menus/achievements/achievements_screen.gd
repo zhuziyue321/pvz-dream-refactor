@@ -20,9 +20,9 @@ extends Control
 ##
 ## **达成判定未移植**：一律按未达成画；`PlayerProfile.earned_achievements` 里有位的会亮。
 ##
-## **临时审计开关**：`AUDIT_ONLY_BASIC_ART = true` 时整页只留「顶部底图 + 1 块 `hole_tile` + 收尾图」
-## 三张图（联动画 / 成就条目 / 右下角石头与按钮全部不画），墙高缩到 675，用来单独核对扩图。
-## 恢复整面墙把开关改 `false` 即可，别的常量不用动。
+## **临时审计开关**：`AUDIT_ONLY_BASIC_ART = true` 时整页只留「顶部底图 + `AUDIT_TILE_COUNT`(=2) 块
+## `hole_tile`」，联动画 / 收尾图 / 成就条目 / 右下角石头与按钮全部不画（墙高缩到 675），
+## 用来单独核对扩图。恢复整面墙把开关改 `false` 即可，别的常量不用动。
 
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
 
@@ -52,10 +52,10 @@ const WALL_HEIGHT := TILE_HEIGHT + TILE_HEIGHT + 15700.0
 ## 收尾图距墙底的距离（原版 `mHeight - 图高 - 650`）
 const CHINA_BOTTOM_MARGIN := 650.0
 
-## 临时：只铺顶部底图 + 若干块瓷砖 + 收尾图，核对扩图用；正式版改回 false
+## 临时：只铺顶部底图 + 若干块瓷砖，核对扩图用；正式版改回 false
 const AUDIT_ONLY_BASIC_ART := true
-## 审计模式下铺几块 `hole_tile`
-const AUDIT_TILE_COUNT := 1
+## 审计模式下铺几块 `hole_tile`（用户要两块，方便看竖排接缝）
+const AUDIT_TILE_COUNT := 2
 
 ## 六张联动游戏画在墙上的固定高度
 const BANNERS: Array = [
@@ -82,7 +82,7 @@ const SCROLL_MAX_Y := 2.0 * VIEW_HEIGHT + 50.0 - WALL_HEIGHT
 @onready var _more_button: TextureButton = $Stage/MoreButton
 
 var _font: Font = null
-## 实际墙高：整面墙 = 16150，审计模式下只有三张图 = 675
+## 实际墙高：整面墙 = 16150，审计模式下只有底图 + 瓷砖 = 675
 var _wall_height := WALL_HEIGHT
 ## Label 行距 = 字体行高 + line_spacing；补差值把行距拉回原版的 12
 var _desc_line_spacing := 0
@@ -121,17 +121,18 @@ func _ready() -> void:
 #region 铺墙
 ## 底图 + 70 块瓷砖 + 六张联动画 + 收尾图 + 全部成就条目
 ##
-## `AUDIT_ONLY_BASIC_ART` 打开时只铺底图 + `AUDIT_TILE_COUNT` 块瓷砖 + 收尾图，别的都不建。
+## `AUDIT_ONLY_BASIC_ART` 打开时只铺底图 + `AUDIT_TILE_COUNT` 块瓷砖，别的都不建。
 func _build_wall() -> void:
-	_wall_height = TILE_HEIGHT * (2.0 + float(AUDIT_TILE_COUNT)) if AUDIT_ONLY_BASIC_ART else WALL_HEIGHT
-	_wall.size = Vector2(VIEW_WIDTH, _wall_height)
-	_add_wall_texture(WALL_BG_PATH, Vector2.ZERO)
 	if AUDIT_ONLY_BASIC_ART:
+		_wall_height = TILE_HEIGHT * (1.0 + float(AUDIT_TILE_COUNT))
+		_wall.size = Vector2(VIEW_WIDTH, _wall_height)
+		_add_wall_texture(WALL_BG_PATH, Vector2.ZERO)
 		for i in AUDIT_TILE_COUNT:
 			_add_wall_texture(WALL_TILE_PATH, Vector2(0.0, TILE_HEIGHT * float(i + 1)))
-		_add_wall_texture(WALL_CHINA_PATH,
-			Vector2(0.0, TILE_HEIGHT * float(AUDIT_TILE_COUNT + 1)))
 	else:
+		_wall_height = WALL_HEIGHT
+		_wall.size = Vector2(VIEW_WIDTH, WALL_HEIGHT)
+		_add_wall_texture(WALL_BG_PATH, Vector2.ZERO)
 		for i in TILE_COUNT:
 			_add_wall_texture(WALL_TILE_PATH, Vector2(0.0, TILE_HEIGHT * float(i + 1)))
 		for banner: Dictionary in BANNERS:
