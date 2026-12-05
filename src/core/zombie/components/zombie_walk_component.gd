@@ -2,20 +2,17 @@ class_name ZombieWalkComponent
 extends Node
 ## 僵尸行走组件：照原版 `Zombie::UpdateZombieWalking()` 推进 x，走到棋盘边缘报「进屋」。
 ##
-## 速度口径（原版 `mVelX` 是 px/tick，逻辑 100 tick/s；每只僵尸出场时在 `ZombieDef` 的
-## `walk_speed_min` / `walk_speed_max` 区间里随机抽一个）：
+## 位移**跟着动画走**，不是另算一个常数速度：
 ##
-##   · **有 `_ground` 轨道**（普通 / 旗帜 / 撑杆跳…走路动作全都有）：原版不看动画帧，
-##     每 tick 推进 `GetTrackVelocity("_ground") * mScaleZombie`；而 `UpdateAnimSpeed()`
-##     又用同一个 `mVelX` 反推动画帧率 `rate = mVelX * 帧数 / 整段位移 * 47`。
-##     两式一约，每 tick 位移 = `0.47 * mVelX * 帧数 / (帧数 - 1)`
-##     （47 是原版那颗常数，0.47 = 47 × `SECONDS_PER_UPDATE`）。
-##     普通僵尸（47 帧）因此是 `48.04 * mVelX` px/s，脚与草地同步、不打滑。
-##   · **没有 `_ground` 轨道**：原版走 `else` 分支（只有没有 body reanim 才进得去），
-##     读 `mFrame 0~2 / 6~8` 六帧推进，平均下来就是 `mVelX * 0.5` —— 这里按
-##     `WALK_STEP_RATIO` 折算，不再读动画帧。
+##   · 走路动画带 `_ground` 轨道时（普通 / 旗帜 / 撑杆跳…全都有），原版每 tick 推进
+##     `GetTrackVelocity("_ground") * mScaleZombie` —— 就是这条地面轨迹的逐帧位移。
+##     这里直接读 `_ground` 节点这一帧的 x 变化（R2GA 把轨道转成了同名 `Sprite2D`，
+##     位置轨道的位移量 = 僵尸在世界里该走的距离），所以脚步、顿挫、冰冻减速天然与动画一致。
+##   · 没有 `_ground` 轨道时，原版走 `aSpeed = mVelX`（含冰冻 ×0.5）那一支，
+##     这里按 `mVelX × 100 × 冰冻` 匀速推。
 ##
-## 不在这里做的事：啃食（`ZombieEatComponent`）、朝向、动画（宿主 `Zombie`）。
+## `mVelX` 只决定走路动画播多快（见 `Zombie._walk_anim_speed()`），
+## 「一循环走多远」由 reanim 自己定 —— 与原版同一套因果关系。
 
 ## 原版逻辑帧率：`mVelX` 与 `BOARD_EDGE` 都是这套口径
 const TICKS_PER_SECOND := 100.0
@@ -23,19 +20,19 @@ const TICKS_PER_SECOND := 100.0
 const SECONDS_PER_TICK := 0.01
 ## 原版 `Zombie::UpdateAnimSpeed()` 把 `mVelX` 折成动画帧率的常数（`47.0f`）
 const GROUND_RATE_CONSTANT := 47.0
-## 没有 `_ground` 轨道时的平均位移折算（12 帧里 6 帧推进 → 0.5）
-const WALK_STEP_RATIO := 0.5
 ## 原版 `Zombie::UpdateZombie()` 每逻辑帧把 y 往目标靠，最多 ±1px
 const MAX_Y_STEP_PER_TICK := 1.0
 ## 原版 `GameConstants.h` 的 `BOARD_EDGE`：普通僵尸 `mX <= -100` 且有头 → 进屋
 const BOARD_EDGE := -100.0
 
-## 本只僵尸的速度（px/tick，出场时抽定）
+## 本只僵尸的速度（px/tick，出场时抽定；只用来定动画帧率）
 var speed := 0.0
 ## 停止推进（进屋 / 关卡冻住时置 true；吃 / 死由宿主状态自己判）
 var passive := false
 
 var _zombie: Zombie = null
+## 上一帧 `_ground` 轨道的 x（`NAN` = 还没取基准：刚切动作 / 站住 / 没有这条轨道）
+var _last_ground_x := NAN
 
 
 ## 绑定宿主并抽速度；`def` 为空时用原版兜底区间
@@ -47,18 +44,18 @@ func setup(host: Zombie, def: ZombieDef) -> void:
 	speed = randf_range(def.walk_speed_min, def.walk_speed_max)
 
 
-## 每 tick 位移（px/tick，未折算冰冻）
+## 平均每 tick 位移（px/tick；实际推进逐帧读动画，这里只给量级 / 回归用）
 ##
-## 有 `_ground` 轨道时按轨道速度走（见文件头）；没有时退回「12 帧里 6 帧推进」的平均值。
+## 有 `_ground` 轨道：一个循环走完整段位移的距离除以循环时长（= `0.47 × mVelX × 帧数/(帧数-1)`）；
+## 没有：原版就是每 tick 走满 `mVelX`。
 func get_speed_per_tick() -> float:
-	var metrics := _ground_metrics()
-	var frames := float(metrics.get("frames", 0))
+	var frames := float(_ground_metrics().get("frames", 0))
 	if frames > 1.0:
 		return speed * GROUND_RATE_CONSTANT * SECONDS_PER_TICK * frames / (frames - 1.0)
-	return speed * WALK_STEP_RATIO
+	return speed
 
 
-## 当前平均速度（px/s，已折算走-停帧；冰冻减半 —— 原版 `mChilledCounter > 0 ? 0.5 : 1.0`）
+## 当前平均速度（px/s；冰冻减半 —— 原版 `mChilledCounter > 0 ? 0.5 : 1.0`）
 func get_speed_per_second() -> float:
 	return get_speed_per_tick() * TICKS_PER_SECOND * get_chill_factor()
 
@@ -83,12 +80,37 @@ func get_chill_factor() -> float:
 
 func _process(delta: float) -> void:
 	if passive or _zombie == null or not _zombie.can_walk():
+		## 站住 / 换动作：丢基准，下次起步不把这一段的位移算进来
+		_last_ground_x = NAN
 		return
-	_zombie.position.x -= get_speed_per_second() * delta
+	_zombie.position.x += _take_step(delta) * _forward_sign()
 	_follow_row_y(delta)
 	if _zombie.position.x <= BOARD_EDGE:
 		passive = true
 		_zombie.on_reached_house()
+
+
+## 本帧位移（px，正数 = 朝僵尸正前方）
+##
+## 有 `_ground` 轨道：直接取这条轨迹这一帧的 x 变化（动画倍率、冰冻、起步顿挫都已经在里面）；
+## 没有：退回原版 `aSpeed = mVelX`（冰冻 ×0.5）的匀速口径。
+func _take_step(delta: float) -> float:
+	if _ground_metrics().is_empty():
+		_last_ground_x = NAN
+		return speed * get_chill_factor() * TICKS_PER_SECOND * delta
+	var current := _zombie.animator.get_ground_offset_x()
+	var previous := _last_ground_x
+	_last_ground_x = current
+	if is_nan(current) or is_nan(previous):
+		return 0.0
+	## 动画循环 / 重播会把地面拉回起点，这一帧不推进（原版走到末帧也把速度夹成 0）
+	var step := current - previous
+	return step if step > 0.0 else 0.0
+
+
+## 正前方在世界上是 +x 还是 -x：僵尸原画朝左（不镜像时前进方向是 -x），掉头后 Body 翻过来变 +x
+func _forward_sign() -> float:
+	return -1.0 if _zombie.facing < 0 else 1.0
 
 
 ## 当前走路动作的 `_ground` 数据（宿主按角色缓存，角色切换 —— 撑杆跳落地 —— 自动换一份）

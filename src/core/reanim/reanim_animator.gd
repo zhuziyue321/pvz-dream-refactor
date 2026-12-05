@@ -23,6 +23,8 @@ signal animation_finished(anim_name: StringName)
 ## 原版 reanim 的「地面轨迹」轨道：`GetTrackVelocity("_ground")` 读它，
 ## 场景里对应一个同名的空 `Sprite2D`（R2GA 按 track 名建节点）
 const GROUND_TRACK_PATH := NodePath("_ground:position")
+## 上面那条轨道在场景里的节点名
+const GROUND_NODE_NAME := "_ground"
 
 ## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
 var _body: Node2D = null
@@ -30,6 +32,8 @@ var _body: Node2D = null
 var _players: Array[AnimationPlayer] = []
 ## 场景里全部 `Sprite2D`（遮罩用；名字 = reanim track 名）
 var _sprites: Array[Sprite2D] = []
+## `_ground` 轨道那个节点（有就走路时读它，见 `get_ground_offset_x()`）
+var _ground_sprite: Sprite2D = null
 ## 当前正在播的完整动画名；没在播是空
 var _current_name: StringName = &""
 ## 是否手动推进（遮罩用）
@@ -231,6 +235,16 @@ func get_ground_metrics(anim_name: StringName) -> Dictionary:
 	return {}
 
 
+## `_ground` 节点现在的 x（原版 `GetTrackVelocity("_ground")` 读的就是它的逐帧位移）
+##
+## 走路时前后两帧的差值 = 这一帧僵尸该在世界里走的距离，所以行走组件直接吃它
+## （见 `ZombieWalkComponent._take_step()`）；场景里没有这个节点时返回 `NAN`，调用方自走兜底。
+func get_ground_offset_x() -> float:
+	if _ground_sprite == null:
+		return NAN
+	return _ground_sprite.position.x
+
+
 ## 朝左/朝右：整株 / 整只镜像（reanim 只画朝右一套）
 func set_facing_left(face_left: bool) -> void:
 	if _body != null:
@@ -266,6 +280,8 @@ func _collect_nodes(root: Node) -> void:
 			_players.append(child as AnimationPlayer)
 		elif child is Sprite2D:
 			_sprites.append(child as Sprite2D)
+			if String(child.name) == GROUND_NODE_NAME:
+				_ground_sprite = child as Sprite2D
 		_collect_nodes(child)
 
 
