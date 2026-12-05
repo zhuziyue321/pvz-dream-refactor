@@ -71,6 +71,9 @@ const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 ## 原版在 `GameSelector::Draw` 里画 `mPlayerInfo->mName + '!'`；有用户时一律读当前用户。
 const PLACEHOLDER_PLAYER_NAME := "玩家"
 
+## 用户面板场景（列表页；新建 / 删除确认两页由它自己按兄弟节点挂出来）
+const USER_DIALOG_SCENE := "res://src/menus/start_menu/user_dialog.tscn"
+
 ## 原版音效对应关系（`pak/sounds/` 文件名即原版资源名）
 const SFX_BLEEP := "res://pak/sounds/bleep.ogg"            ## 悬停：FOLEY_BLEEP
 const SFX_TAP := "res://pak/sounds/tap.ogg"                ## 普通按钮：SOUND_TAP
@@ -113,15 +116,18 @@ const CLOUD_SPEEDS: Array[float] = [6.0, 9.0, 4.5, 7.5, 5.0, 3.0]
 var _confirm_action := Callable()
 ## Cloud 下的云朵贴图（场景顺序即漂移顺序）
 var _clouds: Array[TextureRect] = []
-## 用户切换 / 新建 / 改名 / 删除面板（运行时建，常驻本场景）
+## 用户切换列表（从 `user_dialog.tscn` 实例化，常驻本场景；新建 / 删除确认页是它的兄弟节点）
 var _user_dialog: UserDialog
 
 
 func _ready() -> void:
 	_collect_clouds()
-	_user_dialog = UserDialog.new()
-	_user_dialog.name = "UserDialog"
-	add_child(_user_dialog)
+	_user_dialog = AssetRegistry.instantiate(USER_DIALOG_SCENE) as UserDialog
+	if _user_dialog != null:
+		_user_dialog.name = "UserDialog"
+		add_child(_user_dialog)
+	else:
+		Log.error("主菜单：用户面板场景加载失败（%s）" % USER_DIALOG_SCENE)
 	UserManager.current_user_changed.connect(_on_current_user_changed)
 	_apply_player_state()
 	_wire_buttons()
@@ -130,7 +136,7 @@ func _ready() -> void:
 	_play_sfx(SFX_ROLL_IN)
 	## 原版在选关界面打开后没有档案就弹「NEW USER」；headless / 探针没有观看者，
 	## 直接建面板（顺带让门禁跑到这段 UI 代码），窗口里等入场动画结束再弹。
-	if UserManager.get_current_profile() == null:
+	if UserManager.get_current_profile() == null and _user_dialog != null:
 		if DisplayServer.get_name() == "headless":
 			_user_dialog.open_create()
 		else:
@@ -387,7 +393,8 @@ func _on_quit_pressed() -> void:
 ## 木牌上的「换用户」：打开用户面板（列表由面板自己按当前用户重建）
 func _on_change_user_pressed() -> void:
 	_play_sfx(SFX_TAP)
-	_user_dialog.open_list()
+	if _user_dialog != null:
+		_user_dialog.open_list()
 
 
 ## 当前用户切换 / 改名 / 删除后重算整屏状态（原版 `GameSelector::SyncProfile`）
