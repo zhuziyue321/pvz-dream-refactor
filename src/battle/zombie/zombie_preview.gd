@@ -25,8 +25,8 @@ extends Node2D
 ## 与原版的差异：
 ##   · 冰橇预览的 3 名「同车僵尸」没建（本作连雪橇小游戏都没有，这条分支走不到）；
 ##   · 蹦极只播 `drop` 动画，原版的上下浮动高度（`PHASE_BUNGEE_CUTSCENE`）未移植；
-##   · 僵尸不参与战斗：只建 `ZombieAnimator` + 影子，播 `walk` 循环（原版 `fromWave = -2`
-##     的僵尸只跑 `Animate()`、不跑 `UpdatePlaying()`，表现一致）。
+##   · 僵尸不参与战斗：只建 `ZombieAnimator` + 影子；动作照原版 `Zombie::LoadReanim()`
+##     的 `!IsOnBoard()` 分支播 `idle2` / `idle`（棋盘上的僵尸才播 walk，预览不是）。
 
 ## 街道格 5x5（原版 `bool aZombieGrid[5][5]`）
 const GRID_SIZE := 5
@@ -75,6 +75,23 @@ const ZOMBIE_POLE_VAULTER := &"pvz:pole_vaulter"
 const ZOMBIE_DUCKY_TUBE := &"pvz:ducky_tube"
 ## 泳池关「有普僵 / 铁桶就补鸭子圈」的判据（原版 NORMAL / PEA_HEAD / PAIL；本作没有豌豆头）
 const DUCKY_TRIGGER_IDS: Array[StringName] = [&"pvz:normal", &"pvz:bucket"]
+
+## 预览动作（原版 `Zombie::LoadReanim()` 的 `!IsOnBoard()` 分支）
+##
+## 不在棋盘上的僵尸（预览 `fromWave = -2`）**不播走路**：75% 播 `idle2`（12~24 fps），
+## 否则播 `idle`（12~18 fps），并且把 `mAnimTime` 随机丢到 0~0.99 秒（相位错开）。
+## R2GA 动画按 reanim 12 fps 生成，播放倍率 = 帧率 / 12。
+const REANIM_FPS := 12.0
+const IDLE2_FPS := Vector2(12.0, 24.0)
+const IDLE_FPS := Vector2(12.0, 18.0)
+const START_PHASE_MAX := 0.99
+## `ZombieInitialize()` 在 `LoadReanim()` 之后覆盖动作 / 帧率的类型（预览会走到非棋盘分支）
+## 形如 `id: [动作后缀, 帧率]`；冰车只有 `drive`，蹦极无条件 `drop` @24，投石车非棋盘 `idle` @8。
+const PREVIEW_OVERRIDES := {
+	&"pvz:zomboni": [&"drive", 12.0],
+	&"pvz:bungee": [&"drop", 24.0],
+	&"pvz:catapult": [&"idle", 8.0],
+}
 
 ## 本场管理器（取注册表 / 地图 / 关卡参数）
 var _manager: BattleManager = null
@@ -349,9 +366,38 @@ func _spawn(zombie_id: StringName, at: Vector2, order: int) -> void:
 		shadow.set_night(_is_night())
 	root.add_child(animator)
 	add_child(root)
-	## 原版预览僵尸只跑 `Animate()`，播的就是走路循环
-	animator.play_walk()
+	_play_preview_anim(animator)
 	_roots.append(root)
+
+
+## 预览僵尸的动作由原版 `LoadReanim()` 的 `!IsOnBoard()` 分支决定：
+## 待机（`idle2` / `idle`）+ 随机帧率 + 随机相位。**不要统一播 walk** ——
+## walk 是棋盘上（`IsOnBoard()`）僵尸的动作，预览僵尸站着不动，播 walk 会原地迈步。
+func _play_preview_anim(animator: ZombieAnimator) -> void:
+	var def := animator.definition
+	if def == null:
+		return
+	var entry := _preview_anim(def)
+	var anim_name: StringName = entry[0]
+	if anim_name == &"":
+		return
+	animator.play(anim_name, true, float(entry[1]) / REANIM_FPS,
+		_rng.randf_range(0.0, START_PHASE_MAX))
+
+
+## 取预览动作与帧率：`[完整动画名, 帧率]`；空名 = 原版两种待机都没有（什么都不播）
+func _preview_anim(def: ZombieDef) -> Array:
+	var override: Array = PREVIEW_OVERRIDES.get(def.id, [])
+	if not override.is_empty():
+		return [StringName(def.reanim_name + "_" + String(override[0])), float(override[1])]
+	if def.animations.has(&"idle2") and _rand(4) > 0:
+		return [StringName(def.reanim_name + "_idle2"),
+			_rng.randf_range(IDLE2_FPS.x, IDLE2_FPS.y)]
+	if def.animations.has(&"idle"):
+		return [StringName(def.reanim_name + "_idle"),
+			_rng.randf_range(IDLE_FPS.x, IDLE_FPS.y)]
+	## 舞王 / 小鬼这类没有 idle 的：按角色别名退到 moonwalk / land …
+	return [def.get_animation_name(ZombieDef.ROLE_IDLE), REANIM_FPS]
 #endregion
 
 

@@ -111,7 +111,10 @@ func clear_visible_union() -> void:
 ## 按完整动画名播放（`loop = false` 时播完停在末帧）
 ##
 ## `speed` 是原版 `mAnimRate / FPS` 的比例：1.0 = reanim 原始帧率。
-func play(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+## `start_time` 是起始相位（秒，超出长度时按循环取余）：原版预览僵尸
+## 会把 `mAnimTime` 随机丢到 0~0.99 秒，见 `ZombiePreview`。
+func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
+		start_time: float = 0.0) -> bool:
 	if anim_name == &"":
 		return false
 	if _players.is_empty():
@@ -127,6 +130,8 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 			animation.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 		player.play(anim_name, -1.0, speed)
 		_current_name = anim_name
+		if start_time > 0.0 and animation != null and animation.length > 0.0:
+			player.seek(fmod(start_time, animation.length), true)
 		if _manual_advance:
 			player.advance(0.0)
 			_apply_mask()

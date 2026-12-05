@@ -27,6 +27,23 @@ var _attachments: Array[Dictionary] = []
 ## 节点名 → `Sprite2D`（遮罩 / 覆盖 / 附件都按 track 名找）
 var _sprite_cache: Dictionary = {}
 
+## 受击闪白：一层一个 shader uniform（原版三层各自的 `m*JustGotShotCounter`）
+const HIT_FLASH_SHADER := """
+shader_type canvas_item;
+uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	COLOR.rgb = min(COLOR.rgb + vec3(hit_flash * COLOR.a), vec3(1.0));
+}
+"""
+var _hit_flash_shader: Shader = null
+## 分组（`body` / `helmet` / `shield`）→ 独立 ShaderMaterial，互不串光
+var _flash_materials: Dictionary = {}
+## 节点名 → 分组；默认身体，头盔 / 盾牌 track 单独分出来
+var _sprite_groups: Dictionary = {}
+## 分组 → 当前闪白强度（0~1）/ 回弹像素（0~3）
+var _hit_flash: Dictionary = {}
+var _hit_recoil: Dictionary = {}
+
 
 ## 实例化并挂上动画场景（含部件遮罩）；失败返回 false
 func setup(def: ZombieDef) -> bool:
@@ -42,6 +59,7 @@ func setup(def: ZombieDef) -> bool:
 	for sprite: Sprite2D in _sprites:
 		_sprite_cache[String(sprite.name)] = sprite
 	set_visibility_mask(def.hidden_prefixes, def.shown_prefixes)
+	_setup_hit_flash()
 	return true
 
 
@@ -108,6 +126,19 @@ func set_attachments_visible(visible: bool) -> void:
 			node.visible = visible
 
 
+## 受击闪白强度（0~1）：身体 / 头盔 / 盾牌各自一路，对应原版三层 additive 绘制
+func set_hit_flash(body: float, helmet: float, shield: float) -> void:
+	_set_group_flash(&"body", body)
+	_set_group_flash(&"helmet", helmet)
+	_set_group_flash(&"shield", shield)
+
+
+## 护甲回弹像素（0~3）：原版把渲染原点右移，这里直接加到 track 的局部 x 上
+func set_hit_recoil(helmet: float, shield: float) -> void:
+	_hit_recoil[&"helmet"] = maxf(helmet, 0.0)
+	_hit_recoil[&"shield"] = maxf(shield, 0.0)
+
+
 ## 当前动画还剩多少秒（撑杆跳按动画时长算跳跃时间）
 func get_current_animation_length() -> float:
 	for player: AnimationPlayer in _players:
@@ -120,8 +151,9 @@ func get_current_animation_length() -> float:
 
 
 ## 播动画后立刻做一次后处理：换动作的第一帧就要有破损贴图 / 挂件位置
-func play(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
-	var ok := super.play(anim_name, loop, speed)
+func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
+		start_time: float = 0.0) -> bool:
+	var ok := super.play(anim_name, loop, speed, start_time)
 	if ok:
 		_after_advance()
 	return ok
@@ -158,6 +190,7 @@ func _after_advance() -> void:
 		_apply_texture_overrides()
 	if not _attachments.is_empty():
 		_sync_attachments()
+	_apply_hit_recoil()
 
 
 ## 把覆盖贴图按回对应 track 的 `Sprite2D`
@@ -178,4 +211,56 @@ func _sync_attachments() -> void:
 		node.position = track.position + (entry.get("offset", Vector2.ZERO) as Vector2)
 		node.rotation = track.rotation
 		node.scale = track.scale
+
+
+## 给三层各建一份 ShaderMaterial：头盔 / 盾牌按 `ZombieParticles.TRACKS` 取 track，
+## 其余 track 都算身体（原版 render group 的三层 additive 在这里合成一次绘制）
+func _setup_hit_flash() -> void:
+	if _sprites.is_empty() or definition == null:
+		return
+	_hit_flash_shader = Shader.new()
+	_hit_flash_shader.code = HIT_FLASH_SHADER
+	var helmet_track := String(ZombieParticles.TRACKS.get(definition.helmet_kind, &""))
+	var shield_track := String(ZombieParticles.TRACKS.get(definition.shield_kind, &""))
+	for sprite: Sprite2D in _sprites:
+		var name_text := String(sprite.name)
+		var group: StringName = &"body"
+		if helmet_track != "" and name_text == helmet_track:
+			group = &"helmet"
+		elif shield_track != "" and name_text == shield_track:
+			group = &"shield"
+		_sprite_groups[name_text] = group
+		if not _hit_flash.has(group):
+			_hit_flash[group] = 0.0
+			_hit_recoil[group] = 0.0
+		sprite.material = _flash_material(group)
+
+
+func _flash_material(group: StringName) -> ShaderMaterial:
+	if _flash_materials.has(group):
+		return _flash_materials[group] as ShaderMaterial
+	var material := ShaderMaterial.new()
+	material.shader = _hit_flash_shader
+	material.set_shader_parameter("hit_flash", 0.0)
+	_flash_materials[group] = material
+	return material
+
+
+func _set_group_flash(group: StringName, amount: float) -> void:
+	var value := clampf(amount, 0.0, 1.0)
+	_hit_flash[group] = value
+	var material := _flash_materials.get(group) as ShaderMaterial
+	if material != null:
+		material.set_shader_parameter("hit_flash", value)
+
+
+## 每次 advance 之后把回弹量加到 track 局部 x 上（原版是加在渲染原点上）
+func _apply_hit_recoil() -> void:
+	if _hit_recoil.is_empty():
+		return
+	for sprite: Sprite2D in _sprites:
+		var group: StringName = _sprite_groups.get(String(sprite.name), &"body")
+		var offset := float(_hit_recoil.get(group, 0.0))
+		if not is_zero_approx(offset):
+			sprite.position.x += offset
 #endregion
