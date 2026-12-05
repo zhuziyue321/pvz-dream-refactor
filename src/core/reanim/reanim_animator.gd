@@ -83,9 +83,15 @@ func setup_scene(scene_path: String, label: String, manual_advance: bool = false
 ## 按前缀设置部件可见性：先看 `shown`（强制显示），再看 `hidden`（隐藏），都不命中则显示。
 ##
 ## 对应原版 `Zombie::SetupReanimLayers()` 的 `AssignRenderGroupToPrefix`。
+##
+## **必须 `duplicate()`**：`PackedStringArray` 是**按引用传递**的值类型容器，
+## 传入的往往是注册表里 `ZombieDef.hidden_prefixes` 那一份（全类型共享）。
+## 直接赋值会让 `add_hidden_prefixes()`（掉头 / 掉胳膊）的 `append` 写回
+## 共享数组 —— 结果是「一只僵尸掉头，全场同类僵尸的头一起消失」，
+## 而且污染会一直留在 `ZombieDef` 上，之后新出场的同类僵尸出生就没头。
 func set_visibility_mask(hidden: PackedStringArray, shown: PackedStringArray) -> void:
-	_hidden_prefixes = hidden
-	_shown_prefixes = shown
+	_hidden_prefixes = hidden.duplicate()
+	_shown_prefixes = shown.duplicate()
 	_apply_mask()
 
 
