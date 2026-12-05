@@ -11,7 +11,8 @@ extends Control
 ##     （`Board::GetSeedBankExtraWidth()`，见 `SeedBankWidget`）；
 ##   · 铲子 `ShovelBank.png` 70x72 在 (456 + extra, 0)（`Board::GetShovelButtonRect()`），
 ##     底板上叠 `Shovel_hi_res.png` 0.5 倍画在 (+5, +5)（`Board::DrawShovel()`）；
-##     拿起铲子时这块图标不画、改由光标带着走（`CursorObject::Draw()`，同样 0.5 倍画在鼠标 (22, -22)）；
+##     拿起铲子时这块图标不画、改由光标带着走（`CursorObject` 落点 = 鼠标 - (25, 35)，
+##     里面再 0.5 倍画在 (22, -22)，合起来铲子左上角 = 鼠标 + (-3, -57)）；
 ##   · 菜单按钮木牌三段 `button_left/middle/right` 总宽 117、高 46，在 (681, -10)
 ##     （`Board::Board()` 的 `mMenuButton->Resize(681, -10, 117, 46)`，`mDrawStoneButton`）；
 ##     按下时三段与文字整体 +1 像素、换 down 那一组图；
@@ -73,8 +74,14 @@ const SHOVEL_BANK_X := 456.0
 ## 铲子图标在底板上的落点与缩放（原版 `DrawShovel()`：`TodDrawImageScaledF(IMAGE_SHOVEL_HI_RES, x + 5, y + 5, 0.5, 0.5)`）
 const SHOVEL_ICON_OFFSET := Vector2(5.0, 5.0)
 const SHOVEL_ICON_SCALE := 0.5
-## 铲子光标相对鼠标的偏移（原版 `CursorObject::Draw()`：116x125 的图 0.5 倍画在鼠标 (22, -22)）
-const SHOVEL_CURSOR_OFFSET := Vector2(-22.0, 22.0)
+## 光标子件（原版 `CursorObject`）自身相对鼠标的落点：`CursorObject::Update()`
+## 里 `mX = 鼠标X - 25`、`mY = 鼠标Y - 35`（贴图画在这个小控件里，不是直接贴鼠标）
+const CURSOR_OBJECT_OFFSET := Vector2(-25.0, -35.0)
+## 铲子在光标子件里的落点（`CursorObject::Draw()`：
+## `TodDrawImageScaledF(IMAGE_SHOVEL_HI_RES, 22, -22, 0.5, 0.5)`，pos 是左上角）
+const SHOVEL_CURSOR_LOCAL := Vector2(22.0, -22.0)
+## 铲子光标（左上角）相对鼠标的偏移 = 光标子件偏移 + 子件内落点 = (-3, -57)
+const SHOVEL_CURSOR_OFFSET := CURSOR_OBJECT_OFFSET + SHOVEL_CURSOR_LOCAL
 
 ## 进度条底板在图集里的帧高（原版上下两帧各 27 高）
 const METER_FRAME_HEIGHT := 27.0
@@ -324,7 +331,7 @@ func _sync_shovel_visual() -> void:
 	_shovel_cursor.visible = _shovel_held
 	_shovel_icon.visible = not _shovel_held
 	if _shovel_held:
-		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
+		_shovel_cursor.global_position = get_global_mouse_position() + SHOVEL_CURSOR_OFFSET
 
 
 func _on_menu_pressed() -> void:
@@ -358,7 +365,7 @@ func _set_menu_down(down: bool) -> void:
 
 func _process(delta: float) -> void:
 	if _shovel_held:
-		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
+		_shovel_cursor.global_position = get_global_mouse_position() + SHOVEL_CURSOR_OFFSET
 	if _banner_left > 0.0:
 		_banner_left -= delta
 		if _banner_left <= 0.0:
