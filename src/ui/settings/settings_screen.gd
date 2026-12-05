@@ -139,7 +139,8 @@ func _build_pages() -> void:
 func _build_display_page(page: SettingsPage) -> void:
 	page.add_hint(("屏幕比例决定游戏画面（视口）的宽高比。视口高度固定 %d，改比例就是改宽度："
 		+ "4:3 对应原版 800 × 600，16:9 是项目基准的 1066 × 600。\n"
-		+ "窗口比所选比例更宽或更窄时补黑边，不拉伸画面。改动立即生效并写入 %s。")
+		+ "窗口化时窗口会跟着改成这个比例（画面铺满、不留黑边）；全屏时铺满屏幕。"
+		+ "改动立即生效并写入 %s。")
 		% [DisplaySettings.BASE_HEIGHT, DisplaySettings.SAVE_PATH])
 	var section := page.add_section("屏幕比例")
 	var row := SettingsRow.new()
