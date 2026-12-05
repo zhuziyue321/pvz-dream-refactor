@@ -80,9 +80,12 @@ const PLACEHOLDER_PLAYER_NAME := "玩家"
 
 ## 木牌名字的落点，口径照抄 `GameSelector::Draw`：
 ##   `aOffsetMatrix.Translate(170.5f - (int)(aStringWidth * 0.5f), 102.5f)`
-## 即相对 woodsign1 贴图左上角，水平中心 170.5、文字**基线** 102.5。
-const PLAYER_NAME_CENTER_X := 170.5
-const PLAYER_NAME_BASELINE_Y := 102.5
+## 注意这两个数是**屏幕坐标**（原版把名字当 woodsign1 的附件挂在「基础姿态」空间里，
+## 木牌落定后 overlay ≈ 单位阵，offset 就是画面绝对位置），不是相对贴图左上角：
+## woodsign1 轨道自身在 (22, -8)（再叠 reanim 的 0.5 位置），而本项目里木牌 Control
+## 的原点就是贴图左上角，所以这里减掉贴图那一截，得到相对木牌的落点。
+const PLAYER_NAME_CENTER_X := 170.5 - 22.5
+const PLAYER_NAME_BASELINE_Y := 102.5 + 7.5
 
 ## 用户面板场景（列表页；新建 / 删除确认两页由它自己按兄弟节点挂出来）
 const USER_DIALOG_SCENE := "res://src/menus/start_menu/user_dialog.tscn"
