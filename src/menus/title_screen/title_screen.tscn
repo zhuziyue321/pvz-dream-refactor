@@ -1,24 +1,15 @@
 [gd_scene format=3 uid="uid://htrmscanlhj8"]
 
 [ext_resource type="Script" uid="uid://b3cnmuwekeb0x" path="res://src/menus/title_screen/title_screen.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://bdcuosrylale0" path="res://pak/images/titlescreen.jpg" id="2_titlescreen"]
+[ext_resource type="Texture2D" uid="uid://bkkqfv01yi6ap" path="res://assets/image/ui/ui_title_screen/title_background.png" id="2_bg"]
 [ext_resource type="Texture2D" uid="uid://cyvai7at85gth" path="res://assets/image/ui/ui_title_screen/PvZ_Logo.png" id="3_logo"]
 [ext_resource type="Texture2D" uid="uid://bk0j3buhkofri" path="res://pak/images/LoadBar_dirt.png" id="5_dirt"]
 [ext_resource type="Texture2D" uid="uid://b8eq6nbqcwxc1" path="res://pak/images/LoadBar_grass.png" id="6_grass"]
 [ext_resource type="Texture2D" uid="uid://c8ef54kjao3kl" path="res://pak/reanim/SodRollCap.png" id="7_sodroll"]
 [ext_resource type="FontFile" uid="uid://dqb8lum530s2f" path="res://assets/fonts/方正少儿_GBK.ttf" id="8_font"]
 
-; 原版标题背景只有 800x600，缺 16:9 左右各 133px。中心 800 必须保持 1:1（不放大、不裁上下），
-; 所以左右先用原图边缘 133px 的镜像补上（接缝处与原图边缘像素连续）。
-; 拿到 1066x600 的 AI 扩图后：Bg 直接换成那张图（stretch_mode 保持 5 时 1:1 铺满），
-; 再删掉 BgLeftMirror / BgRightMirror 两个临时节点。
-[sub_resource type="AtlasTexture" id="AtlasTexture_bg_left"]
-atlas = ExtResource("2_titlescreen")
-region = Rect2(0, 0, 133, 600)
-
-[sub_resource type="AtlasTexture" id="AtlasTexture_bg_right"]
-atlas = ExtResource("2_titlescreen")
-region = Rect2(667, 0, 133, 600)
+; 背景是自制 1066x600 扩图（原版 titlescreen.jpg 只有 800x600，中心 800 保持 1:1、左右各补 133px）。
+; 尺寸与 Stage 画布完全一致，stretch_mode = 5（KEEP_ASPECT_CENTERED）下 1:1 铺满、不缩放不裁切。
 
 [node name="TitleScreen" type="Control" unique_id=557778858]
 layout_mode = 3
@@ -61,30 +52,9 @@ layout_mode = 0
 offset_right = 1066.0
 offset_bottom = 600.0
 mouse_filter = 2
-texture = ExtResource("2_titlescreen")
+texture = ExtResource("2_bg")
 expand_mode = 1
 stretch_mode = 5
-
-[node name="BgLeftMirror" type="TextureRect" parent="Stage/Bg" unique_id=1584012233]
-layout_mode = 0
-offset_right = 133.0
-offset_bottom = 600.0
-mouse_filter = 2
-texture = SubResource("AtlasTexture_bg_left")
-expand_mode = 1
-stretch_mode = 0
-flip_h = true
-
-[node name="BgRightMirror" type="TextureRect" parent="Stage/Bg" unique_id=1584012234]
-layout_mode = 0
-offset_left = 933.0
-offset_right = 1066.0
-offset_bottom = 600.0
-mouse_filter = 2
-texture = SubResource("AtlasTexture_bg_right")
-expand_mode = 1
-stretch_mode = 0
-flip_h = true
 
 [node name="Logo" type="TextureRect" parent="Stage" unique_id=1923324507]
 layout_mode = 1
