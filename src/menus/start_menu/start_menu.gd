@@ -561,9 +561,8 @@ func _update_adventure_transition(delta: float) -> void:
 		_finish_adventure()
 
 
-## 过场播完（原版这一刻 `PreNewGame` 进关）：先按注册表取一次进关参数。
-## 战斗场景本体还没实现，所以取完参数先留在主菜单提示；接上战斗后这里换成
-## `GlobalUtils.change_scene(战斗场景路径)` 并把 entry 带过去。
+## 过场播完（原版这一刻 `PreNewGame`）：取进关参数 → 交给 `BattleLauncher` 切战斗场景。
+## 取参数失败（没有用户 / 关卡脚本坏了）就留在主菜单提示，不硬切。
 func _finish_adventure() -> void:
 	_starting_game = false
 	if is_instance_valid(_adventure_hand):
@@ -571,11 +570,11 @@ func _finish_adventure() -> void:
 		_adventure_hand = null
 	_adventure_button.modulate = Color.WHITE
 	_set_buttons_disabled(false)
-	_show_adventure_entry_tip()
+	_enter_adventure_level()
 
 
-## 取冒险进关参数（走 `battle_scene` / `battle_flow` 注册表）并提示本关配置
-func _show_adventure_entry_tip() -> void:
+## 进关：冒险进度 → 进关参数 → 战斗场景
+func _enter_adventure_level() -> void:
 	var entry := AdventureProgress.build_entry()
 	if entry.is_empty():
 		_show_tip("没有可用的冒险存档\n（先建立一位用户）")
@@ -584,12 +583,11 @@ func _show_adventure_entry_tip() -> void:
 	var scene := BattleScenes.find(ModLoader.registries, entry["scene_id"])
 	if scene != null:
 		scene_name = scene.display_name
-	var flow := BattleFlows.find_definition(ModLoader.registries, entry["flow_id"])
-	var flow_name := String(flow.get("display_name", String(entry["flow_id"])))
-	Log.info("主菜单：冒险进关参数 → 第 %d 关 / 周目 %d / %s / %d 波 / 首波 %.0f 秒 / 流程 %s"
+	Log.info("主菜单：进入第 %d 关 / 周目 %d / %s / %d 波 / 首波 %.0f 秒"
 		% [int(entry["level"]), int(entry["round"]), scene_name, int(entry["wave_count"]),
-		float(entry["first_wave_delay"]), flow_name])
-	_show_tip("战斗场景尚未实现\n本关：%s · %d 波" % [scene_name, int(entry["wave_count"])])
+		float(entry["first_wave_delay"])])
+	if not BattleLauncher.enter(entry):
+		_show_tip("进关失败\n（关卡参数不可用，详见日志）")
 
 
 ## 过场期间整屏按钮不可点（原版 `DisableButtons(true)`）
