@@ -42,8 +42,8 @@ signal zombie_died(zombie: Zombie)
 ## 本场战斗分出胜负（只发一次；`won = false` 是僵尸进屋）
 signal battle_finished(won: bool)
 
-## 草坪列数（原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
-const PLANT_COLUMNS := 9
+## 草坪列数（几何口径归地图，原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
+const PLANT_COLUMNS := BattleMap.COLUMNS
 ## 僵尸出生点相对棋盘右沿的偏移（原版从屏幕外走进来）
 const ZOMBIE_SPAWN_OFFSET_X := 40.0
 

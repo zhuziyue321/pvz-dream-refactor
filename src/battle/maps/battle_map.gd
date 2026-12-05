@@ -40,6 +40,8 @@ const ROOF_SLOPE_STEP := 20.0
 const ROOF_Y_OFFSET := -10.0
 ## 原版 `HIGH_GROUND_HEIGHT`：坡道格（屋顶第 6~9 列）整格上移 30
 const HIGH_GROUND_HEIGHT := 30.0
+## 草坪列数（原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
+const COLUMNS := 9
 
 ## 行数（前院 / 屋顶 5，后院 / 浓雾 6）
 @export var rows: int = 5
@@ -132,6 +134,19 @@ func is_pool_row(grid_row: int) -> bool:
 func get_cell_center(grid_col: int, grid_row: int) -> Vector2:
 	var cell := get_cell_rect(grid_col, grid_row)
 	return cell.position + cell.size * 0.5
+
+
+## 鼠标点（视口 / 画布坐标）落在哪一格：返回 (列, 行)，点不在草坪上返回 (-1, -1)
+##
+## 逐格判矩形而不是套公式反推：屋顶斜面每列的高度不同，反推要分情况；
+## 9×6 格最多 54 次判矩形，点在草坪之外的点击本来就该走这条慢路径。
+func get_cell_at(point: Vector2) -> Vector2i:
+	var local := point - get_battle_origin()
+	for row in rows:
+		for col in COLUMNS:
+			if get_cell_rect(col, row).has_point(local):
+				return Vector2i(col, row)
+	return Vector2i(-1, -1)
 #endregion
 
 

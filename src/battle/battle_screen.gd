@@ -28,6 +28,10 @@ const HUD_REFRESH_INTERVAL := 0.1
 const ABORT_HOLD_TIME := 2.0
 ## 波次提示自动消失时长（秒）
 const NOTICE_TIME := 2.5
+## 手持植物卡时，跟手预览的缩放（R2GA 场景原点在植物左上方）
+const HAND_PREVIEW_SCALE := 0.7
+## 手持植物卡时，预览相对鼠标的偏移（把植物大致挪到鼠标下方）
+const HAND_PREVIEW_OFFSET := Vector2(-35.0, -45.0)
 
 ## 选卡完成（流程事件 `BattleEventChooseCard` 等这个信号）
 signal choose_card_confirmed
@@ -56,6 +60,8 @@ var _level_def: BattleLevel = null
 var _map: BattleMap = null
 ## 战斗 HUD（原版那一圈常驻 UI）
 var _hud: BattleHud = null
+## 手持物系统（植物卡 / 铲子 / 以后的道具都从这里拿在鼠标上）
+var _hand: HandSystem = null
 ## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
 var _manager: BattleManager = null
 ## 战斗段执行器（`battle_flow` 表里的流程实例；与 `_manager.get_flow()` 同一个对象）
@@ -94,6 +100,7 @@ func _ready() -> void:
 		return
 	if not _create_manager():
 		return
+	_create_hand()
 	_place_layers()
 	get_viewport().size_changed.connect(_place_layers)
 	_refresh_hud()
@@ -221,6 +228,19 @@ func _create_manager() -> bool:
 	return true
 
 
+## 建手持物系统：插在 HUD 之后、全屏面板之前（预览画在 HUD 上、面板下）
+##
+## 卡 / 铲子的「拿起 → 点草坪 → 触发」都走这里；具体做什么由 `HeldItem.callback` 决定。
+func _create_hand() -> bool:
+	_hand = HandSystem.new()
+	_hand.name = "HandSystem"
+	add_child(_hand)
+	move_child(_hand, _overlay.get_index())
+	_hand.item_taken.connect(_on_hand_item_taken)
+	_hand.item_cleared.connect(_on_hand_item_cleared)
+	return true
+
+
 ## 跑关卡流程（后台协程；`run_flow()` 自己 await 每一步，不阻塞 _ready）
 func _run_level_flow() -> void:
 	_timeline = BattleTimelineRunner.new()
@@ -330,17 +350,33 @@ func _on_all_waves_spawned() -> void:
 	_show_notice("最后一波已出现\n清光场上僵尸即通关", 0.0)
 
 
-## 拿起一张卡：HUD 卡槽已高亮；种植系统接入前只给提示，再点一次放下
+## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（右键 / ESC 放下）
 func _on_packet_selected(index: int, card: CardDef) -> void:
 	if card == null:
 		return
-	_show_notice(("已拿起：%s（%d 阳光）\n再点一次放下 · 种植系统尚未接入"
+	if _hud != null:
+		_hud.clear_shovel()
+	var item := HeldItem.new()
+	item.setup(card.id, card.display_name, _on_hand_place_plant)
+	item.payload = index
+	item.preview_node = _make_plant_preview(card)
+	item.preview_scale = HAND_PREVIEW_SCALE
+	item.cursor_offset = HAND_PREVIEW_OFFSET
+	if _hand == null or not _hand.take(item):
+		if item.preview_node != null and is_instance_valid(item.preview_node):
+			item.preview_node.free()
+		return
+	## 动画要入树后才能播：这里补一次待机，预览才是活的
+	if item.preview_node is PlantAnimator:
+		(item.preview_node as PlantAnimator).play_idle()
+	_show_notice(("已拿起：%s（%d 阳光）\n点草坪种下 · 右键放下"
 		% [card.display_name, card.sun_cost]), 0.0)
 
 
+## 再点一次同一张卡 / 右键：把手持物放下（卡槽选中态由 `SeedBank` 自己清）
 func _on_packet_deselected() -> void:
-	if _hud != null:
-		_hud.clear_notice()
+	if _hand != null:
+		_hand.clear()
 
 
 ## 点了现在不能用的卡：冷却中 / 阳光不足
@@ -348,12 +384,20 @@ func _on_packet_rejected(_index: int, reason: String) -> void:
 	_show_notice(reason, NOTICE_TIME)
 
 
-## 铲子拿起 / 放下：种植与铲除系统都没有接，只给一句说明
+## 铲子拿起 / 放下：拿起时把手持物换成铲子（光标由 HUD 画），放下时清掉
 func _on_shovel_toggled(held: bool) -> void:
 	if held:
-		_show_notice("铲子拿起来了\n（铲除系统尚未接入，再点一次放回）", 0.0)
+		if _seed_bank != null:
+			_seed_bank.clear_selection()
+		if _hand != null:
+			var item := HeldItem.new()
+			item.setup(&"shovel", "铲子", _on_hand_dig)
+			_hand.take(item)
+		_show_notice("铲子拿起来了\n点植物铲除 · 右键放回", 0.0)
 	else:
-		_show_notice("铲子放回", NOTICE_TIME)
+		if _hand != null and _hand.get_item() != null and _hand.get_item().id == &"shovel":
+			_hand.clear()
+			_show_notice("铲子放回", NOTICE_TIME)
 
 
 func _on_start_pressed() -> void:
@@ -362,6 +406,69 @@ func _on_start_pressed() -> void:
 	_start_panel.hide()
 	_set_modal(false)
 	choose_card_confirmed.emit()
+#endregion
+
+
+#region 手持物
+## 植物卡的跟手预览：建一个只播待机的植物动画实例（拿在手上时才建）
+func _make_plant_preview(card: CardDef) -> CanvasItem:
+	if card.plant_id == &"":
+		return null
+	var animator := PlantRegistry.create_animator(ModLoader.registries, card.plant_id)
+	if animator == null:
+		return null
+	return animator
+
+
+## 手持植物卡点草坪：换算格子 → 管理器校验（阳光 / 冷却 / 占用 / 水面）→ 种下
+##
+## 返回 true = 这次点击把卡用掉了（手持系统自动放下）；点在场外 / 不能种时返回 false 继续拿着。
+func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
+	if _manager == null or _map == null or item == null:
+		return false
+	var cell := _map.get_cell_at(at)
+	if cell.x < 0:
+		return false
+	var index := int(item.payload)
+	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
+	if not reason.is_empty():
+		_show_notice(reason, NOTICE_TIME)
+		return false
+	return _manager.place_plant(index, cell.y, cell.x) != null
+
+
+## 手持铲子点草坪：这一格有植物就拔掉（铲子一次一株，用完自动放下）
+func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
+	if _manager == null or _map == null:
+		return false
+	var cell := _map.get_cell_at(at)
+	if cell.x < 0:
+		return false
+	var plant := _manager.get_plant_at(cell.y, cell.x)
+	if plant == null:
+		_show_notice("这一格没有植物", NOTICE_TIME)
+		return false
+	_manager.remove_plant(plant)
+	return true
+
+
+func _on_hand_item_taken(item: HeldItem) -> void:
+	if item == null:
+		return
+	Log.info("战斗场景：拿起手持物 %s（%s）" % [item.display_name, String(item.id)])
+
+
+## 放下手持物：卡槽 / 铲子 / HUD 提示跟着收回
+func _on_hand_item_cleared(previous: HeldItem) -> void:
+	if previous == null:
+		return
+	if previous.id == &"shovel":
+		if _hud != null:
+			_hud.clear_shovel()
+	elif _seed_bank != null:
+		_seed_bank.clear_selection()
+	if _hud != null:
+		_hud.clear_notice()
 #endregion
 
 
@@ -440,6 +547,8 @@ func _unlock_display_name(item_id: String) -> String:
 func _set_modal(active: bool) -> void:
 	_overlay.mouse_filter = (Control.MOUSE_FILTER_STOP if active
 		else Control.MOUSE_FILTER_IGNORE)
+	if _hand != null:
+		_hand.set_click_enabled(not active)
 
 
 func _hide_overlay() -> void:
