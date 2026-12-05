@@ -24,6 +24,8 @@ const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
 const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
+## 「一大群僵尸即将来袭」提前多久出现（秒）：原版旗帜波前 750 tick
+const HUGE_WAVE_WARNING_TIME := 7.5
 ## 出错时停留多久再回主菜单（让玩家看到原因）
 const ABORT_HOLD_TIME := 2.0
 ## 波次提示自动消失时长（秒）
@@ -78,6 +80,8 @@ var _level_finished := false
 var _choose_card_done := false
 ## HUD 累计时间
 var _hud_accum := 0.0
+## 「一大群僵尸即将来袭」已经为第几波播过（同一波只播一次；0 = 还没播）
+var _huge_wave_warned_for := 0
 ## 续玩快照（进关时读一次；`has_resume_snapshot()` 与开战事件共用）
 var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
@@ -338,10 +342,9 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 		return
 	_hud.set_wave(wave, total)
 	if wave >= total:
-		_hud.show_wave_banner(true)
-	elif is_flag:
-		_hud.show_wave_banner(false)
-	else:
+		_hud.show_final_wave()
+	elif not is_flag:
+		## 旗帜波的大字在**发波之前**就播了（见 `_maybe_warn_huge_wave()`），这里不再补
 		_show_notice("第 %d 波 / 共 %d 波" % [wave, total], NOTICE_TIME)
 
 
@@ -477,8 +480,25 @@ func _refresh_hud() -> void:
 	if _flow == null or _hud == null:
 		return
 	_hud.set_wave(_flow.wave, _flow.wave_count)
-	_hud.set_progress_visible(_flow.wave_count > 0)
+	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
+	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
 	_hud.set_title(_build_title())
+	_maybe_warn_huge_wave()
+
+
+## 旗帜波之前 7.5 秒播「一大群僵尸即将来袭」（原版 `mHugeWaveCountDown = 750`，一关只播一次）
+func _maybe_warn_huge_wave() -> void:
+	if _flow.phase != BattleFlow.Phase.BATTLE:
+		return
+	var next_wave := _flow.wave + 1
+	if next_wave > _flow.wave_count or _huge_wave_warned_for == next_wave:
+		return
+	if not _flow.is_flag_wave(next_wave):
+		return
+	if _flow.get_countdown() > HUGE_WAVE_WARNING_TIME:
+		return
+	_huge_wave_warned_for = next_wave
+	_hud.show_huge_wave_warning(HUGE_WAVE_WARNING_TIME)
 
 
 func _build_title() -> String:

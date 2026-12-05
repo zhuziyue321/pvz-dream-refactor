@@ -9,14 +9,19 @@ extends Control
 ## 逐元素照原版 `Board::Draw*` / `SeedPacket.cpp`：
 ##   · 卡槽 `SeedBank.png` 446x87 在 (0,0)；卡片 y=8；卡槽 > 6 时右端延长
 ##     （`Board::GetSeedBankExtraWidth()`，见 `SeedBankWidget`）；
-##   · 铲子 `ShovelBank.png` 70x72 在 (456 + extra, 0)（`Board::GetShovelButtonRect()`）；
+##   · 铲子 `ShovelBank.png` 70x72 在 (456 + extra, 0)（`Board::GetShovelButtonRect()`），
+##     底板上叠 `Shovel_hi_res.png` 0.5 倍画在 (+5, +5)（`Board::DrawShovel()`）；
+##     拿起铲子时这块图标不画、改由光标带着走（`CursorObject::Draw()`，同样 0.5 倍画在鼠标 (22, -22)）；
 ##   · 菜单按钮木牌三段 `button_left/middle/right` 总宽 117、高 46，在 (681, -10)
 ##     （`Board::Board()` 的 `mMenuButton->Resize(681, -10, 117, 46)`，`mDrawStoneButton`）；
+##     按下时三段与文字整体 +1 像素、换 down 那一组图；
 ##   · 波次进度条 `FlagMeter.png` 在 (600, 575)：底帧 (0,0,158,27)，进度帧 (0,27,158,27)，
 ##     进度段右端固定、往左长 0~143；每 10 波画一面旗（`FlagMeterParts.png` 三帧：
-##     僵尸头 / 杆 / 旗）；「关卡进度」小牌子 `FlagMeterLevelProgress.png` 在 (638, 589)
-##     （`Board::DrawProgressMeter()`）；
-##   · 「一大波僵尸正在接近 / 最后一波」用原版 `APPROACHING.png` / `FinalWave.png` 居中显示。
+##     僵尸头 / 杆 / 旗，画在进度段**之上**）；「关卡进度」小牌子 `FlagMeterLevelProgress.png`
+##     在 (638, 589)；第一波发出来之前整条不画（`Board::DrawProgressMeter()` / `HasProgressMeter()`）；
+##   · 「一大群僵尸即将来袭」用 `APPROACHING.png` 居中、顶边 y=302（原版 28 号字基线 330），
+##     在旗帜波**之前** 7.5 秒就出现（`MESSAGE_STYLE_HUGE_WAVE`）；最后一波 `FinalWave.png`
+##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。
 ##
 ## 本类只做表现与点击：卡槽状态在 `SeedBank`（`src/core/card/seed_bank.gd`），
 ## 波次状态在 `BattleFlow`，宿主每帧/每波把值写进来。种植 / 出怪还没接，
@@ -37,9 +42,9 @@ signal shovel_toggled(held: bool)
 const BOARD_SIZE := Vector2(800.0, 600.0)
 ## 卡槽栏场景
 const SEED_BANK_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
-## 铲子底板贴图 / 卡牌跟随光标贴图
+## 铲子底板贴图；按钮上的图标与跟手光标用同一张 `Shovel_hi_res.png`（`IMAGE_SHOVEL_HI_RES`，
+## 见 `Board::DrawShovel()` 与 `CursorObject::Draw()`），不是低清 `Shovel.png`。
 const SHOVEL_BANK_TEXTURE := "res://pak/images/ShovelBank.png"
-const SHOVEL_CURSOR_TEXTURE := "res://pak/images/Shovel.png"
 ## 菜单木牌三段（按下态另有一组）
 const MENU_NORMAL_TEXTURES: Array[String] = [
 	"res://pak/images/button_left.png",
@@ -53,11 +58,16 @@ const MENU_DOWN_TEXTURES: Array[String] = [
 ]
 ## 木牌三段宽（36 + 46 + 35 = 117，正好原版菜单按钮宽）
 const MENU_SEGMENT_WIDTHS: Array[float] = [36.0, 46.0, 35.0]
+## 按下时图与字整体右移 / 下移 1 像素（原版 `DrawStoneButton()` 的 `aImageX++` / `aFontX++`）
+const MENU_PRESS_OFFSET := Vector2(1.0, 1.0)
 
 ## 铲子底板位置（`GetShovelButtonRect()` 的 x；y 跟卡槽的 0）
 const SHOVEL_BANK_X := 456.0
-## 铲子光标相对鼠标的偏移（80x80 的图，中心对准鼠标）
-const SHOVEL_CURSOR_OFFSET := Vector2(40.0, 40.0)
+## 铲子图标在底板上的落点与缩放（原版 `DrawShovel()`：`TodDrawImageScaledF(IMAGE_SHOVEL_HI_RES, x + 5, y + 5, 0.5, 0.5)`）
+const SHOVEL_ICON_OFFSET := Vector2(5.0, 5.0)
+const SHOVEL_ICON_SCALE := 0.5
+## 铲子光标相对鼠标的偏移（原版 `CursorObject::Draw()`：116x125 的图 0.5 倍画在鼠标 (22, -22)）
+const SHOVEL_CURSOR_OFFSET := Vector2(-22.0, 22.0)
 
 ## 进度条底板在图集里的帧高（原版上下两帧各 27 高）
 const METER_FRAME_HEIGHT := 27.0
@@ -75,6 +85,10 @@ const METER_FLAG_LEFT := 6.0
 const FLAG_RAISE := 14.0
 ## 每几波插一面旗（原版 `GetNumWavesPerFlag()`，冒险模式 10）
 const WAVES_PER_FLAG := 10
+## 「一大群僵尸即将来袭」的显示时长（原版 `MessageWidget` 的 750 tick = 7.5 秒）
+const HUGE_WAVE_WARNING_TIME := 7.5
+## 最后一波大字的显示时长（原版那个 reanim 播完就停在那儿，这里给 3 秒）
+const FINAL_WAVE_TIME := 3.0
 
 ## 逻辑卡槽（阳光 / 冷却 / 选中的卡）
 var _bank: SeedBank = null
@@ -88,16 +102,22 @@ var _wave := 0
 var _wave_total := 0
 ## 波次标记变化时才重建旗帜（避免每帧 free / new）
 var _flags_built_for := 0
+## 进度条是否允许出现（宿主给；原版 `HasProgressMeter()`：第一波发出来之前不画）
+var _progress_enabled := false
 ## 文字提示剩余时间（0 = 常驻）
 var _notice_left := 0.0
 ## 大字图片剩余时间
 var _banner_left := 0.0
 ## 铲子是否拿在手上
 var _shovel_held := false
+## 木牌三段 / 文字的原始位置（按下态整体 +1 像素，抬起要还原）
+var _menu_base_positions: Array[Vector2] = []
+var _menu_label_base := Vector2.ZERO
 
 @onready var _board: Control = $Board
 @onready var _seed_bank_slot: Control = $Board/SeedBankSlot
 @onready var _shovel_button: Control = $Board/ShovelButton
+@onready var _shovel_icon: TextureRect = $Board/ShovelButton/Icon
 @onready var _shovel_click: Button = $Board/ShovelButton/Click
 @onready var _shovel_cursor: TextureRect = $Board/ShovelCursor
 @onready var _menu_button: Control = $Board/MenuButton
@@ -105,6 +125,7 @@ var _shovel_held := false
 @onready var _menu_segments: Array[TextureRect] = [
 	$Board/MenuButton/Left, $Board/MenuButton/Middle, $Board/MenuButton/Right,
 ]
+@onready var _menu_label: Label = $Board/MenuButton/Label
 @onready var _progress: Control = $Board/ProgressMeter
 @onready var _progress_fill: TextureRect = $Board/ProgressMeter/Fill
 @onready var _progress_head: TextureRect = $Board/ProgressMeter/ZombieHead
@@ -120,6 +141,15 @@ func _ready() -> void:
 	_menu_click.button_down.connect(_set_menu_down.bind(true))
 	_menu_click.button_up.connect(_set_menu_down.bind(false))
 	_shovel_click.pressed.connect(_on_shovel_clicked)
+	## 木牌按下态要整体挪 1 像素，先记下原位
+	_menu_base_positions.clear()
+	for segment: TextureRect in _menu_segments:
+		_menu_base_positions.append(segment.position)
+	_menu_label_base = _menu_label.position
+	## 按钮上的铲子图标：原版 0.5 倍画在底板 (5,5)（116x125 → 58x62.5）
+	if _shovel_icon.texture != null:
+		_shovel_icon.position = SHOVEL_ICON_OFFSET
+		_shovel_icon.size = _shovel_icon.texture.get_size() * SHOVEL_ICON_SCALE
 	_shovel_cursor.hide()
 	_notice.hide()
 	_approach.hide()
@@ -177,14 +207,21 @@ func set_wave(wave: int, total: int) -> void:
 	_wave_total = maxi(total, 0)
 	if _flags_built_for != _wave_total:
 		_rebuild_flags()
+	_sync_progress_visible()
 	_refresh_progress()
 
 
 ## 进度条整体显隐（原版 `HasProgressMeter()`：没有波次的模式不画）
 func set_progress_visible(value: bool) -> void:
-	_progress.visible = value
-	if value:
+	_progress_enabled = value
+	_sync_progress_visible()
+	if _progress.visible:
 		_refresh_progress()
+
+
+## 原版 `HasProgressMeter()` 还要求 `mProgressMeterWidth != 0`：第一波出来之前整条不画
+func _sync_progress_visible() -> void:
+	_progress.visible = _progress_enabled and _wave > 0
 
 
 func _refresh_progress() -> void:
@@ -255,11 +292,20 @@ func clear_notice() -> void:
 	_notice_left = 0.0
 
 
-## 原版大字：旗帜波「一大波僵尸正在接近！」/ 最后一波「最后一波！」
-func show_wave_banner(is_final_wave: bool) -> void:
-	_approach.visible = not is_final_wave
-	_final_wave.visible = is_final_wave
-	_banner_left = 2.5
+## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
+## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
+func show_huge_wave_warning(seconds: float = HUGE_WAVE_WARNING_TIME) -> void:
+	_final_wave.hide()
+	_approach.show()
+	_banner_left = seconds
+
+
+## 原版最后一波：`REANIM_FINAL_WAVE` 在 UI 之上播（`Board::NextWaveComing()`），
+## 这里用 pak 里同源的 `FinalWave.png` 静态显示。
+func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
+	_approach.hide()
+	_final_wave.show()
+	_banner_left = seconds
 
 
 ## 关卡名（调试构建才显示；原版战斗界面不挂标题）
@@ -277,28 +323,38 @@ func clear_shovel() -> void:
 	if not _shovel_held:
 		return
 	_shovel_held = false
-	_shovel_cursor.hide()
+	_sync_shovel_visual()
 	shovel_toggled.emit(false)
 
 
 func _on_shovel_clicked() -> void:
 	_shovel_held = not _shovel_held
+	_sync_shovel_visual()
+	shovel_toggled.emit(_shovel_held)
+
+
+## 原版 `Board::DrawShovel()`：铲子拿在手上时底板上那块图标不画（光标已经带着铲子了）
+func _sync_shovel_visual() -> void:
 	_shovel_cursor.visible = _shovel_held
+	_shovel_icon.visible = not _shovel_held
 	if _shovel_held:
 		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
-	shovel_toggled.emit(_shovel_held)
 
 
 func _on_menu_pressed() -> void:
 	menu_pressed.emit()
 
 
-## 木牌按下 / 抬起换图（原版 `DrawStoneButton` 用 down 那一组）
+## 木牌按下 / 抬起换图，并把图与字整体挪 1 像素（原版 `DrawStoneButton()`）
 func _set_menu_down(down: bool) -> void:
 	var paths := MENU_DOWN_TEXTURES if down else MENU_NORMAL_TEXTURES
+	var offset := MENU_PRESS_OFFSET if down else Vector2.ZERO
 	for i in _menu_segments.size():
 		if i < paths.size():
 			_menu_segments[i].texture = AssetRegistry.get_texture(paths[i])
+		if i < _menu_base_positions.size():
+			_menu_segments[i].position = _menu_base_positions[i] + offset
+	_menu_label.position = _menu_label_base + offset
 #endregion
 
 
