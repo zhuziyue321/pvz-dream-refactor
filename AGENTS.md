@@ -12,7 +12,7 @@
 | 定位 | 表现对齐原版 C++ 实现 `../stabledecompile-master`；`../Dream` 只作 GDScript 参考 |
 | 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 生命周期钩子 / 带命名空间的注册表 / 依赖排序均已落地） |
 | 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗）、用户系统（多用户 / 切换 / 新建 / 改名 / 删除 / 基础档） |
-| autoload | `Log` `GlobalUtils` `SoundManager` `KeyBindings` `ModLoader` `SettingsPanel` |
+| autoload | `Log` `GlobalUtils` `SoundManager` `DisplaySettings` `KeyBindings` `UserManager` `ModLoader` `SettingsPanel` |
 | 顶层排布 | `src/`（代码 + 场景）、`pak/`（原版素材）、`assets/`（自制素材）、`test/`（门禁）、`docs/` |
 | 主场景 | `res://src/menus/title_screen/title_screen.tscn` → `res://src/menus/start_menu/start_menu.tscn` |
 
