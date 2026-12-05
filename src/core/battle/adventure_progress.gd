@@ -1,15 +1,14 @@
 class_name AdventureProgress
 extends RefCounted
-## 冒险模式的「规则层」：关卡序号 → 进关参数，通关后推进存档。
+## 冒险模式的「进度层」：按当前存档拿进关参数，通关后推进存档。
 ##
-## 数据分两处（口径见 `AdventureSave` 的类注释，不要双份）：
-##   · `PlayerProfile`（`user://users.json`）：下一关 / 金币 / 周目 / 模式解锁；
+## 分工：
+##   · **这一关怎么打**（场景 / 波数 / 首波 / 特殊规则）在关卡脚本里，见 `BattleLevel` 与
+##     `src/core/battle/levels/adventure_XX_YY.gd`；本类只负责「该打第几关」；
+##   · `PlayerProfile`（`user://users.json`）：下一关 / 金币 / 周目 / 模式解锁的权威；
 ##   · `AdventureSave`（`user://users/<id>/adventure.json`）：每关通关记录 / 奖励 / 续玩快照。
 ##
-## 关卡序号口径照原版：1 = 1-1，50 = 5-10。大关（10 关一页）决定场景：
-##   1-10 前院白天、11-20 前院夜晚、21-30 后院泳池、31-40 后院浓雾、41-50 屋顶。
-##   原版 5-10 走 `background6boss`（僵王屋顶夜），本作六个场景里没有 boss 场景，先归屋顶；
-##   僵王是关卡级机制（后续接入），不影响场景表。
+## 关卡序号口径照原版：1 = 1-1，50 = 5-10。
 ##
 ## 通关推进照原版 `LawnApp::UpdatePlayerProfileForFinishingLevel()`：
 ##   · 非最后一关且不是重玩 → `level + 1`；
@@ -18,68 +17,12 @@ extends RefCounted
 ## 解锁礼物的时机与原版不同：原版是 3-2 / 4-6 第 5 波后掉礼物，这里在通关那一刻直接给
 ## （当前没有道具掉落系统；换成掉落时只改本文件，见 `docs/模块/战斗.md`）。
 
-## 冒险模式使用的战斗流程 id
-const FLOW_ID := BattleFlows.ADVENTURE
-## 原版 100 tick = 1 秒
-const TICKS_PER_SECOND := 100.0
-## 原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE` = 1800 tick
-const FIRST_WAVE_DELAY := 18.0
-## 原版 1-2（首周目）用的是 `ZOMBIE_COUNTDOWN * 2` = 5000 tick
-const FIRST_WAVE_DELAY_TUTORIAL := 50.0
 ## 通关 3-2（第 22 关）解锁迷你游戏 / 4-6（第 36 关）解锁解谜（原版礼物关）
 const MINIGAMES_UNLOCK_LEVEL := 22
 const PUZZLE_UNLOCK_LEVEL := 36
-## 迷你 boss 关：二周目不按「<10 → 20 / 其余 +10」加波（原版 `IsMiniBossLevel()`）
-const MINI_BOSS_LEVELS: Array[int] = [10, 20, 30, 40]
-
-## 原版 `gZombieWaves[50]`（`Lawn/Challenge.cpp`）：首周目每关波数
-const ADVENTURE_WAVES: Array[int] = [
-	4, 6, 8, 10, 8, 10, 20, 10, 20, 20,
-	10, 20, 10, 20, 10, 10, 20, 10, 20, 20,
-	10, 20, 20, 30, 20, 20, 30, 20, 30, 30,
-	10, 20, 10, 20, 20, 10, 20, 10, 20, 20,
-	10, 20, 20, 30, 20, 20, 30, 20, 30, 30,
-]
 
 
-#region 关卡 → 进关参数
-## 关卡序号对应的场景 id；非法序号返回空
-static func get_scene_id(level: int) -> StringName:
-	if level < 1 or level > PlayerProfile.MAX_LEVEL:
-		return &""
-	var area := floori(float(level - 1) / float(PlayerProfile.LEVELS_PER_AREA)) + 1
-	match area:
-		1:
-			return BattleScenes.FRONT_DAY
-		2:
-			return BattleScenes.FRONT_NIGHT
-		3:
-			return BattleScenes.BACKYARD
-		4:
-			return BattleScenes.FOG
-		_:
-			return BattleScenes.ROOF
-
-
-## 本关总波数（原版 `Board::PickZombieWaves()`）
-static func get_wave_count(level: int, round: int = 1) -> int:
-	if level < 1:
-		return ADVENTURE_WAVES[0]
-	var index := clampi(level - 1, 0, ADVENTURE_WAVES.size() - 1)
-	var waves: int = ADVENTURE_WAVES[index]
-	## 二周目及以后：除迷你 boss 关外，不足 10 波的补到 20，其余 +10
-	if round > 1 and not MINI_BOSS_LEVELS.has(level):
-		waves = 20 if waves < 10 else waves + 10
-	return waves
-
-
-## 首波延迟（秒）：1-2 首周目 50 秒，其余 18 秒
-static func get_first_wave_delay(level: int, round: int = 1) -> float:
-	if round == 1 and level == 2:
-		return FIRST_WAVE_DELAY_TUTORIAL
-	return FIRST_WAVE_DELAY
-
-
+#region 进关参数
 ## 当前周目（首周目 = 1；`finished_adventure` 是已通关周目数）
 static func get_round() -> int:
 	var profile := UserManager.get_current_profile()
@@ -87,7 +30,7 @@ static func get_round() -> int:
 
 
 ## 拼出进关参数；[param level] 传 0 = 打当前该打的那一关。
-## 没用户 / 序号非法返回空字典（调用方据此提示，不要进关）。
+## 没用户 / 序号非法 / 关卡脚本坏了都返回空字典（调用方据此提示，不要进关）。
 static func build_entry(level: int = 0) -> Dictionary:
 	var profile := UserManager.get_current_profile()
 	if profile == null:
@@ -97,16 +40,27 @@ static func build_entry(level: int = 0) -> Dictionary:
 	if target < 1 or target > PlayerProfile.MAX_LEVEL:
 		Log.error("冒险进度：关卡序号非法（%d）" % target)
 		return {}
+	var level_def := BattleLevels.create_adventure(ModLoader.registries, target)
+	if level_def == null:
+		Log.error("冒险进度：第 %d 关的定义取不到，进关被拒绝" % target)
+		return {}
 	var current_round := profile.finished_adventure + 1
 	return {
 		"level": target,
+		"level_id": level_def.level_id,
+		"display_name": level_def.display_name,
 		"round": current_round,
-		"scene_id": get_scene_id(target),
-		"flow_id": FLOW_ID,
-		"wave_count": get_wave_count(target, current_round),
-		"first_wave_delay": get_first_wave_delay(target, current_round),
+		"scene_id": level_def.scene_id,
+		"flow_id": level_def.flow_id,
+		"wave_count": level_def.get_wave_count(current_round),
+		"first_wave_delay": level_def.get_first_wave_delay(current_round),
 		"is_replay": target < profile.level,
 	}
+
+
+## 取一关的关卡定义（战斗场景进关时用；不存在返回 null）
+static func create_level(level: int) -> BattleLevel:
+	return BattleLevels.create_adventure(ModLoader.registries, level)
 
 
 ## 一关是否是「重玩」（关卡号低于当前进度；原版 `mBoard->mIsReplay`）
@@ -120,7 +74,7 @@ static func is_replay(level: int) -> bool:
 ## 一关通关后推进存档（幂等：重复调用只会重复写同一份记录 + 金币）。
 ##
 ## [param coins] 本关拾取的金币（由战斗侧结算传入；没有金币系统时传 0）
-## [param is_replay] 是否重玩；不传时按「关卡号 < 当前进度」自动判断
+## [param is_replay_override] 是否重玩；不传时按「关卡号 < 当前进度」自动判断
 ## 返回：`{ok, level, round, next_level, finished_round, unlocked, coins}`
 static func complete_level(level: int, coins: int, is_replay_override: bool = false) -> Dictionary:
 	var profile := UserManager.get_current_profile()

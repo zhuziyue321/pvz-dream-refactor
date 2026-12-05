@@ -1,0 +1,179 @@
+class_name BattleLevels
+extends RefCounted
+## `level` 注册表：冒险 50 关的「id → 关卡脚本」。
+##
+## 一关一个脚本（`src/core/battle/levels/adventure_XX_YY.gd`，`extends BattleLevel`），
+## 场景 / 波数 / 首波 / 特殊标记都写在脚本里 —— 脚本决定这一关的流程参数，
+## 也能覆写 `on_wave_started()` 这类钩子做关卡级机制。
+##
+## 为什么登记脚本路径而不是实例：
+##   · 启动期只登记 50 条字符串，不编译 50 个脚本（Dream 那种静态注册表实测要好几秒）；
+##   · 关卡脚本有状态（`BattleLevel` 是 `RefCounted`，`configure_flow()` 会写流程），
+##     每次进关 `new()` 一份才干净。
+##
+## 登记时机同场景表 / 流程表：`CoreBattleContent.register_all()`，模组 `on_load()` 之前。
+## 取用：`BattleLevels.create(ModLoader.registries, BattleLevels.make_id(1))`
+## 或 `BattleLevels.create_adventure(ModLoader.registries, 1)`。
+
+## 注册表名
+const TABLE := &"level"
+## 关卡脚本目录
+const SCRIPT_DIR := "res://src/core/battle/levels"
+## 冒险几大关、每大关几关（原版 5 × 10 = 50）
+const AREA_COUNT := 5
+const LEVELS_PER_AREA := 10
+## 关卡 id 的命名空间前缀
+const ID_NAMESPACE := "pvz"
+
+
+#region id / 路径
+## 冒险序号 → 关卡 id（1 → `pvz:adventure_01_01`）
+static func make_id(adventure_level: int) -> StringName:
+	return StringName("%s:%s" % [ID_NAMESPACE, base_name(adventure_level)])
+
+
+## 冒险序号 → 脚本文件名（1 → `adventure_01_01`）
+static func base_name(adventure_level: int) -> String:
+	if adventure_level < 1:
+		return ""
+	var area := floori(float(adventure_level - 1) / float(LEVELS_PER_AREA)) + 1
+	var sub := (adventure_level - 1) % LEVELS_PER_AREA + 1
+	return "adventure_%02d_%02d" % [area, sub]
+
+
+## 冒险序号 → 脚本路径（`res://src/core/battle/levels/adventure_01_01.gd`）
+static func script_path(adventure_level: int) -> String:
+	var base := base_name(adventure_level)
+	if base.is_empty():
+		return ""
+	return "%s/%s.gd" % [SCRIPT_DIR, base]
+
+
+## 全部冒险关卡 id（1-1 … 5-10，按序号）
+static func get_all_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for adventure_level in range(1, AREA_COUNT * LEVELS_PER_AREA + 1):
+		ids.append(make_id(adventure_level))
+	return ids
+#endregion
+
+
+#region 登记
+## 登记 50 关；返回成功条数。脚本缺失只跳过那一关（并报错），不影响其它关
+static func register_into(registries: ModRegistries) -> int:
+	if registries == null:
+		Log.error("BattleLevels：注册表集合不可用，关卡登记被跳过")
+		return 0
+	var registered := 0
+	for adventure_level in range(1, AREA_COUNT * LEVELS_PER_AREA + 1):
+		var path := script_path(adventure_level)
+		if path.is_empty() or not ResourceLoader.exists(path):
+			Log.error("BattleLevels：第 %d 关的脚本缺失（%s），本关不会出现在注册表里"
+				% [adventure_level, path])
+			continue
+		var level_id := make_id(adventure_level)
+		if registries.register(TABLE, level_id, {
+			"script": path,
+			"adventure_level": adventure_level,
+			"display_name": display_name_of(adventure_level),
+		}):
+			registered += 1
+	return registered
+
+
+## 冒险序号 → 显示名（`1-1`）；只用于登记值，不做本地化
+static func display_name_of(adventure_level: int) -> String:
+	if adventure_level < 1:
+		return ""
+	var area := floori(float(adventure_level - 1) / float(LEVELS_PER_AREA)) + 1
+	var sub := (adventure_level - 1) % LEVELS_PER_AREA + 1
+	return "%d-%d" % [area, sub]
+#endregion
+
+
+#region 取用
+## 某关的登记内容（`{script, adventure_level, display_name}`）；没登记返回空字典
+static func find_definition(registries: ModRegistries, level_id: Variant) -> Dictionary:
+	if registries == null:
+		return {}
+	var table := registries.get_registry(TABLE)
+	if table == null:
+		Log.warn("BattleLevels：`%s` 表还不存在（核心内容没登记？）" % String(TABLE))
+		return {}
+	var entry: Variant = table.get_entry(level_id)
+	if entry is Dictionary:
+		return (entry as Dictionary).duplicate()
+	return {}
+
+
+## 造一份关卡实例；没登记 / 脚本坏 / 数据不合法都返回 null（已打日志）。
+## [param level_id] 可以传 `pvz:adventure_01_01` 或冒险序号 `1`。
+static func create(registries: ModRegistries, level_id: Variant) -> BattleLevel:
+	var key := _normalize_id(level_id)
+	if key.is_empty():
+		Log.error("BattleLevels：非法的关卡 id（%s）" % str(level_id))
+		return null
+	var definition := find_definition(registries, key)
+	if definition.is_empty():
+		Log.error("BattleLevels：没有登记关卡 %s" % key)
+		return null
+	var script_path_value := String(definition.get("script", ""))
+	if script_path_value.is_empty():
+		Log.error("BattleLevels：关卡 %s 没写 script 路径" % key)
+		return null
+	var script := AssetRegistry.get_resource(script_path_value) as Script
+	if script == null:
+		Log.error("BattleLevels：关卡脚本取不到（%s → %s）" % [key, script_path_value])
+		return null
+	var level := script.new() as BattleLevel
+	if level == null:
+		Log.error("BattleLevels：关卡脚本不是 BattleLevel 子类（%s）" % script_path_value)
+		return null
+	level.level_id = StringName(key)
+	if not level.is_valid():
+		Log.error("BattleLevels：关卡 %s 的数据不完整（display_name=%s scene_id=%s wave=%d）"
+			% [key, level.display_name, String(level.scene_id), level.wave_count])
+		return null
+	var expected := int(definition.get("adventure_level", 0))
+	if expected > 0 and level.adventure_level != expected:
+		Log.error("BattleLevels：关卡 %s 的 adventure_level 登记为 %d、脚本里是 %d，修正后再用"
+			% [key, expected, level.adventure_level])
+		return null
+	return level
+
+
+## 按冒险序号造关卡（`create` 的语法糖）
+static func create_adventure(registries: ModRegistries, adventure_level: int) -> BattleLevel:
+	if adventure_level < 1 or adventure_level > AREA_COUNT * LEVELS_PER_AREA:
+		Log.error("BattleLevels：冒险序号越界（%d）" % adventure_level)
+		return null
+	return create(registries, make_id(adventure_level))
+
+
+## 已登记的关卡 id（登记顺序）；表不存在返回空数组
+static func get_registered_ids(registries: ModRegistries) -> Array[StringName]:
+	var ids: Array[StringName] = []
+	if registries == null:
+		return ids
+	var table := registries.get_registry(TABLE)
+	if table == null:
+		return ids
+	ids.assign(table.get_ids())
+	return ids
+#endregion
+
+
+#region 内部
+## `1` / `"1"` / `"pvz:adventure_01_01"` 统一成完整 key；其余返回空串
+static func _normalize_id(level_id: Variant) -> String:
+	if level_id is int or level_id is float:
+		return String(make_id(int(level_id)))
+	var text := String(level_id)
+	if text.is_empty():
+		return ""
+	if text.contains(":"):
+		return text
+	if text.is_valid_int():
+		return String(make_id(text.to_int()))
+	return ""
+#endregion

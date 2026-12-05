@@ -1,0 +1,12 @@
+extends BattleLevel
+## 冒险 1-10：前院·白天，20 波；迷你 boss 关（原版 `IsMiniBossLevel()`，二周目不加波）。
+##
+## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
+## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+
+func _init() -> void:
+	adventure_level = 10
+	display_name = "1-10"
+	scene_id = BattleScenes.FRONT_DAY
+	wave_count = 20
+	is_mini_boss = true
