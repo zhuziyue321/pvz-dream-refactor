@@ -39,7 +39,10 @@ func setup(def: ZombieDef) -> bool:
 		Log.error("Zombie：僵尸定义缺 id（%s），装配被拒绝" % def.display_name)
 		return false
 	definition = def
-	return _setup_entity(def.id, def.display_name, def.body_health)
+	var ok := _setup_entity(def.id, def.display_name, def.body_health)
+	if ok:
+		set_faction(Entity.Faction.ZOMBIE)
+	return ok
 
 
 ## 僵尸播放器：`ZombieAnimator`（角色别名走 `ZombieDef` + 部件遮罩 + 手动推进）

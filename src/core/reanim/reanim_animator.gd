@@ -69,6 +69,11 @@ func _setup_scene(scene_path: String, label: String, manual_advance: bool = fals
 	return true
 
 
+## `_setup_scene()` 的公开入口：给不 subclass 本类的调用方（如 `Projectile`）用
+func setup_scene(scene_path: String, label: String, manual_advance: bool = false) -> bool:
+	return _setup_scene(scene_path, label, manual_advance)
+
+
 ## 按前缀设置部件可见性：先看 `shown`（强制显示），再看 `hidden`（隐藏），都不命中则显示。
 ##
 ## 对应原版 `Zombie::SetupReanimLayers()` 的 `AssignRenderGroupToPrefix`。

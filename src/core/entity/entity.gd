@@ -47,6 +47,8 @@ var lane: int = -1
 var col: int = -1
 ## 朝向：1 = 右，-1 = 左（原版默认朝右，僵尸覆盖成朝左）
 var facing: int = 1
+## 阵营：植物 / 僵尸 / 未指定（子弹按发射方给；魅惑这类「换边」直接改它）
+var faction: Faction = Faction.NONE
 ## 动画宿主（`PlantAnimator` / `ZombieAnimator`），由子类 `_create_animator()` 给
 var animator: ReanimAnimator = null
 ## 血量组件（状态本体），由 `_setup_entity()` 建好
@@ -113,6 +115,44 @@ func _native_facing() -> int:
 func _apply_facing() -> void:
 	if animator != null:
 		animator.set_facing_left(facing != _native_facing())
+#endregion
+
+
+#region 阵营
+## 阵营。`NONE` = 未指定（展示物 / 还没初始化的实体），**不参与敌我判定**：
+## `is_hostile_to()` 遇到 `NONE` 一律返回 false，免得中立物互相追着打。
+##
+## 为什么放在基类而不是各角色自己存：子弹要问「我该打谁」、植物要问「这只僵尸是不是同阵营」，
+## 双方都只认这一个字段（红线 6：状态只存一份，谁都不复制）。
+enum Faction {
+	NONE,
+	PLANT,
+	ZOMBIE,
+}
+
+
+## 设置阵营（魅惑 / 召唤 / 关卡剧本直接改边都走这里）
+func set_faction(value: Faction) -> void:
+	faction = value
+
+
+## 双方是否敌对：两边都指定了阵营且不同。`other` 为空 / 同阵营 / 任一方 `NONE` → false
+func is_hostile_to(other: Entity) -> bool:
+	return other != null and faction != Faction.NONE \
+			and other.faction != Faction.NONE and faction != other.faction
+
+
+## 是否同阵营（`NONE` 不与任何东西同盟，包括另一个 `NONE`）
+func is_friend_of(other: Entity) -> bool:
+	return other != null and faction != Faction.NONE and faction == other.faction
+
+
+func is_plant_side() -> bool:
+	return faction == Faction.PLANT
+
+
+func is_zombie_side() -> bool:
+	return faction == Faction.ZOMBIE
 #endregion
 
 
@@ -223,11 +263,13 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 	health.died.connect(_on_health_died)
 	var created := _create_animator()
 	if created == null:
-		Log.error("%s：动画建立失败（%s）" % [_log_tag(), String(entity_key)])
-		return false
-	animator = created
-	animator.name = "Animator"
-	add_child(animator)
+		if _requires_animator():
+			Log.error("%s：动画建立失败（%s）" % [_log_tag(), String(entity_key)])
+			return false
+	else:
+		animator = created
+		animator.name = "Animator"
+		add_child(animator)
 	_apply_facing()
 	return true
 
@@ -235,6 +277,11 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 ## 子类必须覆盖：建好具体播放器（要已经 `setup(def)` 过），失败返回 null
 func _create_animator() -> ReanimAnimator:
 	return null
+
+
+## 这个实体是否**必须**有动画：植物 / 僵尸必须；子弹这类可以只有逻辑 / 一张贴图，覆盖成 false
+func _requires_animator() -> bool:
+	return true
 
 
 ## 日志前缀（子类覆盖成 "Plant" / "Zombie"，日志里才分得清是谁）

@@ -26,7 +26,10 @@ func setup(def: PlantDef) -> bool:
 		Log.error("Plant：植物定义缺 id（%s），装配被拒绝" % def.display_name)
 		return false
 	definition = def
-	return _setup_entity(def.id, def.display_name, def.health)
+	var ok := _setup_entity(def.id, def.display_name, def.health)
+	if ok:
+		set_faction(Entity.Faction.PLANT)
+	return ok
 
 
 ## 植物播放器：`PlantAnimator`（角色别名走 `PlantDef`，待机优先 `full_idle`）
