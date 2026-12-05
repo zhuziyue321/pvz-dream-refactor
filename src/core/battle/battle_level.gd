@@ -79,6 +79,8 @@ var playable_rows: Array[int] = []
 ## 关卡专属底图（空 = 用场景底图）；1-1 首周目用 `background1unsodded.jpg`
 var background_override: String = ""
 ## 草皮揭示图（原版 `IMAGE_SOD1ROW`，从左往右铺开）
+## 填了这张图只代表「地图进关时是未铺草皮的样子」；真正起播要在 `run_flow()` 里
+## 调 `roll_sod()`（原版排在过场预览、镜头归位之后），否则草坪永远停在未铺状态。
 var sod_reveal_texture: String = ""
 ## 草皮揭示图在板坐标的落点（原版 `239 - BOARD_OFFSET, 265`）
 var sod_reveal_position: Vector2 = Vector2(19.0, 265.0)
@@ -263,6 +265,14 @@ func wait_seconds(seconds: float = 1.0) -> void:
 ## 相机归位（展示僵尸之后）
 func camera_back() -> void:
 	await _run_event(BattleEventCameraBack.new(), "相机归位")
+
+
+## 铺草皮（原版首周目 1-1：镜头归位后才起卷，2 秒铺完）
+## [param instant] 为 true 时直接铺满（续玩快照用）
+func roll_sod(instant: bool = false) -> void:
+	var event := BattleEventRollSod.new()
+	event.instant = instant
+	await _run_event(event, "铺草皮")
 
 
 ## 让小推车从屏幕外滚进来（不等到位，流程继续往下走）

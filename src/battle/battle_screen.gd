@@ -229,7 +229,8 @@ func _setup_level() -> bool:
 		return false
 	if not _create_map():
 		return false
-	## 关卡专属底图 / 可玩行 / 草皮揭示（1-1 首周目：未铺草皮 + 只中间一行）
+	## 关卡专属底图 / 可玩行 / 草皮揭示层（1-1 首周目：未铺草皮 + 只中间一行；
+	## 揭示层只搭不起播，由流程在「展示僵尸 → 相机归位」后调 `play_sod_reveal()`）
 	if _map != null:
 		_map.apply_level_variant(_level_def, int(_entry.get("round", 1)))
 	return true
@@ -900,6 +901,15 @@ func play_camera_back() -> void:
 	if _leaving or _camera == null:
 		return
 	await _camera.move_back_ori()
+
+
+## 铺草皮（1-1 首周目）：草皮从左往右滚开，2 秒铺完（草皮卷 / 泥点 / digger 音由地图起）
+##
+## 排在相机归位之后（原版 `TimePanLeftEnd == TimeRollSodStart`）；没有草皮层的关直接返回。
+func play_sod_reveal(instant: bool = false) -> void:
+	if _leaving or _map == null or not is_instance_valid(_map):
+		return
+	await _map.play_sod_reveal(instant)
 
 
 ## 本关在本周目是否已经通关过（教程只播一次）

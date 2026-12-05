@@ -116,6 +116,13 @@ var _fog_overlay: ColorRect = null
 var _sod_reveal: Control = null
 ## 揭示层前端的草皮卷 + 泥土粒子 + digger 循环音（原版 REANIM_SODROLL 三件套）
 var _sod_roll: SodRollEffect = null
+## 铺满整条草皮需要的秒数 / 最终宽度（由关卡参数给，`play_sod_reveal()` 用）
+var _sod_seconds := 0.0
+var _sod_width := 0.0
+## 草皮是否已经起播（流程只会起一次；重复调用直接返回）
+var _sod_played := false
+## 揭示补间（中途重开地图时掐掉）
+var _sod_tween: Tween = null
 
 
 func _ready() -> void:
@@ -147,10 +154,11 @@ func activate(scene_setting: BattleSceneSetting) -> bool:
 	return true
 
 
-## 套上**关卡级**的地图变体（1-1 首周目：未铺草皮底图 + 只开中间一行 + 草皮从左往右铺开）
+## 套上**关卡级**的地图变体（1-1 首周目：未铺草皮底图 + 只开中间一行 + 搭草皮揭示层）
 ##
 ## 场景数据归 `pvz:front_day`（其它前院关共用），一关独有的地形 / 底图只能由关卡脚本给，
 ## 所以在 `activate()` 之后调一次本方法。留空的字段 = 不改，重复调用先清掉旧草皮层。
+## 揭示层只搭不起播（起播见 `play_sod_reveal()`：流程排在过场预览之后）。
 func apply_level_variant(level_def: BattleLevel, round_index: int = 1) -> void:
 	if level_def == null:
 		return
@@ -177,7 +185,10 @@ func _should_use_unsodded(level_def: BattleLevel, round_index: int) -> bool:
 		and not level_def.background_override.is_empty()
 
 
-## 草皮从左往右铺开（原版 `Board::Draw()` 里按 `mSodPosition` 裁 `IMAGE_SOD1ROW`）
+## 建草皮揭示层（原版 `Board::Draw()` 里按 `mSodPosition` 裁 `IMAGE_SOD1ROW`）
+##
+## **只搭层不起播**：宽 0，露出未铺草皮底图；起播交给 `play_sod_reveal()`，
+## 由 1-1 流程排在「展示僵尸 → 相机归位」之后（原版 `TimePanLeftEnd == TimeRollSodStart`）。
 func _build_sod_reveal(level_def: BattleLevel) -> void:
 	if terrain == null or level_def.sod_reveal_texture.is_empty():
 		return
@@ -198,14 +209,35 @@ func _build_sod_reveal(level_def: BattleLevel) -> void:
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip.add_child(rect)
 	_sod_reveal = clip
-	var seconds := maxf(level_def.sod_reveal_seconds, 0.01)
-	var tween := create_tween()
-	tween.tween_property(clip, "size:x", texture.get_width(), seconds)
+	_sod_seconds = maxf(level_def.sod_reveal_seconds, 0.01)
+	_sod_width = texture.get_width()
+	_sod_played = false
+
+
+## 草皮从左往右铺开（原版 `CutScene::Update()` 的 `TimeRollSodStart..End`，6000~8000ms）
+##
+## 起卷的同一刻撒泥 + 响 digger（`SodRollEffect`），铺满即返回；
+## [param instant] 为 true 时直接铺满（续玩快照 / 跳过过场）；没有草皮层的关直接返回。
+func play_sod_reveal(instant: bool = false) -> void:
+	if _sod_played or _sod_reveal == null or not is_instance_valid(_sod_reveal):
+		return
+	_sod_played = true
+	if instant:
+		_sod_reveal.size.x = _sod_width
+		return
+	_sod_tween = create_tween()
+	_sod_tween.tween_property(_sod_reveal, "size:x", _sod_width, _sod_seconds)
 	## 原版同一时刻起卷 / 撒泥 / 响 digger（CutScene.cpp 的 TimeRollSodStart）
-	_sod_roll = SodRollEffect.spawn(terrain, seconds)
+	_sod_roll = SodRollEffect.spawn(terrain, _sod_seconds)
+	await _sod_tween.finished
+	_sod_tween = null
 
 
 func _clear_sod_reveal() -> void:
+	if _sod_tween != null and _sod_tween.is_valid():
+		_sod_tween.kill()
+	_sod_tween = null
+	_sod_played = false
 	if _sod_reveal != null and is_instance_valid(_sod_reveal):
 		_sod_reveal.queue_free()
 	_sod_reveal = null

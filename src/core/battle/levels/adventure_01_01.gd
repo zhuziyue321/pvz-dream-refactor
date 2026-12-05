@@ -2,7 +2,7 @@ extends BattleLevel
 ## 冒险 1-1：前院·白天，4 波，全程只出普通僵尸。
 ##
 ## 原版这一关是教程关，整条流程都写在本文件里（一关专属机制留在关卡脚本，红线 7）：
-## 展示僵尸 → 选卡 → 相机归位 → 小推车入场 → 放开操作 → 新手教程（首次通关）
+## 展示僵尸 → 选卡 → 相机归位 → 铺草皮 → 小推车入场 → 放开操作 → 新手教程（首次通关）
 ## → 开战 → 结算。已通关过则不播教程，改播「准备…安放…植物」红字（Dream 同口径）。
 ##
 ## 首周目地图只有中间一行铺草皮（`background1unsodded.jpg` + `sod1row.jpg` 从左往右铺开，
@@ -36,6 +36,8 @@ func _init() -> void:
 func run_flow(host: Node) -> void:
 	_host = host
 	if _has_resume_snapshot():
+		## 续玩：草皮早就铺好了，直接铺满，不重播过场
+		await roll_sod(true)
 		await init_lawn_mover(true)
 		if _is_cancelled():
 			return
@@ -57,6 +59,11 @@ func run_flow(host: Node) -> void:
 	if _is_cancelled():
 		return
 	await camera_back()
+	if _is_cancelled():
+		return
+	## 铺草皮：原版镜头归位（TimePanLeftEnd）与起卷（TimeRollSodStart）同时刻，
+	## 2 秒铺完再让推车/教程继续（首周目只有中间一行）
+	await roll_sod()
 	if _is_cancelled():
 		return
 	## 小推车从屏幕外滚进来（不等到位，接着走教程）
