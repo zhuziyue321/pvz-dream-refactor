@@ -30,6 +30,11 @@ const MAX_ZOMBIES_IN_WAVE := 50
 const FLAG_WAVE_PLAIN_CAP := 8
 ## 原版旗帜波的点数倍率（`aZombiePoints *= 2.5f`）
 const FLAG_WAVE_MULTIPLIER := 2.5
+## 迷你 boss 关剩余点数倍率（原版 `IsMiniBossLevel()` 分支的 `aZombiePoints *= 3`）
+const MINI_BOSS_MULTIPLIER := 3
+## 原版 `mLevel == 50` 的终波额外放一只伽刚特尔
+const FINAL_BOSS_LEVEL := 50
+const FINAL_BOSS_ZOMBIE := &"pvz:gargantuar"
 ## 新登场僵尸「提前到第 7 波」的两类（原版 `ZOMBIE_DIGGER` / `ZOMBIE_BALLOON`）
 const EARLY_INTRO_IDS: Array[StringName] = [&"pvz:digger", &"pvz:balloon"]
 ## 只能在水面出现的僵尸（原版 `Board::IsZombieTypePoolOnly()`）
@@ -76,6 +81,10 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		ids.append(&"pvz:flag")
 		points -= value_of(registries, &"pvz:flag")
 
+	## 迷你 boss 关（1-10 / 2-10 / 3-10 / 4-10）：旗帜波补完后再乘 3（原版同序）
+	if is_mini_boss_level(adventure_level):
+		points *= MINI_BOSS_MULTIPLIER
+
 	## 本关新登场的僵尸：中间波与最后一波各固定一只
 	var intro := get_introduced_type(registries, allowed, adventure_level)
 	if intro != &"" and _is_intro_wave(intro, wave_index, total_waves) \
@@ -83,8 +92,13 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		ids.append(intro)
 		points -= value_of(registries, intro)
 
-	## 最后一波：本关允许的类型里没出过的各补一只（原版 `PutInMissingZombies()`）
+	## 最后一波：5-10 固定一只巨人，再把本关允许、但没出过的各补一只
+	## （原版 `mLevel == 50` 的固定刷怪 + `PutInMissingZombies()` 同序）
 	if wave_index == total_waves - 1:
+		if adventure_level == FINAL_BOSS_LEVEL and allowed.has(FINAL_BOSS_ZOMBIE) \
+				and ids.size() < MAX_ZOMBIES_IN_WAVE:
+			ids.append(FINAL_BOSS_ZOMBIE)
+			points -= value_of(registries, FINAL_BOSS_ZOMBIE)
 		points -= _append_missing_types(registries, allowed, ids)
 
 	## 剩余点数：按权重抽（先排掉买不起的，再抽 —— 原版 `PickZombieType()` 的做法）
@@ -105,6 +119,11 @@ static func base_wave_points(wave_index: int, round_index: int, adventure_level:
 	if round_index > 1 and adventure_level != 5:
 		return floori(float(wave_index) * 2.0 / 5.0) + 1
 	return floori(float(wave_index) / 3.0) + 1
+
+
+## 迷你 boss 关（原版 `LawnApp::IsMiniBossLevel()`）：冒险 10 / 20 / 30 / 40
+static func is_mini_boss_level(adventure_level: int) -> bool:
+	return adventure_level > 0 and adventure_level % 10 == 0 and adventure_level < 50
 
 
 ## 本关「新登场的僵尸」：允许列表里 `starting_level == 本关` 的第一种
