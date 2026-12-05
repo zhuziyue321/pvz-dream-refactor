@@ -187,9 +187,9 @@ texture = ExtResource("6_bg_left")
 
 [node name="AchievementsButton" type="TextureButton" parent="BG_Left"]
 offset_left = 20.0
-offset_top = 560.0
+offset_top = 480.0
 offset_right = 159.0
-offset_bottom = 725.0
+offset_bottom = 645.0
 mouse_default_cursor_shape = 2
 texture_normal = ExtResource("50_pedestal")
 texture_hover = ExtResource("51_pedestal_press")
