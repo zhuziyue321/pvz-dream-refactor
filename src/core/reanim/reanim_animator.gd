@@ -172,11 +172,16 @@ func play_static(anim_name: StringName) -> bool:
 
 ## 按角色播放；角色 → 动画名由子类的 `_resolve_role()` 决定
 func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
-	var anim_name := _resolve_role(role)
+	var anim_name := resolve_role_name(role)
 	if anim_name == &"":
 		Log.warn("%s：没有角色 %s 对应的动画" % [_log_name, String(role)])
 		return false
 	return play(anim_name, loop, speed)
+
+
+## 角色 → 完整动画名（只查不播）：状态机要拿完整名凑可见并集 / 判「有没有这段」
+func resolve_role_name(role: StringName) -> StringName:
+	return _resolve_role(role)
 
 
 func stop() -> void:

@@ -113,6 +113,13 @@ enum State {
 	DIE,
 }
 
+## 动画状态名（`Entity.anim_state` 的键）：与行为 `State` 同名，但维度不同 ——
+## 这里只决定「画面播哪一段」，行为状态仍归上面的 `state`（红线 6）
+const ANIM_WALK := &"walk"
+const ANIM_EAT := &"eat"
+const ANIM_VAULT := &"vault"
+const ANIM_DIE := &"die"
+
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
 ## 这只出自第几波（原版 `mFromWave`；1 起，0 = 非波次生成 / 未知）
@@ -206,6 +213,26 @@ func _setup_behavior() -> void:
 	hit_flash.setup(self)
 
 
+## 登记僵尸动画状态：走 / 啃 / 跳 / 倒地（`Entity._setup_entity()` 调，此时播放器已就绪）
+##
+## 走路角色（撑杆跳 `run` → 落地 `walk`）与倍率（`_ground` 轨道 / 冰冻）都写 `Callable`：
+## 状态机在每次真正切过去时现算。倒地是终态，播完停在末帧，不许普通切换盖掉。
+func _setup_animation_states() -> void:
+	if anim_state == null:
+		return
+	anim_state.register(ANIM_WALK, Callable(self, "_state_walk_role"), true,
+			Callable(self, "_walk_anim_speed"))
+	anim_state.register(ANIM_EAT, ZombieDef.ROLE_EAT, true,
+			Callable(self, "_eat_anim_speed"))
+	anim_state.register(ANIM_VAULT, ZombieDef.ROLE_JUMP, false, JUMP_ANIM_SPEED)
+	anim_state.register(ANIM_DIE, ZombieDef.ROLE_DIE, false, 1.0, &"", true)
+
+
+## 状态机要的走路角色（撑杆跳过之前 `run`）
+func _state_walk_role() -> StringName:
+	return get_walk_role()
+
+
 ## 僵尸播放器：`ZombieAnimator`（角色别名走 `ZombieDef` + 部件遮罩 + 手动推进）
 func _create_animator() -> ReanimAnimator:
 	var zombie_animator := ZombieAnimator.new()
@@ -268,7 +295,7 @@ func play_walk() -> bool:
 	if state == State.DIE:
 		return false
 	state = State.WALK
-	return play_role(get_walk_role(), true, _walk_anim_speed())
+	return play_state(ANIM_WALK)
 
 
 ## 现在走路该播哪个角色：撑杆跳过之前是 `run`（原版 `ZombieInitialize()` 的 `anim_run`），
@@ -299,7 +326,7 @@ func play_eat() -> bool:
 	if state == State.DIE:
 		return false
 	state = State.EAT
-	return play_role(ZombieDef.ROLE_EAT, true, _eat_anim_speed())
+	return play_state(ANIM_EAT)
 
 
 ## 开始啃（已在啃或已死时忽略）
@@ -329,7 +356,7 @@ func start_vault() -> void:
 	if state == State.DIE or _vaulted:
 		return
 	state = State.VAULT
-	play_role(ZombieDef.ROLE_JUMP, false, JUMP_ANIM_SPEED)
+	play_state(ANIM_VAULT)
 
 
 ## 撑杆跳落地：掉杆、藏杆、收回普通攻击框，回到走路
@@ -382,11 +409,15 @@ func _eat_anim_speed() -> float:
 
 
 ## 动画倍率变了（冰冻开始 / 结束）：按当前状态重播一遍，让新倍率生效
+##
+## 走 `replay()` 而不是 `play_walk()/play_eat()`：状态名没变，只需要重新解析 Callable 倍率，
+## 不该触发「状态变了」的信号。只动走 / 吃两段：跳跃与倒地中途重播会重新计动画。
 func _refresh_anim_speed() -> void:
-	if state == State.EAT:
-		play_eat()
-	elif state == State.WALK:
-		play_walk()
+	if anim_state == null:
+		return
+	if not (anim_state.is_in_state(ANIM_WALK) or anim_state.is_in_state(ANIM_EAT)):
+		return
+	anim_state.replay()
 #endregion
 
 
@@ -703,19 +734,24 @@ func _on_died() -> void:
 	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
 	if shadow != null:
 		shadow.visible = false
-	var zombie_animator := animator as ZombieAnimator
-	if zombie_animator == null or not zombie_animator.play_role(ZombieDef.ROLE_DIE, false):
+	## 倒地是动画状态机的终态（`locked`）：播完停在末帧，普通切换打不动
+	if not play_state(ANIM_DIE):
 		_dispose()
 		return
-	zombie_animator.set_attachments_visible(false)
-	zombie_animator.animation_finished.connect(_on_death_animation_finished, CONNECT_ONE_SHOT)
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.set_attachments_visible(false)
+	if anim_state != null:
+		anim_state.state_finished.connect(_on_animation_state_finished)
 	## 动画信号兜底：播放器停着 / 场景里没有 death 时不会来信号，到点直接清
 	if is_inside_tree():
 		get_tree().create_timer(DIE_FALLBACK_SECONDS).timeout.connect(_dispose)
 
 
-func _on_death_animation_finished(_anim_name: StringName) -> void:
-	_dispose()
+## 状态机报「一次性状态播完」：只有倒地该收场（跳跃由 `ZombieVaultComponent` 接力）
+func _on_animation_state_finished(finished_state: StringName) -> void:
+	if finished_state == ANIM_DIE:
+		_dispose()
 
 
 func _log_tag() -> String:

@@ -25,8 +25,8 @@ extends Node2D
 ## 装配流程：`XxxRegistry.create_xxx()` → `setup(def)` → `add_child()` → `_ready()` 领 `entity_id`。
 ## `setup()` 里已经把动画场景实例化好了（子节点的 `add_child` 不要求入树）。
 
-## 每行给 `z_index` 留的步长（原版按行绘制：行号越大越靠前）
-const Z_INDEX_STEP := 10
+## 每行给 `z_index` 留的步长（Dream：原版按行绘制，行号越大越靠前；每行 50）
+const Z_INDEX_STEP := 50
 
 ## 死亡（血量归零 / 被 `die()` 处决）时发一次
 signal died()
@@ -52,6 +52,8 @@ var facing: int = 1
 var faction: Faction = Faction.NONE
 ## 动画宿主（`PlantAnimator` / `ZombieAnimator`），由子类 `_create_animator()` 给
 var animator: ReanimAnimator = null
+## 动画状态机：有播放器时自动建，记「画面在播哪一段」（角色 / 循环 / 回退 / 终态锁）
+var anim_state: AnimationStateMachine = null
 ## 血量组件（状态本体），由 `_setup_entity()` 建好
 var health: HealthComponent = null
 ## 影子（原版 `Plant::DrawShadow` / `Zombie::DrawShadow`）；`_shadow_profile()` 返回 null 时为 null
@@ -104,9 +106,16 @@ func has_cell() -> bool:
 	return lane >= 0
 
 
-## 按行刷新 `z_index`：同一行互相之间保持节点顺序，上方的行画在下方之后
+## 同一行内的层级偏移（原版植物 10 / 僵尸 30 / 子弹 45；钉耙 20 / 小推车 40 由各自类给）
+##
+## 基类默认 0；`Entity` 的子类按类型覆盖，行与行之间靠 `Z_INDEX_STEP` 拉开。
+func _z_index_offset() -> int:
+	return 0
+
+
+## 按行刷新 `z_index`：`行 * 50 + 类型偏移`，同一行互相之间保持节点顺序，上方的行画在下方之后
 func update_z_index() -> void:
-	z_index = 0 if lane < 0 else lane * Z_INDEX_STEP
+	z_index = _z_index_offset() if lane < 0 else lane * Z_INDEX_STEP + _z_index_offset()
 #endregion
 
 
@@ -199,14 +208,19 @@ func is_zombie_side() -> bool:
 
 #region 动画
 ## 按完整动画名播放；`loop = false` 时播完停在末帧
+##
+## 这是**绕过状态机**的直通口（大嘴花这类自带行为状态机的地方）：播完记得切回状态，
+## 状态机会因为「播的不是它记的那一段」而正常重播。
 func play_animation(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 	if animator == null:
 		Log.warn("%s：还没有动画宿主，播放 %s 被忽略" % [_log_tag(), String(anim_name)])
 		return false
+	if anim_state != null:
+		anim_state.mark_external()
 	return animator.play(anim_name, loop, speed)
 
 
-## 按角色播放（`idle` / `walk` / `eat` …，由子类播放器的别名表解析）
+## 按角色直接播放（不走状态机；状态机内部也是这个口径）
 func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 	if animator == null:
 		Log.warn("%s：还没有动画宿主，角色 %s 被忽略" % [_log_tag(), String(role)])
@@ -214,7 +228,20 @@ func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 	return animator.play_role(role, loop, speed)
 
 
+## 按动画状态播放（子类在 `_setup_animation_states()` 里登记状态）
+##
+## [param force] 越过终态锁；[param restart] 同状态也重播；[param speed] >= 0 覆盖登记倍率
+func play_state(state: StringName, force: bool = false, restart: bool = false,
+		speed: float = AnimationStateMachine.NO_SPEED) -> bool:
+	if anim_state == null:
+		Log.warn("%s：还没有动画状态机，状态 %s 被忽略" % [_log_tag(), String(state)])
+		return false
+	return anim_state.play(state, force, restart, speed)
+
+
 func stop_animation() -> void:
+	if anim_state != null:
+		anim_state.reset()
 	if animator != null:
 		animator.stop()
 
@@ -222,6 +249,11 @@ func stop_animation() -> void:
 ## 当前播放的完整动画名；没在播是空
 func get_current_animation() -> StringName:
 	return animator.get_current_animation() if animator != null else &""
+
+
+## 当前动画状态名（空 = 不在任何状态）
+func get_current_state() -> StringName:
+	return anim_state.get_current_state() if anim_state != null else &""
 #endregion
 
 
@@ -321,6 +353,13 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 		if created.get_parent() == null:
 			created.name = "Animator"
 			add_child(created)
+	## 状态机排在 Animator 之后：它只转发布尔值 / 信号，不画东西，顺序只为读代码时顺
+	if animator != null:
+		anim_state = AnimationStateMachine.new()
+		anim_state.name = "AnimationStateMachine"
+		add_child(anim_state)
+		anim_state.setup(self)
+	_setup_animation_states()
 	_apply_facing()
 	return true
 
@@ -328,6 +367,11 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 ## 子类必须覆盖：建好具体播放器（要已经 `setup(def)` 过），失败返回 null
 func _create_animator() -> ReanimAnimator:
 	return null
+
+
+## 子类覆盖：往 `anim_state` 登记本角色的动画状态（此时 `animator` 已就绪）
+func _setup_animation_states() -> void:
+	pass
 
 
 ## 这个实体是否**必须**有动画：植物 / 僵尸必须；子弹这类可以只有逻辑 / 一张贴图，覆盖成 false

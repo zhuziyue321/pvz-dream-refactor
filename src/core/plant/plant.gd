@@ -76,6 +76,11 @@ func _shadow_profile() -> ShadowProfile:
 	return ShadowProfile.for_plant(id)
 
 
+## 同一行内植物压在钉耙(20)之上、僵尸(30)之下（Dream：`row * 50 + 10`）
+func _z_index_offset() -> int:
+	return 10
+
+
 func _ready() -> void:
 	super()
 	if definition != null:
@@ -83,41 +88,44 @@ func _ready() -> void:
 
 
 #region 动画
+## 登记植物动画状态：待机 / 射击 / 睡眠 / 眨眼（`Entity._setup_entity()` 调）
+##
+## 射击是**一次性**动作，播完自动回待机；「动作 + 待机」的可见并集也登记在这里，
+## 由状态机在进入 / 退出时整体开关（见 `AnimationStateMachine._enter_state()`）。
+func _setup_animation_states() -> void:
+	if anim_state == null:
+		return
+	anim_state.register(PlantDef.ROLE_IDLE, PlantDef.ROLE_IDLE, true)
+	anim_state.register(PlantDef.ROLE_SHOOT, PlantDef.ROLE_SHOOT, false, 1.0,
+			PlantDef.ROLE_IDLE, false,
+			[PlantDef.ROLE_SHOOT, PlantDef.ROLE_IDLE])
+	anim_state.register(PlantDef.ROLE_SLEEP, PlantDef.ROLE_SLEEP, true)
+	anim_state.register(PlantDef.ROLE_BLINK, PlantDef.ROLE_BLINK, false, 1.0,
+			PlantDef.ROLE_IDLE)
+
+
 ## 待机（`idle` 循环；别名表优先 `full_idle`，豌豆系才有头）
 func play_idle() -> bool:
-	if animator != null:
-		animator.clear_visible_union()
-	return play_role(PlantDef.ROLE_IDLE, true)
+	return play_state(PlantDef.ROLE_IDLE)
 
 
-## 射击 / 产阳光等一次性动作：播完停在末帧
+## 射击 / 产阳光等一次性动作：播完回待机
 ##
 ## 豌豆系的 `shooting` 只画头（原版是「身体 idle + 头部 shooting」两条 reanim 叠着播），
-## 所以这里把「动作 + 待机」的可见部件并起来，身体不会在开火那一瞬间消失。
+## 状态机把「动作 + 待机」的可见部件并起来，身体不会在开火那一瞬间消失。
 ## [param speed] 原版 `mAnimRate / 12`（豌豆 35 fps → 2.92）。
 func play_shoot(speed: float = 1.0) -> bool:
-	var ok := play_role(PlantDef.ROLE_SHOOT, false, speed)
-	if not ok or animator == null or definition == null:
-		return ok
-	var names: Array[StringName] = []
-	var shoot_name := definition.get_animation_name(PlantDef.ROLE_SHOOT)
-	var idle_name := definition.get_animation_name(PlantDef.ROLE_IDLE)
-	if shoot_name != &"":
-		names.append(shoot_name)
-	if idle_name != &"":
-		names.append(idle_name)
-	animator.set_visible_union(names)
-	return ok
+	return play_state(PlantDef.ROLE_SHOOT, false, true, speed)
 
 
 ## 睡眠（白天蘑菇）：循环
 func play_sleep() -> bool:
-	return play_role(PlantDef.ROLE_SLEEP, true)
+	return play_state(PlantDef.ROLE_SLEEP)
 
 
-## 眨眼（一次性）
+## 眨眼（一次性，播完回待机）
 func play_blink() -> bool:
-	return play_role(PlantDef.ROLE_BLINK, false)
+	return play_state(PlantDef.ROLE_BLINK, false, true)
 #endregion
 
 
