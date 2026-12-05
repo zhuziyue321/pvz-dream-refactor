@@ -244,12 +244,14 @@ mouse_filter = 2
 
 [node name="FirstNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=776455518]
 position = Vector2(6, 8)
+centered = false
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 1
 
 [node name="SecondNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=1041349270]
 position = Vector2(29, 11)
+centered = false
 texture = ExtResource("47_levelnum")
 hframes = 10
 frame = 1
@@ -257,6 +259,7 @@ frame = 1
 [node name="SecondNumberLow" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=327804652]
 visible = false
 position = Vector2(38, 12)
+centered = false
 texture = ExtResource("47_levelnum")
 hframes = 10
 
