@@ -288,6 +288,11 @@ func _create_hud() -> bool:
 		return false
 	_hud_slot.add_child(_hud)
 	_hud.setup(_seed_bank)
+	## 卡槽栏的出场照原版过场：进关时整条藏在屏幕上方，选卡那一刻 / 固定卡组关的开打前才落下
+	## （`CutScene::StartLevelIntro()` → `AnimateBoard()`，见 `模块/卡槽.md`）。
+	## 续玩快照会跳过整段过场，卡槽直接摆到位（原版 `CutScene::CancelIntro()`）。
+	if has_resume_snapshot():
+		_hud.introduce_seed_bank(true)
 	## 铲子要通关 1-4 才解锁（原版 `CutScene`：`mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画）；
 	## 非冒险模式（迷你游戏等）照原版直接画
 	_hud.set_shovel_enabled(_level_def.adventure_level <= 0 \
@@ -519,6 +524,9 @@ func _clear_zombie_preview() -> void:
 func begin_choose_card() -> void:
 	if _leaving:
 		return
+	## 原版卡槽栏与选卡界面在同一拍从下方 / 上方进场（`TimeSeedBankOnStart` 与
+	## `TimeSeedChoserSlideOnStart` 都是 4000 tick）：这里选卡界面是瞬开的，卡槽补一次落位
+	_reveal_seed_bank()
 	var chosen: Array = await _run_seed_chooser()
 	if _leaving:
 		return
@@ -974,9 +982,21 @@ func _count_plants(plant_id: StringName) -> int:
 
 
 ## 放开玩家操作（教程排在开战之前，靠这一步把草坪打开）
+##
+## 没有选卡界面的关卡（传送带 / 预选卡组）里，「卡槽栏落下」就排在这一拍：
+## 原版固定卡组关卡把 `TimeSeedBankOnStart` 整体后移到草皮铺完、开打之前
+## （`CutScene` 的 `aTimePrepareEnd`），正好是玩家能动手的那一刻。
 func set_operation_allowed(allowed: bool) -> void:
 	_operation_allowed = allowed
+	if allowed:
+		_reveal_seed_bank()
 	Log.info("战斗场景：玩家操作已%s" % ("放开" if allowed else "锁住"))
+
+
+## 卡槽栏落下（幂等；已经落过就不再动）
+func _reveal_seed_bank() -> void:
+	if _hud != null:
+		_hud.introduce_seed_bank()
 
 
 ## 小推车入场（车由 BattleManager 建好，这里只发「滚进来」指令）

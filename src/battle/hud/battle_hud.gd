@@ -103,6 +103,12 @@ const WAVES_PER_FLAG := 10
 const HUGE_WAVE_WARNING_TIME := 7.5
 ## 最后一波大字的显示时长（原版那个 reanim 播完就停在那儿，这里给 3 秒）
 const FINAL_WAVE_TIME := 3.0
+## 卡槽栏出现 / 收起的滑入时长（原版 `TimeSeedBankOnStart` → `TimeSeedBankOnEnd`
+## 4000 → 4250 tick = 0.25 秒，`CalcPosition()` 走 `CURVE_EASE_IN_OUT`）
+const SEED_BANK_SLIDE_TIME := 0.25
+## 卡槽栏收起时的 y：整条底板正好藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：
+## `mSeedBank->Move(SEED_BANK_OFFSET_X, -IMAGE_SEEDBANK->GetHeight() + WIDESCREEN_OFFSETY)`）
+const SEED_BANK_HIDDEN_Y := -87.0
 
 ## 逻辑卡槽（阳光 / 冷却 / 选中的卡）
 var _bank: SeedBank = null
@@ -126,6 +132,10 @@ var _shovel_held := false
 var _shovel_enabled := true
 ## 选卡界面是否占着卡槽位置（期间卡片与铲子都不画）
 var _chooser_mode := false
+## 卡槽栏是否已经落到屏幕上（原版过场里它一直在屏幕上方，见 `introduce_seed_bank()`）
+var _seed_bank_revealed := false
+## 卡槽栏落下的补间（重复调用时先掐掉旧的）
+var _seed_bank_tween: Tween = null
 ## 木牌三段 / 文字的原始位置（按下态整体 +1 像素，抬起要还原）
 var _menu_base_positions: Array[Vector2] = []
 var _menu_label_base := Vector2.ZERO
@@ -170,6 +180,8 @@ func _ready() -> void:
 	_approach.hide()
 	_final_wave.hide()
 	_progress.hide()
+	## 过场里卡槽整条在屏幕上方，由宿主在对应时机 `introduce_seed_bank()` 放下来
+	hide_seed_bank()
 	set_process(true)
 
 
@@ -225,6 +237,43 @@ func place_at(origin: Vector2) -> void:
 #region 卡槽转发
 func get_seed_bank_widget() -> SeedBankWidget:
 	return _seed_bank_ui
+
+
+## 卡槽栏整条藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：底板 / 阳光数 / 卡片一起藏）
+func hide_seed_bank() -> void:
+	_kill_seed_bank_tween()
+	_seed_bank_revealed = false
+	_seed_bank_slot.position.y = SEED_BANK_HIDDEN_Y
+	_sync_shovel_visible()
+
+
+## 卡槽栏从屏幕上方落到 (0,0)（原版 `CutScene::AnimateBoard()` 的 `TimeSeedBankOnStart ~ End`：
+## 250 tick、`CURVE_EASE_IN_OUT`；固定卡组关卡这一拍整体后移到草皮铺完、开打之前）
+##
+## `instant = true` 用于续玩快照 / 跳过过场（原版 `CutScene::CancelIntro()` 直接摆到落位）。
+func introduce_seed_bank(instant: bool = false) -> void:
+	if _seed_bank_revealed:
+		return
+	_kill_seed_bank_tween()
+	_seed_bank_revealed = true
+	if instant or SEED_BANK_SLIDE_TIME <= 0.0:
+		_seed_bank_slot.position.y = 0.0
+	else:
+		_seed_bank_tween = create_tween()
+		_seed_bank_tween.tween_property(_seed_bank_slot, "position:y", 0.0, SEED_BANK_SLIDE_TIME)\
+			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_sync_shovel_visible()
+
+
+## 卡槽栏是否已经落到位（宿主据此决定要不要再放一次）
+func is_seed_bank_revealed() -> bool:
+	return _seed_bank_revealed
+
+
+func _kill_seed_bank_tween() -> void:
+	if _seed_bank_tween != null and _seed_bank_tween.is_valid():
+		_seed_bank_tween.kill()
+	_seed_bank_tween = null
 
 
 func _on_packet_selected(index: int, card: CardDef) -> void:
@@ -363,9 +412,10 @@ func _on_shovel_clicked() -> void:
 	shovel_toggled.emit(_shovel_held)
 
 
-## 铲子按钮显隐：没解锁不画；选卡界面占着卡槽时不画（原版过场里 `mShowShovel = false`）
+## 铲子按钮显隐：没解锁不画；选卡界面占着卡槽时不画；卡槽栏还没落下来时也不画
+## （原版过场里 `mShowShovel = false`，与卡槽被藏到屏幕外是同一段时间）
 func _sync_shovel_visible() -> void:
-	_shovel_button.visible = _shovel_enabled and not _chooser_mode
+	_shovel_button.visible = _shovel_enabled and not _chooser_mode and _seed_bank_revealed
 
 
 ## 原版 `Board::DrawShovel()`：铲子拿在手上时底板上那块图标不画（光标已经带着铲子了）
