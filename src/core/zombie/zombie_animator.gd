@@ -28,11 +28,19 @@ var _attachments: Array[Dictionary] = []
 var _sprite_cache: Dictionary = {}
 
 ## 受击闪白：一层一个 shader uniform（原版三层各自的 `m*JustGotShotCounter`）
+##
+## 原版 `Zombie::DrawReanim()` 把闪白写成「正常画一遍之后，再用 `DRAWMODE_ADDITIVE`
+## 把同一张 cel 画一遍」，那一遍的顶点色是 `Color(grayness, grayness, grayness, 255)`，
+## 混合口径 `SRCALPHA/ONE`（`D3DInterface::SetupDrawMode()`），所以最终像素是
+## `c + tex.rgb * (grayness / 255) * alpha`——加的是**被原图调制的白**，暗部加得少，
+## 于是僵尸整体提亮泛白但保留明暗层次。这里在单遍里直接做同样的加法，
+## 不要退化成「加一个常数白」（那会把暗部也顶到纯白，变成白色剪影）。
 const HIT_FLASH_SHADER := """
 shader_type canvas_item;
 uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
 void fragment() {
-	COLOR.rgb = min(COLOR.rgb + vec3(hit_flash * COLOR.a), vec3(1.0));
+	vec4 tex = texture(TEXTURE, UV);
+	COLOR.rgb = min(COLOR.rgb + tex.rgb * hit_flash * COLOR.a, vec3(1.0));
 }
 """
 var _hit_flash_shader: Shader = null
