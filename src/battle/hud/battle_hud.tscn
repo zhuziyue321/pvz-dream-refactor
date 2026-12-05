@@ -167,19 +167,6 @@ offset_bottom = 22.0
 mouse_filter = 2
 texture = SubResource("AtlasTexture_meter_head")
 
-[node name="NoticeLabel" type="Label" parent="Board"]
-offset_top = 190.0
-offset_right = 800.0
-offset_bottom = 230.0
-mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.94, 0.62, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-theme_override_fonts/font = ExtResource("12_font")
-theme_override_font_sizes/font_size = 20
-horizontal_alignment = 1
-vertical_alignment = 1
-
 [node name="ApproachImage" type="TextureRect" parent="Board"]
 visible = false
 offset_left = 154.0
@@ -197,16 +184,3 @@ offset_right = 561.0
 offset_bottom = 370.0
 mouse_filter = 2
 texture = ExtResource("11_final")
-
-[node name="TitleLabel" type="Label" parent="Board"]
-visible = false
-offset_left = 8.0
-offset_top = 92.0
-offset_right = 792.0
-offset_bottom = 116.0
-mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.95, 0.7, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 4
-theme_override_fonts/font = ExtResource("12_font")
-theme_override_font_sizes/font_size = 14

@@ -25,7 +25,10 @@ extends Control
 ##
 ## 本类只做表现与点击：卡槽状态在 `SeedBank`（`src/core/card/seed_bank.gd`），
 ## 波次状态在 `BattleFlow`，宿主每帧/每波把值写进来。种植 / 出怪还没接，
-## 所以铲子只切「拿在手上」的光标并给提示（见 `docs/模块/卡槽.md`）。
+## 所以铲子只切「拿在手上」的光标（见 `docs/模块/卡槽.md`）。
+##
+## 草坪上不画任何自造文字：原版战斗画面只有卡槽阳光 / 卡片价 / 菜单木牌字，
+## 波次与「一大群僵尸即将来袭」走 `APPROACHING.png` / `FinalWave.png` 图片。
 
 ## 卡槽拿起一张卡（index, card）
 signal packet_selected(index: int, card: CardDef)
@@ -108,8 +111,6 @@ var _wave_total := 0
 var _flags_built_for := 0
 ## 进度条是否允许出现（宿主给；原版 `HasProgressMeter()`：第一波发出来之前不画）
 var _progress_enabled := false
-## 文字提示剩余时间（0 = 常驻）
-var _notice_left := 0.0
 ## 大字图片剩余时间
 var _banner_left := 0.0
 ## 铲子是否拿在手上
@@ -134,10 +135,8 @@ var _menu_label_base := Vector2.ZERO
 @onready var _progress_fill: TextureRect = $Board/ProgressMeter/Fill
 @onready var _progress_head: TextureRect = $Board/ProgressMeter/ZombieHead
 @onready var _flag_layer: Control = $Board/ProgressMeter/Flags
-@onready var _notice: Label = $Board/NoticeLabel
 @onready var _approach: TextureRect = $Board/ApproachImage
 @onready var _final_wave: TextureRect = $Board/FinalWaveImage
-@onready var _title: Label = $Board/TitleLabel
 
 
 func _ready() -> void:
@@ -157,10 +156,8 @@ func _ready() -> void:
 		_shovel_icon.position = SHOVEL_ICON_OFFSET
 		_shovel_icon.size = _shovel_icon.texture.get_size() * SHOVEL_ICON_SCALE
 	_shovel_cursor.hide()
-	_notice.hide()
 	_approach.hide()
 	_final_wave.hide()
-	_title.visible = OS.is_debug_build()
 	_progress.hide()
 	set_process(true)
 
@@ -285,19 +282,7 @@ func _make_flag_part(texture: Texture2D, cel: int, pos: Vector2) -> TextureRect:
 #endregion
 
 
-#region 提示
-## 一条文字提示（`seconds = 0` 常驻；> 0 到时自动消失）
-func show_notice(text: String, seconds: float = 0.0) -> void:
-	_notice.text = text
-	_notice.show()
-	_notice_left = seconds
-
-
-func clear_notice() -> void:
-	_notice.hide()
-	_notice_left = 0.0
-
-
+#region 大字提示
 ## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
 ## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
 func show_huge_wave_warning(seconds: float = HUGE_WAVE_WARNING_TIME) -> void:
@@ -312,11 +297,6 @@ func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
 	_approach.hide()
 	_final_wave.show()
 	_banner_left = seconds
-
-
-## 关卡名（调试构建才显示；原版战斗界面不挂标题）
-func set_title(text: String) -> void:
-	_title.text = text
 #endregion
 
 
@@ -379,10 +359,6 @@ func _set_menu_down(down: bool) -> void:
 func _process(delta: float) -> void:
 	if _shovel_held:
 		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
-	if _notice_left > 0.0:
-		_notice_left -= delta
-		if _notice_left <= 0.0:
-			_notice.hide()
 	if _banner_left > 0.0:
 		_banner_left -= delta
 		if _banner_left <= 0.0:

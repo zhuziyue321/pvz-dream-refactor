@@ -8,8 +8,11 @@ extends Control
 ##   2. 实例化**战斗 HUD**（`src/battle/hud/battle_hud.tscn`，原版那一圈 UI：卡槽 / 铲子 /
 ##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；选卡 / 暂停 / 结算这些
 ##      全屏面板挂在 `Overlay` 上（原版分别对应 SeedChooserScreen / NewOptionsDialog / AwardScreen）；
-##   3. 给关卡流程提供原子能力（选卡面板 / 提示 / 结算 / 战斗段执行器），
+##   3. 给关卡流程提供原子能力（选卡面板 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
+##
+## 战斗画面上不挂自造文字：原版只有卡槽数字 / 菜单木牌字 / `APPROACHING` `FinalWave` 图片，
+## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。
 ##
 ## 植物 / 僵尸 / 卡片 / 出怪系统接上后：在地图的 `Lawn` 层加战场层，订阅
 ## `BattleFlow.wave_started` 生成僵尸、清场后调 `notify_battle_cleared()`，
@@ -31,8 +34,6 @@ const HUD_REFRESH_INTERVAL := 0.1
 const HUGE_WAVE_WARNING_TIME := 7.5
 ## 出错时停留多久再回主菜单（让玩家看到原因）
 const ABORT_HOLD_TIME := 2.0
-## 波次提示自动消失时长（秒）
-const NOTICE_TIME := 2.5
 ## 手持植物卡时，跟手预览相对鼠标的偏移（照原版 `CursorObject`）
 ##
 ## 原版 `CursorObject::Update()` 把光标框摆在鼠标 `(-25, -35)`，`Draw()` 里植物再落在框内
@@ -330,9 +331,11 @@ func take_resume_snapshot() -> Dictionary:
 	return _resume_snapshot
 
 
-## 展示僵尸：战斗实体未落地，先给提示（接实体后在这里生成预览僵尸 + 拉相机）
+## 展示僵尸：接实体后在这里生成预览僵尸 + 拉相机
+##
+## 原版这一拍不在画面上挂文字，所以这里只留空实现（等实体接上再填）。
 func show_zombie_preview(_zombie_ids: Array[StringName]) -> void:
-	_show_notice("准备中……")
+	pass
 
 
 ## 选卡：显示面板并等玩家点「开始战斗」；退出关卡时由 `_return_to_menu()` 放行
@@ -357,8 +360,6 @@ func finish_level() -> void:
 		return
 	_level_finished = true
 	_start_panel.hide()
-	if _hud != null:
-		_hud.clear_notice()
 	if _flow.phase == BattleFlow.Phase.WIN:
 		_level_def.on_level_won(_flow)
 		var result := AdventureProgress.complete_level(int(_entry.get("level", 0)), 0)
@@ -383,29 +384,22 @@ func _ensure_resume_snapshot() -> void:
 #region 流程回调
 func _on_phase_changed(phase: int, _previous: int) -> void:
 	match phase:
-		BattleFlow.Phase.BATTLE:
+		BattleFlow.Phase.BATTLE, BattleFlow.Phase.WIN, BattleFlow.Phase.LOSE:
 			_start_panel.hide()
-			_show_notice("第一波僵尸即将到来", NOTICE_TIME)
-		BattleFlow.Phase.WIN, BattleFlow.Phase.LOSE:
-			_start_panel.hide()
-			if _hud != null:
-				_hud.clear_notice()
 
 
-func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
+## 发波：只更新进度条与「最后一波」大字图片，不发文字播报（原版战斗画面无文字播报）
+func _on_wave_started(wave: int, total: int, _is_flag: bool) -> void:
 	if _hud == null:
 		return
 	_hud.set_wave(wave, total)
 	if wave >= total:
 		_hud.show_final_wave()
-	elif not is_flag:
-		## 旗帜波的大字在**发波之前**就播了（见 `_maybe_warn_huge_wave()`），这里不再补
-		_show_notice("第 %d 波 / 共 %d 波" % [wave, total], NOTICE_TIME)
 
 
 ## 最后一波已经发完：清场判定归管理器（场上僵尸清光后判胜）
 func _on_all_waves_spawned() -> void:
-	_show_notice("最后一波已出现\n清光场上僵尸即通关", 0.0)
+	pass
 
 
 ## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（ESC 放下；右键不响应）
@@ -428,8 +422,6 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 		(item.preview_node as PlantAnimator).play_static(card.thumbnail_animation)
 	if _placement_preview != null:
 		_placement_preview.show_card(index, card)
-	_show_notice(("已拿起：%s（%d 阳光）\n点草坪种下 · ESC 放下"
-		% [card.display_name, card.sun_cost]), 0.0)
 
 
 ## 再点一次同一张卡：把手持物放下（卡槽选中态由 `SeedBank` 自己清）
@@ -439,8 +431,10 @@ func _on_packet_deselected() -> void:
 
 
 ## 点了现在不能用的卡：冷却中 / 阳光不足
-func _on_packet_rejected(_index: int, reason: String) -> void:
-	_show_notice(reason, NOTICE_TIME)
+##
+## 原版这里只有音效 + 卡面抖动，不出文字，所以本回调暂时空着（等音效接上再补）。
+func _on_packet_rejected(_index: int, _reason: String) -> void:
+	pass
 
 
 ## 铲子拿起 / 放下：拿起时把手持物换成铲子（光标由 HUD 画），放下时清掉
@@ -454,11 +448,9 @@ func _on_shovel_toggled(held: bool) -> void:
 			var item := HeldItem.new()
 			item.setup(&"shovel", "铲子", _on_hand_dig)
 			_hand.take(item)
-		_show_notice("铲子拿起来了\n点植物铲除 · ESC 放回", 0.0)
 	else:
 		if _hand != null and _hand.get_item() != null and _hand.get_item().id == &"shovel":
 			_hand.clear()
-			_show_notice("铲子放回", NOTICE_TIME)
 
 
 func _on_start_pressed() -> void:
@@ -498,7 +490,7 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 	var index := int(item.payload)
 	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
-		_show_notice(reason, NOTICE_TIME)
+		## 原版不能种时只有音效 + 卡面抖动，不出文字
 		return false
 	return _manager.place_plant(index, cell.y, cell.x) != null
 
@@ -515,7 +507,6 @@ func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
 		return false
 	var plant := _manager.get_plant_at(cell.y, cell.x)
 	if plant == null:
-		_show_notice("这一格没有植物", NOTICE_TIME)
 		return false
 	_manager.remove_plant(plant)
 	return true
@@ -537,8 +528,6 @@ func _on_hand_item_cleared(previous: HeldItem) -> void:
 	elif _seed_bank != null:
 		_seed_bank.clear_selection()
 	_clear_placement_preview()
-	if _hud != null:
-		_hud.clear_notice()
 #endregion
 
 
@@ -549,7 +538,6 @@ func _refresh_hud() -> void:
 	_hud.set_wave(_flow.wave, _flow.wave_count)
 	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
 	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
-	_hud.set_title(_build_title())
 	_maybe_warn_huge_wave()
 
 
@@ -566,21 +554,6 @@ func _maybe_warn_huge_wave() -> void:
 		return
 	_huge_wave_warned_for = next_wave
 	_hud.show_huge_wave_warning(HUGE_WAVE_WARNING_TIME)
-
-
-func _build_title() -> String:
-	var scene_name := _scene_setting.display_name if _scene_setting != null else String(_entry.get("scene_id", ""))
-	var text := "%s · %s" % [String(_entry.get("display_name", "关卡")), scene_name]
-	var round_index := int(_entry.get("round", 1))
-	if round_index > 1:
-		text += " · 第 %d 周目" % round_index
-	return text
-
-
-## 一条提示（转给 HUD；HUD 还没建时忽略，避免装配早期报错）
-func _show_notice(text: String, seconds: float = 0.0) -> void:
-	if _hud != null:
-		_hud.show_notice(text, seconds)
 
 
 ## 选卡：没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），卡槽已按解锁进度填好
