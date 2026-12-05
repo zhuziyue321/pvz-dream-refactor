@@ -296,7 +296,20 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	_plant_cells[cell_key(lane, col)] = plant
 	plant.removed.connect(_on_plant_removed.bind(plant))
 	plant_placed.emit(plant)
+	_play_planting_effect(plant, lane, col)
 	return plant
+
+
+## 种植特效（原版 `Board::AddPlant()` → `DoPlantingEffects()`）：草地撒泥 / 水面溅水 + 对应音效
+##
+## 落点与「撒泥还是溅水」全归 `PlantingEffect`（原版口径：格子左上 + (41, 74)，睡莲 / 花盆再压低）；
+## 本类只给「种在哪一格」。没有地图时按陆地处理，位置仍用植物自己的锚点。
+func _play_planting_effect(plant: Plant, lane: int, col: int) -> void:
+	if plant == null or not is_instance_valid(plant):
+		return
+	var in_pool := map != null and map.is_pool_cell(col, lane)
+	var on_roof := map != null and map.needs_flower_pot()
+	PlantingEffect.spawn(get_battlefield(), plant.position, plant.id, in_pool, on_roof)
 
 
 ## 主动拔掉一株植物（铲子 / 关卡机制）；战斗内的死亡走实体自己的 `die()`
