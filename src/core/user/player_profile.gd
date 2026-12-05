@@ -19,6 +19,9 @@ const LEVELS_PER_AREA := 10
 const ALMANAC_UNLOCK_LEVEL := 15
 const SHOP_UNLOCK_LEVEL := 25
 const GARDEN_UNLOCK_LEVEL := 45
+## 铲子解锁关口（原版 `CutScene` 里 `mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画铲子）：
+## 通关 1-4（`level` 变成 5）之后才有这把铲子；1-5 的铲子教学正好接上。
+const SHOVEL_UNLOCK_LEVEL := 4
 
 var id := 0
 var name := ""
@@ -187,4 +190,10 @@ func is_shop_unlocked() -> bool:
 
 func is_garden_unlocked() -> bool:
 	return creator_mode or finished_adventure > 0 or level >= GARDEN_UNLOCK_LEVEL
+
+
+## 是否已解锁铲子：通关 1-4 之后（`level` 已推到 5 起），或已经打过一轮冒险
+## （二周目起老玩家不会重新被锁）；创造模式直接放行
+func is_shovel_unlocked() -> bool:
+	return creator_mode or finished_adventure > 0 or level > SHOVEL_UNLOCK_LEVEL
 #endregion

@@ -122,6 +122,10 @@ var _progress_enabled := false
 var _banner_left := 0.0
 ## 铲子是否拿在手上
 var _shovel_held := false
+## 铲子是否已解锁（通关 1-4 之前原版不画这块按钮；由宿主进关时给）
+var _shovel_enabled := true
+## 选卡界面是否占着卡槽位置（期间卡片与铲子都不画）
+var _chooser_mode := false
 ## 木牌三段 / 文字的原始位置（按下态整体 +1 像素，抬起要还原）
 var _menu_base_positions: Array[Vector2] = []
 var _menu_label_base := Vector2.ZERO
@@ -198,7 +202,7 @@ func setup(bank: SeedBank) -> bool:
 			func(index: int, reason: String) -> void: packet_rejected.emit(index, reason))
 	else:
 		Log.warn("战斗 HUD：本关没有可用卡片，卡槽栏只占位")
-	_shovel_button.visible = true
+	_sync_shovel_visible()
 	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(count)
 	return true
 
@@ -206,9 +210,10 @@ func setup(bank: SeedBank) -> bool:
 ## 选卡界面打开 / 关闭：卡片由选卡界面画在卡槽位置上，HUD 这边先藏卡片与铲子
 ## （原版过场里 `mShowShovel = false`；底板与阳光数仍留在屏幕上）
 func set_chooser_mode(active: bool) -> void:
+	_chooser_mode = active
 	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
 		_seed_bank_ui.set_packets_visible(not active)
-	_shovel_button.visible = not active
+	_sync_shovel_visible()
 
 
 ## 摆到棋盘位置：HUD 内部一律用原版 800x600 坐标，这里只给底图左上角
@@ -325,6 +330,19 @@ func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
 
 
 #region 铲子 / 菜单
+## 铲子解锁开关（通关 1-4 之前原版不画这块按钮；解锁 = 按钮出现且能点）
+func set_shovel_enabled(enabled: bool) -> void:
+	if _shovel_enabled == enabled:
+		return
+	_shovel_enabled = enabled
+	if not _shovel_enabled and _shovel_held:
+		## 锁上时手上还拿着铲子：一并放下，别留一个看不见的按钮在手里
+		_shovel_held = false
+		_sync_shovel_visual()
+		shovel_toggled.emit(false)
+	_sync_shovel_visible()
+
+
 func is_shovel_held() -> bool:
 	return _shovel_held
 
@@ -338,9 +356,16 @@ func clear_shovel() -> void:
 
 
 func _on_shovel_clicked() -> void:
+	if not _shovel_enabled:
+		return
 	_shovel_held = not _shovel_held
 	_sync_shovel_visual()
 	shovel_toggled.emit(_shovel_held)
+
+
+## 铲子按钮显隐：没解锁不画；选卡界面占着卡槽时不画（原版过场里 `mShowShovel = false`）
+func _sync_shovel_visible() -> void:
+	_shovel_button.visible = _shovel_enabled and not _chooser_mode
 
 
 ## 原版 `Board::DrawShovel()`：铲子拿在手上时底板上那块图标不画（光标已经带着铲子了）

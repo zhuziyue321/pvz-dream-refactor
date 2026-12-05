@@ -288,6 +288,10 @@ func _create_hud() -> bool:
 		return false
 	_hud_slot.add_child(_hud)
 	_hud.setup(_seed_bank)
+	## 铲子要通关 1-4 才解锁（原版 `CutScene`：`mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画）；
+	## 非冒险模式（迷你游戏等）照原版直接画
+	_hud.set_shovel_enabled(_level_def.adventure_level <= 0 \
+		or AdventureProgress.is_shovel_unlocked())
 	_hud.packet_selected.connect(_on_packet_selected)
 	_hud.packet_deselected.connect(_on_packet_deselected)
 	_hud.packet_rejected.connect(_on_packet_rejected)

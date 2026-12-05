@@ -67,6 +67,12 @@ static func create_level(level: int) -> BattleLevel:
 static func is_replay(level: int) -> bool:
 	var profile := UserManager.get_current_profile()
 	return profile != null and level < profile.level
+
+
+## 铲子是否已解锁（通关 1-4 之后；判定在 `PlayerProfile.is_shovel_unlocked()`）
+static func is_shovel_unlocked() -> bool:
+	var profile := UserManager.get_current_profile()
+	return profile != null and profile.is_shovel_unlocked()
 #endregion
 
 
