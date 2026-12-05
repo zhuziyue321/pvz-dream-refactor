@@ -9,6 +9,9 @@ extends Control
 ##   · 卡面：原版是 `ReanimatorCache` 的**静态缓存图**（`anim_idle`，豌豆系再叠一层
 ##     `anim_head_idle` 的首帧），这里把 R2GA 场景播到 idle 第 0 帧后**定格**，不播动画；
 ##   · 卡面缩放 / 落点：照原版 `DrawSeedPacket()` 的 switch 表（默认 0.5、偏移 (5,9)）；
+##   · 价格数字：右沿 `x = 32`、基线 `y = 64`（原版 `aTextOffsetX = 32 - StringWidth`、
+##     `aTextOffsetY = ascent + 54` 是**基线**，`Pico129.txt` 的 `LayerSetAscent Main 10` →
+##     基线 64，字框 54~66；本场景 `CostLabel` 顶对齐 + 13 号字（ascent 12）→ `offset_top = 52`）；
 ##   · 冷却遮罩：原版把卡面顶部 `round(68 * 剩余比例) + 2` 高重画成 colorize(64) 的暗版，
 ##     等价于盖一层 75% 黑（色彩 ×0.25），卡面和底板一起变暗；
 ##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
