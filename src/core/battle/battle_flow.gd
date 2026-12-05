@@ -1,15 +1,20 @@
 class_name BattleFlow
 extends RefCounted
-## 一关的战斗流程：入场 → 选卡 → 战斗（按原版节奏发波） → 胜利 / 失败。
+## 一关的**战斗段**：开打 → 按原版节奏发波 → 胜利 / 失败。
+##
+## **只管战斗段**：入场 / 选卡 / 演出由关卡脚本的 `run_flow()` 编排（见 `BattleLevel` 与
+## `timeline/`），本类只被 `BattleEventStartBattle` 当一段执行器用。Dream 里这一段由
+## `LevelTimelineEventStartBattle` 轮询出怪管理器，本作把「什么时候发波」收在同一个类里，
+## 好处是节奏可以按 id 整体替换（`BattleFlows` 表）。
 ##
 ## **流程写在代码里，不是配置文件**：这是《植物大战僵尸》一关的时序本身
-## （原版 `Board::Update` 的僵尸倒计时 + `LawnApp::UpdatePlayerProfileForFinishingLevel` 的结算），
-## 所以它是一份可继承的 `.gd`：模组要改节奏就注册自己的流程实现（见 `BattleFlows`）。
+## （原版 `Board::Update` 的僵尸倒计时），所以它是一份可继承的 `.gd`：
+## 模组要改节奏就注册自己的流程实现（见 `BattleFlows`）。
 ##
 ## 本类只回答「什么时候发生什么」，**不碰任何节点 / 贴图 / 实体**：
 ##   · 表现层订阅信号自己播（阶段提示、旗帜、胜负画面）；
 ##   · 出怪系统订阅 `wave_started` 生成僵尸，清完一波后调 `notify_battle_cleared()`；
-##   · 进场 / 选卡完成由宿主调 `begin()` / `choose_cards_done()`；
+##   · 开打由流程事件调 `start_battle()`；
 ##   · 阳光、卡片、植物、僵尸的状态各自归自己的系统，这里一概不存。
 ##
 ## 时序常量逐项对齐 `stabledecompile-master/GameConstants.h`（原版 100 tick = 1 秒）：
@@ -18,14 +23,12 @@ extends RefCounted
 ##   ZOMBIE_COUNTDOWN_BEFORE_FLAG = 4500 tick = 45 秒（下一波是旗帜波时）
 ## 每 10 波一个旗帜波（原版 `mCurrentWave % 10 == 0`）。
 
-## 关卡阶段
+## 战斗段阶段
 enum Phase {
-	IDLE,			## 还没开始
-	INTRO,			## 入场：相机看僵尸 / 关卡开场白
-	CHOOSE_CARDS,	## 选卡（不能选卡的关卡由宿主直接跳过）
-	BATTLE,			## 战斗中：首波倒计时 + 逐波刷新
-	WIN,			## 最后一波清完
-	LOSE,			## 僵尸进屋
+	IDLE,		## 还没开打
+	BATTLE,		## 战斗中：首波倒计时 + 逐波刷新
+	WIN,		## 最后一波清完
+	LOSE,		## 僵尸进屋
 }
 
 ## 阶段变化（表现层据此切提示 / 相机 / 卡片栏）
@@ -37,8 +40,6 @@ signal all_waves_spawned
 ## 关卡结束
 signal finished(won: bool)
 
-## 入场最长时长（秒）。原版由关卡流程的相机事件决定，这里只给「不卡死」的兜底
-const INTRO_DURATION := 1.0
 ## 原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE`（tick）
 const ZOMBIE_COUNTDOWN_FIRST_WAVE := 1800
 ## 原版 `ZOMBIE_COUNTDOWN`（tick）
@@ -51,6 +52,10 @@ const ZOMBIE_COUNTDOWN_BEFORE_FLAG := 4500
 const TICKS_PER_SECOND := 100.0
 ## 每几波插一面旗（原版 `mCurrentWave % 10 == 0`）
 const FLAG_WAVE_EVERY := 10
+## 存档阶段版本：`to_dict` 写、`restore` 读。
+## v1 = 流程化前的 6 阶段（IDLE/INTRO/CHOOSE_CARDS/BATTLE/WIN/LOSE），
+## v2 = 只保留战斗段的 4 阶段（IDLE/BATTLE/WIN/LOSE）—— 入场与选卡已归流程事件。
+const PHASE_VERSION := 2
 
 ## 当前阶段
 var phase: Phase = Phase.IDLE
@@ -71,10 +76,8 @@ var elapsed: float = 0.0
 ## 最后一波是否已经发完
 var all_waves_are_spawned: bool = false
 
-## 下一波的倒计时（秒）；INTRO / CHOOSE 阶段不用
+## 下一波的倒计时（秒）；IDLE / 胜负阶段不用
 var _countdown: float = 0.0
-## 入场剩余时长
-var _intro_left: float = 0.0
 ## 波间隔随机（原版 `Rand(ZOMBIE_COUNTDOWN_RANGE)`；0.01 秒取整见 `_next_wave_interval()`）
 var _rng := RandomNumberGenerator.new()
 
@@ -91,52 +94,32 @@ func setup(scene_setting: BattleSceneSetting, level_number: int, round_number: i
 	wave = 0
 	elapsed = 0.0
 	_countdown = 0.0
-	_intro_left = 0.0
 	all_waves_are_spawned = false
 	_set_phase(Phase.IDLE)
 
 
-## 开始：进入入场阶段（原生 `begin()` 只切状态，真正的推进靠宿主每帧调 `advance()`）
-func begin() -> void:
+## 开打：从 IDLE 切到 BATTLE，开始首波倒计时。
+##
+## 入场 / 选卡不在这里 —— 它们由关卡流程的事件表达（`BattleEventShowZombie` /
+## `BattleEventChooseCard`），本类只接「战斗段」。
+func start_battle() -> void:
 	if phase != Phase.IDLE:
-		Log.warn("BattleFlow：流程已在 %d 阶段，重复 begin 被忽略" % int(phase))
+		Log.warn("BattleFlow：流程已在 %d 阶段，重复 start_battle 被忽略" % int(phase))
 		return
-	_intro_left = INTRO_DURATION
-	_set_phase(Phase.INTRO)
+	_countdown = first_wave_delay
+	_set_phase(Phase.BATTLE)
 
 
-## 每帧推进（宿主在 `_process` / 定时器里调；暂停时不要调）
+## 每帧推进（由 `BattleEventStartBattle` 在循环里调；暂停时不要调）
 func advance(delta: float) -> void:
-	if delta <= 0.0:
+	if delta <= 0.0 or phase != Phase.BATTLE:
 		return
-	match phase:
-		Phase.INTRO:
-			_intro_left -= delta
-			if _intro_left <= 0.0:
-				_enter_choose_cards()
-		Phase.BATTLE:
-			elapsed += delta
-			if all_waves_are_spawned:
-				return
-			_countdown -= delta
-			if _countdown <= 0.0:
-				_spawn_next_wave()
-
-
-## 选卡完成（宿主在玩家点「一起摇滚吧」之后调）；不能选卡的关卡调 `skip_choose_cards()`
-func choose_cards_done() -> void:
-	if phase != Phase.CHOOSE_CARDS:
-		Log.warn("BattleFlow：不在选卡阶段（当前 %d），选卡完成被忽略" % int(phase))
+	elapsed += delta
+	if all_waves_are_spawned:
 		return
-	_enter_battle()
-
-
-## 跳过选卡（传送带 / 全锁卡槽的关卡）
-func skip_choose_cards() -> void:
-	if phase == Phase.INTRO:
-		_enter_battle()
-		return
-	choose_cards_done()
+	_countdown -= delta
+	if _countdown <= 0.0:
+		_spawn_next_wave()
 
 
 ## 最后一波已清场（出怪 / 僵尸系统确认场上没有存活僵尸后调）
@@ -157,9 +140,9 @@ func notify_house_reached() -> void:
 	finished.emit(false)
 
 
-## 流程是否还在进行（含入场 / 选卡）
+## 流程是否还在进行（只有战斗段算「进行中」，存档快照只在这一段有效）
 func is_running() -> bool:
-	return phase == Phase.INTRO or phase == Phase.CHOOSE_CARDS or phase == Phase.BATTLE
+	return phase == Phase.BATTLE
 
 
 ## 是否已经分出胜负
@@ -186,6 +169,7 @@ func get_countdown() -> float:
 ## 序列化为可直接进 JSON 的字典；只存流程自己的状态，实体状态归各自的系统
 func to_dict() -> Dictionary:
 	return {
+		"phase_version": PHASE_VERSION,
 		"level": level,
 		"round": round,
 		"phase": int(phase),
@@ -198,7 +182,8 @@ func to_dict() -> Dictionary:
 	}
 
 
-## 从存档恢复（读档后由宿主接着 `advance()`）；数据不合法返回 false 并保持原状
+## 从存档恢复（读档后由 `BattleEventStartBattle` 接着 `advance()`）；
+## 数据不合法返回 false 并保持原状
 func restore(state: Dictionary) -> bool:
 	var restored_level := int(state.get("level", 0))
 	var restored_waves := int(state.get("wave_count", 0))
@@ -209,8 +194,19 @@ func restore(state: Dictionary) -> bool:
 		Log.error("BattleFlow.restore：存档关卡 %d 与当前关卡 %d 不符，恢复被拒绝"
 			% [restored_level, level])
 		return false
-	var restored_phase := clampi(int(state.get("phase", Phase.BATTLE)),
-		int(Phase.INTRO), int(Phase.LOSE))
+	var restored_round := int(state.get("round", round))
+	if restored_round != round:
+		Log.error("BattleFlow.restore：存档周目 %d 与当前周目 %d 不符，恢复被拒绝"
+			% [restored_round, round])
+		return false
+	var restored_phase := _migrate_phase(int(state.get("phase", Phase.BATTLE)),
+		int(state.get("phase_version", 1)))
+	if restored_phase == Phase.IDLE:
+		## 只会在「存档没写阶段」这类脏数据上出现；战斗段快照一律按进行中处理
+		restored_phase = Phase.BATTLE
+	if restored_phase == Phase.WIN or restored_phase == Phase.LOSE:
+		Log.error("BattleFlow.restore：存档已是胜负状态（%d），恢复被拒绝" % int(restored_phase))
+		return false
 	wave_count = restored_waves
 	wave = clampi(int(state.get("wave", 0)), 0, wave_count)
 	first_wave_delay = maxf(float(state.get("first_wave_delay", first_wave_delay)), 0.0)
@@ -219,6 +215,28 @@ func restore(state: Dictionary) -> bool:
 	all_waves_are_spawned = bool(state.get("all_waves_spawned", wave >= wave_count))
 	_set_phase(restored_phase)
 	return true
+
+
+## 存档阶段 → 现枚举。旧档（v1）的入场 / 选卡一律落到 BATTLE ——
+## 那两个阶段现在是流程事件，不该再出现在战斗段里。
+func _migrate_phase(raw: int, version: int) -> Phase:
+	if version < PHASE_VERSION:
+		match raw:
+			4:
+				return Phase.WIN
+			5:
+				return Phase.LOSE
+			_:
+				return Phase.BATTLE
+	match raw:
+		0:
+			return Phase.IDLE
+		2:
+			return Phase.WIN
+		3:
+			return Phase.LOSE
+		_:
+			return Phase.BATTLE
 #endregion
 
 
@@ -229,16 +247,6 @@ func _set_phase(next: Phase) -> void:
 	var previous := phase
 	phase = next
 	phase_changed.emit(int(phase), int(previous))
-
-
-## 入场结束：能选卡就进选卡，不能选卡直接开战（`can_choose` 由宿主判断后调 skip）
-func _enter_choose_cards() -> void:
-	_set_phase(Phase.CHOOSE_CARDS)
-
-
-func _enter_battle() -> void:
-	_countdown = first_wave_delay
-	_set_phase(Phase.BATTLE)
 
 
 ## 发下一波；发完最后一波后只等清场

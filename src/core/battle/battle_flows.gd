@@ -1,10 +1,11 @@
 class_name BattleFlows
 extends RefCounted
-## `battle_flow` 注册表：战斗流程的「id → 流程脚本」。
+## `battle_flow` 注册表：**战斗段执行器**的「id → 流程脚本」。
 ##
-## 流程本身写在 `.gd` 里（`battle_flow.gd` 的 `BattleFlow`），注册表只登记**脚本路径**：
+## 流程编排写在关卡脚本的 `run_flow()` 里（`BattleLevel` + `timeline/`），本表登记的是
+## 「开打之后怎么数波次」那一段（`BattleFlow`：波次 / 倒计时 / 胜负），所以：
 ##   · 业务代码按 id 取（`create()`），每次进关 `new()` 一份新流程，互不污染状态；
-##   · 模组要换掉某关的节奏 → 注册自己的 `BattleFlow` 子类，关卡引用那个 id 即可。
+##   · 模组要换掉整类关卡的节奏 → 注册自己的 `BattleFlow` 子类，关卡引用那个 id 即可。
 ##
 ## 登记时机同场景表：`CoreBattleContent.register_all()`，在模组 `on_load()` 之前。
 ## 取用：`BattleFlows.create(ModLoader.registries, BattleFlows.ADVENTURE)`。
