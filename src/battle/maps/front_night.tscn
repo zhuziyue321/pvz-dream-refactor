@@ -10,9 +10,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("1_map")
-rows = 5
-cell_width = 80.0
-cell_height = 100.0
 
 [node name="Background" type="TextureRect" parent="."]
 offset_right = 1400.0

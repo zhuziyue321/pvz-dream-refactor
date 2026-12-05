@@ -8,8 +8,8 @@ extends RefCounted
 ## 拆成两半看：
 ##   · **数据**（本文件 + `BattleSceneSetting`）：昼夜 / 雾 / 地形 / 掉阳光 / 小推车，
 ##     进 `battle_scene` 注册表，关卡只记场景 id；
-##   · **场景**（`src/battle/maps/*.tscn`，一图一个）：底图、草坪几何、泳池 / 雾 / 斜坡
-##     这些表现，由 `BattleSceneSetting.map_scene` 指过去。
+##   · **场景**（`src/battle/maps/*.tscn`，一图一个）：只放四层容器 + 底图纹理，
+##     地图逻辑（几何 / 每格地形 / 昼夜 / 泳池 / 雾）全在 `BattleMap` 一个脚本里。
 ## 与 Dream「一个场景一个 `.gd` 设置类 + 若干 bg 场景」等价，只是改成注册表登记（类 Forge 口径）。
 ##
 ## 登记时机：`CoreBattleContent.register_all()`，由 `ModLoader.prepare_install()` 在
@@ -42,7 +42,7 @@ const BG_FOG := "res://pak/images/background4.jpg"
 const BG_ROOF := "res://pak/images/background5.jpg"
 #endregion
 
-#region 地图场景（`src/battle/maps/`：底图 + 草坪几何，一个场景一张地图）
+#region 地图场景（一图一个；场景只有四层容器 + 底图，逻辑在 `BattleMap`）
 const MAP_FRONT_DAY := "res://src/battle/maps/front_day.tscn"
 const MAP_FRONT_NIGHT := "res://src/battle/maps/front_night.tscn"
 const MAP_BACKYARD := "res://src/battle/maps/backyard.tscn"

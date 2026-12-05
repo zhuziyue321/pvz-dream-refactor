@@ -295,7 +295,7 @@ static func _log_type_error(key: Variant, expected: String, res: Resource) -> vo
 ## 那时 `Log` 可能还没挂上，所以取不到就走 `push_error` 兜底而不是直接崩。
 static func _log_error(msg: String) -> void:
 	var loop := Engine.get_main_loop() as SceneTree
-	if loop != null and loop.root != null and loop.root.has_node_or_null(^"Log") != null:
+	if loop != null and loop.root != null and loop.root.get_node_or_null(^"Log") != null:
 		Log.error(msg)
 	else:
 		push_error(msg)

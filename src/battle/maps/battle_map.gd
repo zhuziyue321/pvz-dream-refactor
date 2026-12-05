@@ -1,11 +1,15 @@
 class_name BattleMap
 extends Control
-## 一张战斗地图（原版 `Board` 的「场景」部分）：底图 + 草坪几何 + 专属表现层。
+## 一张战斗地图：底图 + 每格信息（位置 / 地形 / 水道）+ 昼夜 + 泳池水面 + 雾。
 ##
-## **一图一场景**（`src/battle/maps/` 下六个 `.tscn`）。为什么不是一份数据拼出来的：
-## 原版每张地图的草坪几何本来就不同 —— 前院 5 行、格子 80x100；后院 / 浓雾 6 行、
-## 格子 80x85（第 3、4 行是水）；屋顶 5 行、格子 80x85 且越往左越高（斜坡）。
-## 把差异写进各自的场景，战斗场景只负责实例化，不再按 id 拼分支。
+## **地图逻辑全在这一个脚本里**，不再有「一图一个管理器」的中间层：
+##   · 几何：行数 / 格高 / 屋顶斜坡 / 水道行，参数取 `BattleSceneSetting`；
+##   · 每格：`get_cell_info()` 给出左上坐标 / 中心 / 尺寸 / 地形 / 是否水道；
+##   · 昼夜 / 雾 / 泳池 / 花盆需求：`is_night()` / `is_fog()` / `is_pool_stage()` …
+##   · 场景表现：泳池水面、雾层由 `activate()` 按数据现建，不再写死在 `.tscn` 里。
+##
+## 场景（`src/battle/maps/*.tscn`，一图一个）只放四层容器 + 底图纹理；
+## `BattleManager` 实例化后调 `activate(scene_setting)`，之后只通过本类取几何与地形。
 ##
 ## 几何口径照原版 `GameConstants.h` + `Board::GridToPixelX()` / `GridToPixelY()`：
 ##   x = col * 80 + LAWN_XMIN(40)
@@ -16,12 +20,15 @@ extends Control
 ## 四层，从下往上：
 ##   `Background` 底图（1:1 画在棋盘左沿再往左 [constant BACKGROUND_OFFSET_X]）；
 ##   `Terrain`    地形表现（泳池水面这类画在实体下面的东西），坐标 = 原版 800x600 棋盘；
-##   `Lawn`       战场层（植物 / 僵尸 / 小推车 / 掉落物），坐标同上，由后续战场层生成；
-##   `Effects`    天气层（浓雾 / 雨雪），盖满整个视口。
+##   `Lawn`       战场层（植物 / 僵尸 / 小推车 / 特殊机制），坐标同上；
+##   `Effects`    天气 / 演出层（浓雾 / 雨雪 / 一次性特效），盖满整个视口。
 ## 内部一律用原版 800x600 坐标，不要去量拉伸后的像素。
 ##
 ## 视口尺寸变化（改屏幕比例 / 全屏）→ `relayout()` 重算底图居中偏移，
 ## HUD 侧由宿主监听同一个信号再摆一次（见 `docs/模块/战斗.md`）。
+
+## 装配完成（关卡脚本 / 模组可在这时往 `get_lawn()` 挂自己的机制节点）
+signal activated(setting: BattleSceneSetting)
 
 ## 原版棋盘尺寸（`GameConstants.h` 的 `BOARD_WIDTH` / `BOARD_HEIGHT`）
 const BOARD_SIZE := Vector2(800.0, 600.0)
@@ -43,16 +50,45 @@ const HIGH_GROUND_HEIGHT := 30.0
 ## 草坪列数（原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
 const COLUMNS := 9
 
+#region 泳池（原版 `Lawn/System/PoolEffect.cpp` 的 `PoolEffectDraw()`）
+## 水面左上 / 尺寸：原版把 `IMAGE_POOL`（720x159）分成 15x5 块铺满，
+## 顶点起点 (35, 279)，即 35..755 x 279..438（比第 3、4 行的 250..420 多盖出一条水边）。
+const POOL_ORIGIN := Vector2(35.0, 279.0)
+const POOL_SIZE := Vector2(720.0, 159.0)
+## 白天 / 夜晚两套水面底色（原版 `IMAGE_POOL_BASE` / `IMAGE_POOL_BASE_NIGHT`）。
+##
+## pak 里是 jpg + 同名 `_` 灰度蒙版两张图（白 = 不透明，黑 = 全透明），运行时不拼；
+## 用 `../Dream/tools/merge_alpha.ps1` 把蒙版烘进 alpha 后放 `assets/`，这里直接取 PNG。
+## `pool_base_.png` 是底色蒙版（水边留白），`pool_shading_.jpg` 是明暗层蒙版（中央 ~40%）。
+const POOL_BASE_DAY := "res://assets/image/background/pool_base.png"
+const POOL_BASE_NIGHT := "res://assets/image/background/pool_base_night.png"
+## 水面明暗层（原版 `IMAGE_POOL_SHADING` / `_NIGHT`，整张铺在水面上，alpha 已烘好）。
+## 原版第三层「水波焦散」要用 256x256 灰度图实时算像素，还没移植（见 `docs/备忘.md`）。
+const POOL_SHADING_DAY := "res://assets/image/background/pool_shading.png"
+const POOL_SHADING_NIGHT := "res://assets/image/background/pool_shading_night.png"
+#endregion
+
+#region 雾（原版 `Board::StageHasFog()` + `mFogOffset` 淡入；逐格雾团还没移植）
+## 雾层颜色（原版是一张 `fog.jpg` 逐格雾团，这里先整屏半透明近似）
+const FOG_COLOR := Color(0.86, 0.9, 0.94, 0.34)
+## 入场时雾从透明淡到这个时长（秒）
+const FOG_INTRO_TIME := 0.8
+## 底图染色（月夜屋顶）淡入时长（秒）
+const TINT_INTRO_TIME := 0.8
+#endregion
+
+## 本次装配的场景数据（未激活时为 null）
+var setting: BattleSceneSetting = null
 ## 行数（前院 / 屋顶 5，后院 / 浓雾 6）
-@export var rows: int = 5
+var rows: int = 5
 ## 格子宽（原版固定 80）
-@export var cell_width: float = 80.0
+var cell_width: float = 80.0
 ## 格子高（前院 100；6 行场景与屋顶 85）
-@export var cell_height: float = 100.0
-## 屋顶是否走斜坡公式（只有两张屋顶地图为 true）
-@export var roof_slope: bool = false
+var cell_height: float = 100.0
+## 屋顶是否走斜坡公式
+var roof_slope: bool = false
 ## 水道行号（泳池 / 浓雾是 [2, 3]；其余空）
-@export var pool_rows: Array[int] = []
+var pool_rows: Array[int] = []
 
 @onready var background: TextureRect = $Background
 @onready var terrain: Control = $Terrain
@@ -61,11 +97,215 @@ const COLUMNS := 9
 
 ## 底图左上角在视口里的位置（800x600 底图在 1066x600 视口里是 (133, 0)）
 var _origin := Vector2.ZERO
+## 每格的静态信息：`Vector2i(col, row)` → Dictionary（坐标 / 尺寸 / 地形 / 是否水道）
+var _cells: Dictionary = {}
+## 雾层（只有 `setting.is_fog` 时存在）
+var _fog_overlay: ColorRect = null
 
 
 func _ready() -> void:
 	relayout()
 	get_viewport().size_changed.connect(relayout)
+
+
+#region 装配
+## 套上本关场景数据：几何 + 每格信息 + 泳池水面 / 雾层 + 底图染色，再播入场
+##
+## 由 `BattleManager` 在进关时调（此时本节点已在树里）。重复调用等于重开一张，
+## 旧的泳池 / 雾节点会先被清掉。
+func activate(scene_setting: BattleSceneSetting) -> bool:
+	if scene_setting == null:
+		Log.error("BattleMap：场景数据为空，地图没有装配")
+		return false
+	setting = scene_setting
+	rows = setting.get_rows()
+	cell_height = setting.get_cell_height()
+	roof_slope = setting.is_roof_stage()
+	pool_rows = setting.get_pool_rows()
+	_apply_background()
+	_build_cells()
+	_build_pool_water()
+	_build_fog()
+	relayout()
+	_play_intro()
+	activated.emit(setting)
+	return true
+
+
+## 是否已经套过场景数据
+func is_activated() -> bool:
+	return setting != null
+
+
+## 本次装配的场景数据（未激活时为 null）
+func get_setting() -> BattleSceneSetting:
+	return setting
+
+
+## 底图染色立即套上（入场淡入由 `_play_intro()` 做）
+func _apply_background() -> void:
+	if background == null:
+		return
+	background.modulate = Color.WHITE
+	var texture := background.texture
+	if texture != null:
+		background.size = texture.get_size()
+
+
+## 入场：雾从透明淡入、月夜屋顶从原色压到场景染色
+func _play_intro() -> void:
+	if _fog_overlay != null:
+		var target_alpha := _fog_overlay.color.a
+		_fog_overlay.color.a = 0.0
+		var fog_tween := create_tween()
+		fog_tween.tween_property(_fog_overlay, "color:a", target_alpha, FOG_INTRO_TIME)
+	if setting != null and setting.color_tint != Color.WHITE and background != null:
+		var tint_tween := create_tween()
+		tint_tween.tween_property(background, "modulate", setting.color_tint, TINT_INTRO_TIME)
+#endregion
+
+
+#region 每格信息
+## 重建每格信息表（`Vector2i(col, row)` → 坐标 / 尺寸 / 地形 / 是否水道）
+func _build_cells() -> void:
+	_cells.clear()
+	for row in rows:
+		for col in COLUMNS:
+			var rect := get_cell_rect(col, row)
+			var cell_terrain := get_cell_terrain(col, row)
+			_cells[Vector2i(col, row)] = {
+				"col": col,
+				"row": row,
+				"position": rect.position,
+				"center": rect.position + rect.size * 0.5,
+				"size": rect.size,
+				"terrain": cell_terrain,
+				"is_pool": cell_terrain == BattleSceneSetting.Terrain.POOL,
+			}
+
+
+## 一格的信息（`position` 左上 / `center` 中心 / `size` / `terrain` / `is_pool`）；
+## 越界返回空字典
+func get_cell_info(col: int, row: int) -> Dictionary:
+	return _cells.get(Vector2i(col, row), {})
+
+
+## 这一格的地形（原版 `mGridSquareType[x][y]`）：水道行 → POOL，其余按行地形
+func get_cell_terrain(col: int, row: int) -> BattleSceneSetting.Terrain:
+	if col < 0 or col >= COLUMNS or row < 0 or row >= rows:
+		return BattleSceneSetting.Terrain.LAND
+	if is_pool_row(row):
+		return BattleSceneSetting.Terrain.POOL
+	return setting.get_terrain(row) if setting != null else BattleSceneSetting.Terrain.LAND
+
+
+## 这一格是不是水面（原版 `Board::IsPoolSquare()`）
+func is_pool_cell(col: int, row: int) -> bool:
+	return get_cell_terrain(col, row) == BattleSceneSetting.Terrain.POOL
+
+
+## 这一行是不是水道（原版 `Plant::IsAquatic()` 的落位判据）
+func is_pool_row(row: int) -> bool:
+	return pool_rows.has(row)
+
+
+## 是否夜晚（原版 `Board::StageIsNight()`：夜晚前院、浓雾、月夜屋顶…）
+func is_night() -> bool:
+	return setting != null and setting.is_night()
+
+
+func is_fog() -> bool:
+	return setting != null and setting.is_fog
+
+
+func is_pool_stage() -> bool:
+	return setting != null and setting.is_pool_stage()
+
+
+func is_roof_stage() -> bool:
+	return setting != null and setting.is_roof_stage()
+
+
+## 种植是否必须垫花盆（原版 `StageHasRoof()`）
+func needs_flower_pot() -> bool:
+	return setting != null and setting.needs_flower_pot()
+#endregion
+
+
+#region 泳池 / 雾
+## 建泳池水面：原版水面矩形 = (35, 279) 起、720x159（`IMAGE_POOL` 的 15x5 网格铺满），
+## 只在泳池场地（后院 / 浓雾）出现；夜晚（浓雾）换 night 版贴图。
+##
+## 照 `PoolEffectDraw()` 的叠放顺序：先底色 `PoolBase`，再明暗层 `PoolShading`
+## （两张同矩形、同尺寸，alpha 已在 `assets/` 里烘好）。
+func _build_pool_water() -> void:
+	if terrain == null:
+		return
+	_remove_child_named(terrain, "PoolBase")
+	_remove_child_named(terrain, "PoolShading")
+	if not is_pool_stage():
+		return
+	_add_terrain_texture("PoolBase",
+		POOL_BASE_NIGHT if is_night() else POOL_BASE_DAY, POOL_ORIGIN, POOL_SIZE)
+	_add_terrain_texture("PoolShading",
+		POOL_SHADING_NIGHT if is_night() else POOL_SHADING_DAY, POOL_ORIGIN, POOL_SIZE)
+
+
+## 往地形层放一张按原版尺寸画的贴图（`res://` 路径走 `AssetRegistry`）
+func _add_terrain_texture(node_name: String, texture_path: String,
+		at: Vector2, texture_size: Vector2) -> void:
+	var texture := AssetRegistry.get_texture(texture_path)
+	if texture == null:
+		Log.error("BattleMap：取不到水面贴图 %s" % texture_path)
+		return
+	var rect := TextureRect.new()
+	rect.name = node_name
+	rect.texture = texture
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	## 先放开最小尺寸限制再设 size，否则会被贴图原始尺寸（721x162）夹回
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	rect.position = at
+	rect.size = texture_size
+	terrain.add_child(rect)
+
+
+## 先摘再排队释放：同名节点当帧重建时不会撞名
+func _remove_child_named(parent: Node, child_name: String) -> void:
+	var old := parent.get_node_or_null(NodePath(child_name))
+	if old == null:
+		return
+	parent.remove_child(old)
+	old.queue_free()
+
+
+## 建雾层：整屏半透明色块（逐格 `fog.jpg` 雾团与 `mFogOffset` 清扫还没移植）
+func _build_fog() -> void:
+	if effects == null:
+		return
+	_remove_child_named(effects, "FogOverlay")
+	_fog_overlay = null
+	if not is_fog():
+		return
+	var overlay := ColorRect.new()
+	overlay.name = &"FogOverlay"
+	overlay.color = FOG_COLOR
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	effects.add_child(overlay)
+	_fog_overlay = overlay
+
+
+## 当前雾浓度（0~1）；没有雾返回 0
+func get_fog_alpha() -> float:
+	return _fog_overlay.color.a if _fog_overlay != null else 0.0
+
+
+## 设置雾浓度（0 = 无雾，1 = 全白）；没有雾层时忽略
+func set_fog_alpha(alpha: float) -> void:
+	if _fog_overlay != null:
+		_fog_overlay.color.a = clampf(alpha, 0.0, 1.0)
+#endregion
 
 
 #region 布局
@@ -105,6 +345,21 @@ func get_battle_origin() -> Vector2:
 ## 原版棋盘矩形（视口坐标）
 func get_board_rect() -> Rect2:
 	return Rect2(_origin, BOARD_SIZE)
+
+
+## 草坪层（植物 / 僵尸 / 机制节点都挂这里）
+func get_lawn() -> Control:
+	return lawn
+
+
+## 地形层（泳池水面这类画在实体下面的东西）
+func get_terrain() -> Control:
+	return terrain
+
+
+## 天气 / 演出层（浓雾、一次性特效），盖满视口
+func get_effects() -> Control:
+	return effects
 #endregion
 
 
@@ -125,15 +380,20 @@ func get_cell_rect(grid_col: int, grid_row: int) -> Rect2:
 	return Rect2(grid_to_pixel(grid_col, grid_row), Vector2(cell_width, cell_height))
 
 
-## 这一行是不是水道（原版 `Plant::IsAquatic()` 的落位判据）
-func is_pool_row(grid_row: int) -> bool:
-	return pool_rows.has(grid_row)
-
-
-## 这一格的「格子中心」（植物落位常用）
+## 这一格的「格子中心」（僵尸出生点这类只需要行 / 列中心的地方用）
 func get_cell_center(grid_col: int, grid_row: int) -> Vector2:
 	var cell := get_cell_rect(grid_col, grid_row)
 	return cell.position + cell.size * 0.5
+
+
+## 植物的渲染锚点 = 格子左上（原版 `Plant::PlantInitialize()` 的 `mX/mY`
+## 直接等于 `GridToPixelX/Y()`；R2GA 转出来的场景原点就是 reanim 原点，各部件自带偏移）。
+##
+## 种下的植物与「目标格子幽灵」（`PlantPlacementPreview`）都用这个点，
+## 别换成格子中心：那会把整株推到格子右下，跨到下一行去。
+## 原版还有一档 `PlantDrawHeightOffset()`（花盆 / 睡莲 / 水面浮动 …）暂未移植，一律按 0。
+func get_plant_anchor(grid_col: int, grid_row: int) -> Vector2:
+	return grid_to_pixel(grid_col, grid_row)
 
 
 ## 鼠标点（视口 / 画布坐标）落在哪一格：返回 (列, 行)，点不在草坪上返回 (-1, -1)
@@ -147,14 +407,4 @@ func get_cell_at(point: Vector2) -> Vector2i:
 			if get_cell_rect(col, row).has_point(local):
 				return Vector2i(col, row)
 	return Vector2i(-1, -1)
-#endregion
-
-
-#region 装配
-## 套一份场景数据：目前只取整张底图的染色（月夜屋顶用「屋顶底图 + 压暗偏蓝」顶上）
-func apply(setting: BattleSceneSetting) -> void:
-	if setting == null:
-		return
-	if background != null:
-		background.modulate = setting.color_tint
 #endregion

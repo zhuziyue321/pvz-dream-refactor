@@ -36,10 +36,7 @@ var is_day_sun: bool = true
 var has_lawn_mower: bool = true
 ## 底图（`res://` 绝对路径；原版 background1~5）
 var background_path: String = ""
-## 地图场景（`res://src/battle/maps/*.tscn`）：一图一个场景，装底图 / 草坪几何 / 场景表现。
-##
-## 为什么不复用一份底图就够：草坪几何按地图不同（前院 5 行 80x100、后院 / 浓雾 6 行 80x85、
-## 屋顶 80x85 + 斜坡），所以每个地图一个 `.tscn`，战斗场景只负责实例化（见 `BattleMap`）。
+## 地图场景（`res://src/battle/maps/*.tscn`）：**一个地图一个场景**，根节点 `BattleMap`
 var map_scene: String = ""
 ## 背景音乐（`res://` 绝对路径；pak 里只有音效、没有原版曲子时留空）
 var bgm_path: String = ""
@@ -52,6 +49,20 @@ func get_rows() -> int:
 	if not row_terrain.is_empty():
 		return row_terrain.size()
 	return 6 if stage == Stage.POOL else 5
+
+
+## 格子高（原版 `GridToPixelY()` 的步长：前院 100，6 行场景 / 屋顶 85）
+func get_cell_height() -> float:
+	return 100.0 if stage == Stage.FRONT else 85.0
+
+
+## 水道行号（`row_terrain` 里 `POOL` 的行；没有水返回空数组）
+func get_pool_rows() -> Array[int]:
+	var rows: Array[int] = []
+	for row in get_rows():
+		if get_terrain(row) == Terrain.POOL:
+			rows.append(row)
+	return rows
 
 
 ## 某一行地形；越界按草地算
