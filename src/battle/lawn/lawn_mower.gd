@@ -47,6 +47,18 @@ const SHADOW_OFFSET := Vector2(-7.0, 47.0)
 ## 本作棋盘层只有 800 宽、16:9 视口右沿在板坐标 ≈933，取 940 免得早退场
 const EXIT_X := 940.0
 
+## R2GA 烘焙的 reanim 场景（`pak/reanim/LawnMower.reanim` → `-om auto`）
+const ANIM_SCENE := "res://assets/reanim/mowers/lawn_mower/LawnMower.tscn"
+## 正常车动作（原版 `SetFramesForLayer("anim_normal")`）
+const ANIM_NORMAL := &"LawnMower_normal"
+## 场景在车节点里的落点 / 缩放：原版 `LawnMower::Draw()` 把 reanim 画在
+## `mPosX + 6`、`mPosY`，而 reanim 自身位置是 `AddReanimation(0, 18)`，
+## 再叠 `OverrideScale(0.85, 0.85)` —— 合成后动画根偏移 (6, 18)、缩放 0.85
+const ANIM_OFFSET := Vector2(6.0, 18.0)
+const ANIM_SCALE := 0.85
+## 触发时的播放倍率：原版 `StartMower()` 写 `mAnimRate = 70`，reanim 是 20 fps
+const ANIM_SPEED := 3.5
+
 ## 本车负责的行
 var lane: int = 0
 ## 当前状态
@@ -54,32 +66,33 @@ var state: State = State.ROLLING_IN
 ## 本场管理器（碾僵尸 / 通知用）
 var manager: BattleManager = null
 
-var _wheel_angle := 0.0
 var _chomp_counter := 0
 ## 入场缓动（滚动途中被触发 / 直接落位时要 kill，别把车又拉回待命位）
 var _intro_tween: Tween = null
-
-@onready var _body: Sprite2D = $Body
-@onready var _engine: Sprite2D = $Engine
-@onready var _back_wheel: Sprite2D = $BackWheel
-@onready var _front_wheel: Sprite2D = $FrontWheel
+## 动画播放器（R2GA 烘焙场景）
+var _animator: ReanimAnimator = null
 
 
 func _ready() -> void:
 	## 压在同一行的僵尸(30)之上、子弹(45)之下（Dream：`lane * 50 + 40`）
 	z_index = lane * Entity.Z_INDEX_STEP + 40
-	_body.texture = AssetRegistry.get_texture("res://pak/reanim/LawnMower_body.png")
-	_body.scale = Vector2(0.85, 0.85)
-	_engine.texture = AssetRegistry.get_texture("res://pak/reanim/LawnMower_engine.png")
-	_engine.position = Vector2(-26.0, -18.0)
-	_back_wheel.texture = AssetRegistry.get_texture("res://pak/reanim/LawnMower_wheel1.png")
-	_back_wheel.scale = Vector2(0.8, 0.8)
-	_back_wheel.position = Vector2(-18.0, 18.0)
-	_front_wheel.texture = AssetRegistry.get_texture("res://pak/reanim/LawnMower_wheel2.png")
-	_front_wheel.scale = Vector2(0.8, 0.8)
-	_front_wheel.position = Vector2(28.0, 18.0)
 	position.x = OFFSCREEN_X
+	_setup_animator()
 	_setup_shadow()
+
+
+## 装 R2GA 场景：待命 / 入场时原版 `mAnimRate = 0`（轮子不转），先定格在首帧
+func _setup_animator() -> void:
+	_animator = ReanimAnimator.new()
+	_animator.name = "Animator"
+	_animator.position = ANIM_OFFSET
+	_animator.scale = Vector2(ANIM_SCALE, ANIM_SCALE)
+	if not _animator.setup_scene(ANIM_SCENE, "LawnMower"):
+		_animator.free()
+		_animator = null
+		return
+	add_child(_animator)
+	_animator.play_static(ANIM_NORMAL)
 
 
 ## 影子：原版 `LawnMower::Draw()` 先画 `IMAGE_PLANTSHADOW` 再画车，夜里换 `IMAGE_PLANTSHADOW2`；
@@ -115,9 +128,6 @@ func _process(delta: float) -> void:
 					float(_chomp_counter) / float(CHOMP_ON_TRIGGERED))
 				_chomp_counter -= 1
 			position.x += speed * delta
-			_wheel_angle += speed * delta * 0.08
-			_back_wheel.rotation = _wheel_angle
-			_front_wheel.rotation = _wheel_angle
 			_mow_in_lane()
 			var map := manager.get_map()
 			var in_pool := map != null and map.is_pool_row(lane)
@@ -201,7 +211,9 @@ func _begin_trigger() -> void:
 	state = State.TRIGGERED
 	_kill_intro_tween()
 	triggered.emit(lane)
-	## 原版 `StartMower()` 同时播 FOLEY_LAWNMOWER；pak 里是 lawnmower.ogg
+	## 原版 `StartMower()`：`mAnimRate = 70`（轮子飞转）+ FOLEY_LAWNMOWER
+	if _animator != null:
+		_animator.play(ANIM_NORMAL, true, ANIM_SPEED)
 	var stream := AssetRegistry.get_audio("res://pak/sounds/lawnmower.ogg")
 	if stream != null:
 		SoundManager.play_sfx_with_pool(stream)

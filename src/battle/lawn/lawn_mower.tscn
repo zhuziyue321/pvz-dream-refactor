@@ -4,11 +4,3 @@
 
 [node name="LawnMower" type="Node2D"]
 script = ExtResource("1_mower")
-
-[node name="Body" type="Sprite2D" parent="."]
-
-[node name="Engine" type="Sprite2D" parent="."]
-
-[node name="BackWheel" type="Sprite2D" parent="."]
-
-[node name="FrontWheel" type="Sprite2D" parent="."]
