@@ -113,8 +113,10 @@ const MODE_PAGES := {
 ## 僵尸手破土过场（R2Ga 从 `pak/reanim/Zombie_hand.reanim` 转出的场景，动画名 `ALL_ANIMS`）
 const ZOMBIE_HAND_SCENE := "res://assets/reanim/Zombie_hand.tscn"
 const ZOMBIE_HAND_ANIM := "ALL_ANIMS"
-## 原版 `AddReanimation(-70, 10)` + 宽屏偏移 133（Stage 是 1066 宽、内容居中）
-const ZOMBIE_HAND_OFFSET := Vector2(63.0, 10.0)
+## 原版 `AddReanimation(-70, 10)` 是**屏幕坐标**；本项目把右墓碑板贴到屏幕右边缘
+## （原版 800 画面里它在 x=71、y=41），所以手挂到 `BG_Right` 下并减掉这一截：
+## (-70 - 71, 10 - 41)。这样手随墓碑板贴边，永远落在右半边。
+const ZOMBIE_HAND_OFFSET := Vector2(-141.0, -31.0)
 ## 原版 `mStartCounter`：125 tick 播 evil laugh、450 tick 进关（100 tick/秒）
 const ADVENTURE_LAUGH_TIME := 1.25
 const ADVENTURE_HOLD_TIME := 4.5
@@ -535,7 +537,7 @@ func _start_adventure() -> void:
 		_finish_adventure()
 		return
 	_adventure_hand.position = ZOMBIE_HAND_OFFSET
-	_stage.add_child(_adventure_hand)
+	_bg_right.add_child(_adventure_hand)
 	var player := _adventure_hand.get_node_or_null("AnimLib") as AnimationPlayer
 	if player != null:
 		player.play(ZOMBIE_HAND_ANIM)
