@@ -59,20 +59,22 @@ const READY_OFFSETS: Array[Vector2] = [
 const READY_SCALES: Array[float] = [1.0, 1.0, 1.3]
 ## 每张字卡停留时长（Dream `UIRemindWord.ready_set_plant()`）
 const READY_CARD_SECONDS := 0.6
-## 展示僵尸的预览份数 / 落点（原版 CutScene 把出怪表摆到草坪右侧）
+## 展示僵尸的预览份数 / 落点（草坪坐标；原版 CutScene 把出怪表摆到草坪右沿外的马路上）
+## 镜头右移后可见区 0..1066 → 247..1313，这三个 x 落在屏幕约 696 / 756 / 816。
 const ZOMBIE_PREVIEW_COUNT := 3
-const ZOMBIE_PREVIEW_X := [650.0, 700.0, 745.0]
+const ZOMBIE_PREVIEW_X := [810.0, 870.0, 930.0]
 
 @onready var _map_slot: Control = $MapSlot
 @onready var _sun_layer: Control = $SunLayer
 @onready var _sun_spawner: SkySunSpawner = $SunLayer/SkySunSpawner
-@onready var _hud_slot: Control = $HudSlot
-@onready var _overlay: Control = $Overlay
-@onready var _pause_dialog: OptionsDialog = $Overlay/PauseDialog
-@onready var _result_panel: PanelContainer = $Overlay/ResultPanel
-@onready var _result_label: Label = $Overlay/ResultPanel/VBox/ResultLabel
-@onready var _result_button: Button = $Overlay/ResultPanel/VBox/ResultButton
-@onready var _abort_label: Label = $Overlay/AbortLabel
+@onready var _camera: BattleCamera = $BattleCamera
+@onready var _hud_slot: Control = $UILayer/HudSlot
+@onready var _overlay: Control = $UILayer/Overlay
+@onready var _pause_dialog: OptionsDialog = $UILayer/Overlay/PauseDialog
+@onready var _result_panel: PanelContainer = $UILayer/Overlay/ResultPanel
+@onready var _result_label: Label = $UILayer/Overlay/ResultPanel/VBox/ResultLabel
+@onready var _result_button: Button = $UILayer/Overlay/ResultPanel/VBox/ResultButton
+@onready var _abort_label: Label = $UILayer/Overlay/AbortLabel
 
 ## 进关参数（`AdventureProgress.build_entry()` 的形状）
 var _entry: Dictionary = {}
@@ -324,6 +326,9 @@ func _create_manager() -> bool:
 		return false
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
+	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准
+	if _camera != null:
+		_camera.bind(_map)
 	return true
 
 
@@ -383,17 +388,15 @@ func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
 
 
-## 建手持物系统：插在地图之上、HUD 之下（全屏面板又盖在 HUD 上，自然压住它）
+## 建手持物系统：留在默认画布（跟地图一起随镜头走），靠 z_index 压住地图、让给 UI 层
 ##
-## 为什么在 HUD 下面：跟手那株是「棋盘上的东西」，原版 `CursorObject` 画在棋盘内容里、
-## 卡槽 / 铲子 / 菜单这类 UI 之后才画；放在 HUD 上面会让植物虚影盖住卡槽和菜单木牌。
-##
+## HUD / Overlay 已挪进独立 CanvasLayer（层 10，不跟随相机），天然盖住手持物；
+## 所以这里不再按 HUD 的兄弟下标插队（跨父节点那个下标已无意义）。
 ## 卡 / 铲子的「拿起 → 点草坪 → 触发」都走这里；具体做什么由 `HeldItem.callback` 决定。
 func _create_hand() -> bool:
 	_hand = HandSystem.new()
 	_hand.name = "HandSystem"
 	add_child(_hand)
-	move_child(_hand, _hud_slot.get_index())
 	_hand.item_taken.connect(_on_hand_item_taken)
 	_hand.item_cleared.connect(_on_hand_item_cleared)
 	_hand.item_triggered.connect(_on_hand_item_triggered)
@@ -450,9 +453,9 @@ func take_resume_snapshot() -> Dictionary:
 	return _resume_snapshot
 
 
-## 展示僵尸：接实体后在这里生成预览僵尸 + 拉相机
+## 展示僵尸：按本关出怪表在草坪右沿外摆几只静态僵尸，镜头右移由流程事件接着调
 ##
-## 原版这一拍不在画面上挂文字，所以这里只留空实现（等实体接上再填）。
+## 原版这一拍不在画面上挂文字；预览僵尸只播 idle，不参与战斗。
 func show_zombie_preview(zombie_ids: Array[StringName]) -> void:
 	_clear_zombie_preview()
 	if _manager == null or _manager.get_battlefield() == null:
@@ -479,6 +482,13 @@ func show_zombie_preview(zombie_ids: Array[StringName]) -> void:
 	Log.info("战斗场景：展示僵尸预览（%d 只）" % _preview_zombies.size())
 
 
+## 镜头右移看预览僵尸（事件在摆好僵尸并停留后调，对齐 Dream `move_look_zombie`）
+func move_camera_look_zombie() -> void:
+	if _leaving or _camera == null:
+		return
+	await _camera.move_look_zombie()
+
+
 func _clear_zombie_preview() -> void:
 	for node: Node in _preview_zombies:
 		if is_instance_valid(node):
@@ -487,12 +497,18 @@ func _clear_zombie_preview() -> void:
 
 
 ## 选卡：原版 `SeedChooserScreen` 未移植，卡槽已按解锁进度填好，直接放行流程
+##
+## 对齐 Dream `choose_card_finish()`：放行前先把镜头移回草坪、收掉预览僵尸，
+## 这样下一拍的开战演出不会还在右侧马路上。
 func begin_choose_card() -> void:
 	if _leaving:
 		return
 	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {})
 	## 保留一帧的事件边界，避免后续演出与展示僵尸挤在同一帧
 	await get_tree().process_frame
+	if _leaving:
+		return
+	await play_camera_back()
 
 
 ## 本关是否已经失败（结算事件据此跳过胜利收尾）
@@ -878,10 +894,12 @@ func play_ready_set_plant() -> void:
 	await get_tree().create_timer(0.4).timeout
 
 
-## 相机归位：本作没有相机平移（见 `docs/模块/战斗.md` 的裁剪），只把预览僵尸收掉
+## 相机归位：收掉预览僵尸，再 2 秒移回初始左上角；已在原点就直接返回
 func play_camera_back() -> void:
 	_clear_zombie_preview()
-	await get_tree().process_frame
+	if _leaving or _camera == null:
+		return
+	await _camera.move_back_ori()
 
 
 ## 本关在本周目是否已经通关过（教程只播一次）
