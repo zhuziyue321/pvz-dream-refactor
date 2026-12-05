@@ -4,3 +4,6 @@
 
 # 临时探针产物（test/tmp_*.gd / 日志 / uid）
 test/tmp_*
+
+# 扩图工作目录：= pak 原版 1:1 拷贝，只做批量扩图的输入 / 回滚对照，成品放上一层同名覆盖
+assets/image/ui/ui_achievements/source/
