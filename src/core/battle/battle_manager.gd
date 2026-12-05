@@ -467,9 +467,12 @@ func notify_house_reached(zombie: Zombie = null) -> void:
 	var lane := zombie.lane if zombie != null else -1
 	var mower := get_mower_for_lane(lane)
 	if mower != null and mower.can_save():
-		mower.trigger()
-		## 进屋这只已经走到 BOARD_EDGE，可能落在车头攻击框左侧；兜底直接碾掉
-		mower.mow_zombie(zombie)
+		## 进屋这只已经在 BOARD_EDGE 左侧、出了车头攻击框，直接结算；
+		## `mow_zombie()` 自己会先 `_begin_trigger()`（原版 `MowZombie()` 同一条路，第一只按 25 减速）
+		if zombie != null:
+			mower.mow_zombie(zombie)
+		else:
+			mower.trigger()
 		return
 	if flow != null:
 		flow.notify_house_reached()

@@ -11,6 +11,12 @@ extends Node2D
 ## 只作为兜底（车已冲出去 / 判定慢了一帧时仍要把那只碾掉）。
 ## 被碾的僵尸走 `Zombie.mow_down()`（本体 transform 近似原版 `LawnMoweredZombie`），
 ## 不再是瞬间 `die()`；差异记在 `docs/模块/关卡1-1.md`。
+##
+## 对齐原版的三处细节：
+##   · 影子（`Draw()` 的 `IMAGE_PLANTSHADOW`，草地车偏移 `(-7, 47)`、缩放 1.0）；
+##   · chomp 减速：待命时碾到第一只是 25 tick、冲刺中再碾到是 50 tick（`MowZombie()`）；
+##   · 草坪车冲上泳池行（`mPosX > 50`）溅水自毁时播 `SOUND_ZOMBIE_ENTERING_WATER`
+##     （`zombiesplash.ogg`；水池清洁车本作没商店，泳池行一律跑草坪车这条分支）。
 
 ## 触发（传入行号；宿主据此标记该行推车已用）
 signal triggered(lane: int)
@@ -29,10 +35,14 @@ const ROLL_IN_SECONDS := 1.0
 const MOW_SPEED := 333.0
 ## 碾到僵尸后的减速下限（原版 chomp 曲线末端 `1.0` / tick = 100 px/s）
 const CHOPPED_SPEED := 100.0
-## 碾到僵尸后的减速帧数（原版 `mChompCounter = 50`）
-const CHOMP_COUNTER := 50
+## 待命中碾到第一只僵尸的减速帧数（原版 `MowZombie()`：READY 时 `StartMower()` + 25）
+const CHOMP_ON_START := 25
+## 冲刺中再碾到僵尸的减速帧数（原版 `MowZombie()`：TRIGGERED 时写 50）
+const CHOMP_ON_TRIGGERED := 50
 ## 车头攻击框（原版 `GetLawnMowerAttackRect()`）
 const ATTACK_SIZE := Vector2(50.0, 80.0)
+## 影子贴图左上角相对车原点的偏移（原版 `Draw()`：`mPosX - 7` / `mPosY + 47`，草地车）
+const SHADOW_OFFSET := Vector2(-7.0, 47.0)
 ## 冲出棋盘的 x：原版 `WIDE_BOARD_WIDTH - WIDESCREEN_OFFSETX = 1040`，
 ## 本作棋盘层只有 800 宽、16:9 视口右沿在板坐标 ≈933，取 940 免得早退场
 const EXIT_X := 940.0
@@ -45,8 +55,9 @@ var state: State = State.ROLLING_IN
 var manager: BattleManager = null
 
 var _wheel_angle := 0.0
-var _mowed: Dictionary = {}
 var _chomp_counter := 0
+## 入场缓动（滚动途中被触发 / 直接落位时要 kill，别把车又拉回待命位）
+var _intro_tween: Tween = null
 
 @onready var _body: Sprite2D = $Body
 @onready var _engine: Sprite2D = $Engine
@@ -68,6 +79,25 @@ func _ready() -> void:
 	_front_wheel.scale = Vector2(0.8, 0.8)
 	_front_wheel.position = Vector2(28.0, 18.0)
 	position.x = OFFSCREEN_X
+	_setup_shadow()
+
+
+## 影子：原版 `LawnMower::Draw()` 先画 `IMAGE_PLANTSHADOW` 再画车，夜里换 `IMAGE_PLANTSHADOW2`；
+## 车体 0.85 缩放不影响影子（原版影子 `aScale` 保持 1.0）
+func _setup_shadow() -> void:
+	var profile := ShadowProfile.new()
+	profile.offset = SHADOW_OFFSET
+	var shadow := ShadowSprite.new()
+	shadow.name = "Shadow"
+	add_child(shadow)
+	## 影子排在 Body 之前（同层兄弟按子节点顺序绘制，先加的是下面那层）
+	move_child(shadow, 0)
+	shadow.apply(profile)
+	## 原版 `StageIsNight()` 选 `IMAGE_PLANTSHADOW2`；地图在推车之前装配好，这里直接问它
+	if manager != null:
+		var map := manager.get_map()
+		if map != null:
+			shadow.set_night(map.is_night())
 
 
 func _process(delta: float) -> void:
@@ -82,7 +112,7 @@ func _process(delta: float) -> void:
 			if _chomp_counter > 0:
 				## 原版走 `TodAnimateCurve(... CURVE_BOUNCE_SLOW_MIDDLE)`，这里线性近似
 				speed = lerpf(CHOPPED_SPEED, MOW_SPEED,
-					float(_chomp_counter) / float(CHOMP_COUNTER))
+					float(_chomp_counter) / float(CHOMP_ON_TRIGGERED))
 				_chomp_counter -= 1
 			position.x += speed * delta
 			_wheel_angle += speed * delta * 0.08
@@ -92,13 +122,20 @@ func _process(delta: float) -> void:
 			var map := manager.get_map()
 			var in_pool := map != null and map.is_pool_row(lane)
 			## 原版 LAWNMOWER_LAWN 冲上水道会在 x>50 时溅水自毁（没买泳池清洁车）
-			if position.x >= EXIT_X or (in_pool and position.x > 50.0):
-				_finish()
+			if in_pool and position.x > 50.0:
+				_finish(true)
+			elif position.x >= EXIT_X:
+				_finish(false)
 
 
-func _finish() -> void:
+func _finish(drowned: bool = false) -> void:
 	state = State.DONE
 	visible = false
+	## 原版这条分支播 `SOUND_ZOMBIE_ENTERING_WATER`（pak：zombiesplash.ogg）
+	if drowned:
+		var splash := AssetRegistry.get_audio("res://pak/sounds/zombiesplash.ogg")
+		if splash != null:
+			SoundManager.play_sfx_with_pool(splash)
 	finished.emit(lane)
 	set_process(false)
 
@@ -117,18 +154,26 @@ func setup(battle_manager: BattleManager, row: int, y: float) -> void:
 func play_intro(delay: float = 0.0) -> void:
 	if state != State.ROLLING_IN:
 		return
-	var tween := create_tween()
-	tween.tween_interval(delay)
-	tween.tween_property(self, "position:x", STAND_X, ROLL_IN_SECONDS) \
+	_intro_tween = create_tween()
+	_intro_tween.tween_interval(delay)
+	_intro_tween.tween_property(self, "position:x", STAND_X, ROLL_IN_SECONDS) \
 		.set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_QUAD)
-	tween.tween_callback(_on_rolled_in)
+	_intro_tween.tween_callback(_on_rolled_in)
 
 
 ## 续玩快照直接落位：车已经在这一局里待命过，不再重播 1 秒入场
 func snap_to_ready() -> void:
+	_kill_intro_tween()
 	position.x = STAND_X
 	state = State.READY
 	set_process(true)
+
+
+## 打断入场缓动（滚动途中被触发 / 直接落位）：否则 tween 会把冲刺中的车拉回待命位
+func _kill_intro_tween() -> void:
+	if _intro_tween != null and _intro_tween.is_valid():
+		_intro_tween.kill()
+	_intro_tween = null
 
 
 func _on_rolled_in() -> void:
@@ -154,6 +199,7 @@ func trigger() -> bool:
 
 func _begin_trigger() -> void:
 	state = State.TRIGGERED
+	_kill_intro_tween()
 	triggered.emit(lane)
 	## 原版 `StartMower()` 同时播 FOLEY_LAWNMOWER；pak 里是 lawnmower.ogg
 	var stream := AssetRegistry.get_audio("res://pak/sounds/lawnmower.ogg")
@@ -170,36 +216,38 @@ func _mow_in_lane() -> void:
 	for zombie: Zombie in manager.get_zombies():
 		if not is_instance_valid(zombie) or not zombie.is_alive() or zombie.is_boss():
 			continue
-		if zombie.lane != lane or _mowed.has(zombie.get_instance_id()):
+		if zombie.lane != lane or zombie.is_mowed():
 			continue
 		if not _hits(zombie, attack):
 			continue
-		## 原版 `MowZombie()` 在 READY 状态会先 `StartMower()` 再碾
-		if state == State.READY:
-			_begin_trigger()
 		mow_zombie(zombie)
 
 
-## 攻击框与僵尸框相交（原版 `GetRectOverlap(...) > 0`）
+## 攻击框与僵尸框相交（原版 `GetRectOverlap(...) > 0`；浮点不能走 `mini`，会被截成整数）
 func _hits(zombie: Zombie, attack: Rect2) -> bool:
 	var rect := zombie.get_zombie_rect()
-	var overlap_x := mini(attack.position.x + attack.size.x, rect.position.x + rect.size.x) \
+	var overlap_x := minf(attack.position.x + attack.size.x, rect.position.x + rect.size.x) \
 			- maxf(attack.position.x, rect.position.x)
-	var overlap_y := mini(attack.position.y + attack.size.y, rect.position.y + rect.size.y) \
+	var overlap_y := minf(attack.position.y + attack.size.y, rect.position.y + rect.size.y) \
 			- maxf(attack.position.y, rect.position.y)
 	return overlap_x > 0.0 and overlap_y > 0.0
 
 
 ## 碾掉一只僵尸（进屋兜底也走这里，绕过攻击框直接结算）
+##
+## 去重靠 `Zombie.is_mowed()`（原版判 `mZombiePhase != PHASE_ZOMBIE_MOWERED`），
+## 不再自己存 instance_id —— 节点释放后 id 会被复用，字典会把新僵尸当旧的跳过。
 func mow_zombie(zombie: Zombie) -> void:
 	if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
 		return
-	if zombie.is_boss():
+	if zombie.is_boss() or zombie.is_mowed():
 		return
-	var key := zombie.get_instance_id()
-	if _mowed.has(key):
+	## 原版 `MowZombie()`：待命中碾到第一只先 `StartMower()`，减速只给 25；
+	## 冲刺中再碾到的才按 50 算
+	var was_ready := can_save()
+	if was_ready:
+		_begin_trigger()
+	if not zombie.mow_down():
 		return
-	_mowed[key] = true
-	zombie.mow_down()
-	_chomp_counter = CHOMP_COUNTER
+	_chomp_counter = CHOMP_ON_START if was_ready else CHOMP_ON_TRIGGERED
 #endregion
