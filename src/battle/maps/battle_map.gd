@@ -106,6 +106,11 @@ var pool_rows: Array[int] = []
 @onready var lawn: Control = $Lawn
 @onready var effects: Control = $Effects
 
+## 底图独立画布层（原版背景不是 render order 的一员，直接由 `Board::DrawBackdrop()` 先画；
+## Dream 对应 `main_game_base.tscn` 的 `CanvasLayerBG`：`layer = -10`、`follow_viewport_enabled`）。
+## 放在世界层（0）以下，卡槽栏 `HudLayer`(-1) / 植物 / 僵尸 / 阳光才能按原版顺序盖住它。
+const BACKGROUND_LAYER := -10
+
 ## 底图左上角在视口里的位置（800x600 底图在 1066x600 视口里是 (133, 0)）
 var _origin := Vector2.ZERO
 ## 每格的静态信息：`Vector2i(col, row)` → Dictionary（坐标 / 尺寸 / 地形 / 是否水道）
@@ -126,8 +131,25 @@ var _sod_tween: Tween = null
 
 
 func _ready() -> void:
+	_isolate_background_layer()
 	relayout()
 	get_viewport().size_changed.connect(relayout)
+
+
+## 把 `Background` 挪进独立 `CanvasLayer(-10)`：底图仍然跟着相机（`follow_viewport_enabled`），
+## 但绘制顺序掉到世界层以下，于是「卡槽栏(-1) < 植物/僵尸(0) < 阳光(4002)」这套原版顺序成立。
+##
+## 本节点（`BattleMap`）必须在视口原点：`relayout()` 写的 `background.position` 仍是 800x600 口径，
+## 跨到 CanvasLayer 后按世界坐标解释（`follow_viewport_enabled` 的层变换恒等于相机变换）。
+func _isolate_background_layer() -> void:
+	if background == null or background.get_parent() is CanvasLayer:
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "BackgroundLayer"
+	layer.layer = BACKGROUND_LAYER
+	layer.follow_viewport_enabled = true
+	add_child(layer)
+	background.reparent(layer)
 
 
 #region 装配

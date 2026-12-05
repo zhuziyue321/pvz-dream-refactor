@@ -145,7 +145,9 @@ var _menu_label_base := Vector2.ZERO
 @onready var _shovel_button: Control = $Board/ShovelButton
 @onready var _shovel_icon: TextureRect = $Board/ShovelButton/Icon
 @onready var _shovel_click: Button = $Board/ShovelButton/Click
-@onready var _shovel_cursor: TextureRect = $Board/ShovelCursor
+## 跟手铲子在场景自己的 `CursorLayer`（CanvasLayer 10）里：本 HUD 整体挂在 `HudLayer`(-1)，
+## 铲子光标却要跟原版 `CursorObject::Draw()` 一样压在卡槽栏 / 阳光之上
+@onready var _shovel_cursor: TextureRect = $CursorLayer/ShovelCursor
 @onready var _menu_button: Control = $Board/MenuButton
 @onready var _menu_click: Button = $Board/MenuButton/Click
 @onready var _menu_segments: Array[TextureRect] = [

@@ -40,7 +40,8 @@ var _click_enabled := true
 
 
 func _ready() -> void:
-	## 跟前预览压住 HUD 卡槽栏(4090)，但仍让给全屏面板(4096)
+	## 跟前预览压住卡槽栏（`HudLayer` 是 CanvasLayer -1，本节点在 `UILayer` 10，层号已经赢了），
+	## 同层里仍让给全屏面板（`Overlay` 4096）
 	## （原版 `Board::Draw()`：`mCursorObject->Draw()` 排在 `mSeedBank->Draw()` 之后）
 	z_index = 4092
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

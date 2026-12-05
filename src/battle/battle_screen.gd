@@ -11,9 +11,16 @@ extends Control
 ##   3. 给关卡流程提供原子能力（选卡自动放行 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
 ##
-## 天降阳光也是一个挂在场景里的节点：`SunLayer`（层序在地图之上、HUD 之下，坐标 = 原版
-## 800x600 棋盘坐标）+ `SunLayer/SkySunSpawner`（节拍与生成，见 `docs/模块/阳光.md`）。
+## 天降阳光也是一个挂在场景里的节点：`SunLayer`（世界层，坐标 = 原版 800x600 棋盘坐标）
+## + `SunLayer/SkySunSpawner`（节拍与生成，见 `docs/模块/阳光.md`）。
 ## 本脚本只负责把管理器 / 场景数据 / 阳光层交给它，并在窗口尺寸变化时跟着棋盘重新摆位。
+##
+## 层级照 Dream（`main_game_base.tscn` 的 `Suns` 4002 + `canvas_layer_card_slot.gd` 战斗期
+## `layer = -1`）：世界层 `SunLayer`（阳光 4002）→ `HudLayer`（CanvasLayer -1：卡槽栏 / 铲子
+## 按钮 / 菜单木牌 / 进度条）→ `UILayer`（CanvasLayer 10：手持物 4092 / 选卡 / 暂停 / 结算 4096）。
+## 原版 `Coin` 走 `RENDER_LAYER_COIN_BANK`(600000)：在卡槽栏（`RENDER_LAYER_UI_BOTTOM` 100000）
+## 之上、暂停类 `RENDER_LAYER_UI_TOP`(700000) 之下 —— 所以阳光必须盖住卡槽，但让给全屏面板。
+## `z_index` 只在同一个 CanvasLayer 内比较，跨层只看 `layer`。
 ##
 ## 战斗画面上不挂自造文字：原版只有卡槽数字 / 菜单木牌字 / `APPROACHING` `FinalWave` 图片，
 ## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。
@@ -66,8 +73,8 @@ const READY_CARD_SECONDS := 0.6
 @onready var _sun_layer: Control = $SunLayer
 @onready var _sun_spawner: SkySunSpawner = $SunLayer/SkySunSpawner
 @onready var _camera: BattleCamera = $BattleCamera
+@onready var _hud_slot: Control = $HudLayer/HudSlot
 @onready var _ui_layer: CanvasLayer = $UILayer
-@onready var _hud_slot: Control = $UILayer/HudSlot
 @onready var _overlay: Control = $UILayer/Overlay
 @onready var _pause_dialog: OptionsDialog = $UILayer/Overlay/PauseDialog
 @onready var _result_panel: PanelContainer = $UILayer/Overlay/ResultPanel
@@ -412,11 +419,12 @@ func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
 
 
-## 建手持物系统：挂进 `UILayer`（CanvasLayer 10），z 介于卡槽栏(4090)与全屏面板(4096)之间
+## 建手持物系统：挂进 `UILayer`（CanvasLayer 10），z 只跟同层的全屏面板比较
 ##
 ## 层级照原版 `Board::Draw()`：`mSeedBank->Draw()`（Board.cpp 8771）之后才画
-## `mCursorObject->Draw()`（9583），所以跟手的植物要**盖住卡槽 / 铲子 / 菜单**，
-## 但仍让给暂停菜单 / 图鉴 / 结算这些全屏面板。
+## `mCursorObject->Draw()`（9583），所以跟手的植物要**盖住卡槽 / 铲子 / 菜单**。
+## 卡槽栏在 `HudLayer`（CanvasLayer -1），层号已经低于本层，跟手的植物自然压在它上面；
+## 同层里 `Overlay` 的 4096 仍压住手持物（`HandSystem` 自己取 4092）。
 ## 手持物本身是屏幕坐标的东西（原版 `CursorObject` 只减宽屏偏移、不跟镜头），
 ## 挂进 `UILayer` 正好免掉相机变换；落格幽灵 `PlantPlacementPreview` 仍留在草坪层跟着地图走。
 ## 卡 / 铲子的「拿起 → 点草坪 → 触发」都走这里；具体做什么由 `HeldItem.callback` 决定。

@@ -71,7 +71,10 @@ offset_bottom = 72.0
 focus_mode = 0
 flat = true
 
-[node name="ShovelCursor" type="TextureRect" parent="Board"]
+[node name="CursorLayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="ShovelCursor" type="TextureRect" parent="CursorLayer"]
 visible = false
 offset_right = 58.0
 offset_bottom = 62.5
