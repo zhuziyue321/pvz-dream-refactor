@@ -13,12 +13,12 @@ extends Node2D
 ## 跟着鼠标到处走；本节点只画「落在格子上」的那株。原版两个同时存在，这里也一样。
 ##
 ## 层级：挂在草坪层（`Lawn`）下，坐标 = 原版 800x600 棋盘坐标（与植物同一套）；
-## `z_index` 高于植物（植物按行 `lane * Entity.Z_INDEX_STEP`，最多 6 行 = 60）。
+## **不设 `z_index`**（保持 0，靠 `Lawn` 里的树序排）：`z_index` 在 Godot 里是跨控件全局
+## 排序的，给到 100 会连带压过 HUD 和暂停面板；本节点所在格必然是空格，
+## 只需和同层地面 / 水面比顺序，不需要压植物。
 
 ## 原版 `CursorPreview::Draw()` 的染色：白 + alpha 100/255
 const GHOST_TINT := Color(1.0, 1.0, 1.0, 100.0 / 255.0)
-## 压在植物之上（`Entity.Z_INDEX_STEP` 每行 10，6 行最多 60）
-const GHOST_Z_INDEX := 100
 
 ## 本场战斗的管理器（问它这一格能不能种）
 var _manager: BattleManager = null
@@ -37,7 +37,6 @@ func setup(manager: BattleManager) -> bool:
 		return false
 	_manager = manager
 	_map = manager.get_map()
-	z_index = GHOST_Z_INDEX
 	visible = false
 	set_process(false)
 	return true

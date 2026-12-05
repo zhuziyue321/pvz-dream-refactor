@@ -1,6 +1,8 @@
 class_name HandSystem
 extends Control
-## 手持物系统：一场战斗一个（`battle_screen` 建在 HUD 之上、全屏面板之下）。
+## 手持物系统：一场战斗一个（`battle_screen` 建在地图之上、HUD 之下，全屏面板又压在 HUD 上）。
+##
+## 层级是刻意的：跟手预览属于「棋盘上的东西」，不该盖住卡槽 / 铲子 / 菜单这类 UI。
 ##
 ## 只做三件事：
 ##   1. `take(item)` 把手持物拿到鼠标上；同一时间只拿一件，换手直接覆盖；

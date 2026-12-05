@@ -276,14 +276,17 @@ func _create_manager() -> bool:
 	return true
 
 
-## 建手持物系统：插在 HUD 之后、全屏面板之前（预览画在 HUD 上、面板下）
+## 建手持物系统：插在地图之上、HUD 之下（全屏面板又盖在 HUD 上，自然压住它）
+##
+## 为什么在 HUD 下面：跟手那株是「棋盘上的东西」，原版 `CursorObject` 画在棋盘内容里、
+## 卡槽 / 铲子 / 菜单这类 UI 之后才画；放在 HUD 上面会让植物虚影盖住卡槽和菜单木牌。
 ##
 ## 卡 / 铲子的「拿起 → 点草坪 → 触发」都走这里；具体做什么由 `HeldItem.callback` 决定。
 func _create_hand() -> bool:
 	_hand = HandSystem.new()
 	_hand.name = "HandSystem"
 	add_child(_hand)
-	move_child(_hand, _overlay.get_index())
+	move_child(_hand, _hud_slot.get_index())
 	_hand.item_taken.connect(_on_hand_item_taken)
 	_hand.item_cleared.connect(_on_hand_item_cleared)
 	_hand.item_triggered.connect(_on_hand_item_triggered)
