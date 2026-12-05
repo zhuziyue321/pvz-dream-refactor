@@ -54,6 +54,12 @@ func _create_animator() -> ReanimAnimator:
 	return zombie_animator
 
 
+## 影子参数：原版 `Zombie::DrawShadow()` / `HasShadow()` 的偏移、缩放与无影子类型，
+## 见 `ShadowProfile`；冰车 / 投石车 / 僵王本来就没有影子。
+func _shadow_profile() -> ShadowProfile:
+	return ShadowProfile.for_zombie(id)
+
+
 ## 僵尸原画朝左：`facing = -1` 时不镜像，掉头朝右才翻
 func _native_facing() -> int:
 	return -1
@@ -112,6 +118,9 @@ func is_flying() -> bool:
 ## 倒地：播完 `death` 再消失（原版僵尸要留下尸体一段时间，这里先按「播完即清」）
 func _on_died() -> void:
 	state = State.DIE
+	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
+	if shadow != null:
+		shadow.visible = false
 	var zombie_animator := animator as ZombieAnimator
 	if zombie_animator == null or not zombie_animator.play_role(ZombieDef.ROLE_DIE, false):
 		_dispose()

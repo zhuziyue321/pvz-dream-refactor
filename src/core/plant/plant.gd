@@ -41,6 +41,11 @@ func _create_animator() -> ReanimAnimator:
 	return plant_animator
 
 
+## 影子参数：原版 `Plant::DrawShadow()` 的偏移 / 缩放 / 无影子名单，见 `ShadowProfile`
+func _shadow_profile() -> ShadowProfile:
+	return ShadowProfile.for_plant(id)
+
+
 func _ready() -> void:
 	super()
 	if definition != null:

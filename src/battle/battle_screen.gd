@@ -2,8 +2,9 @@ extends Control
 ## 战斗场景：进关后的装配宿主。
 ##
 ## 职责只有三件（**战斗实体不在这里**）：
-##   1. 按进关参数的 `scene_id` 实例化**地图场景**（`src/battle/maps/*.tscn`：一图一个场景，
-##      底图 / 草坪几何 / 场景表现都在那边，见 `docs/模块/战斗.md` §2）；
+##   1. 按本关数据实例化**地图场景**（`scene.map_scene`，一图一个）并摆进 `MapSlot`；
+##      装配交给 `BattleManager` —— 它调地图自己的 `BattleMap.activate()`
+##      （见 `docs/模块/战斗.md` §2）；
 ##   2. 实例化**战斗 HUD**（`src/battle/hud/battle_hud.tscn`，原版那一圈 UI：卡槽 / 铲子 /
 ##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；选卡 / 暂停 / 结算这些
 ##      全屏面板挂在 `Overlay` 上（原版分别对应 SeedChooserScreen / NewOptionsDialog / AwardScreen）；
@@ -32,10 +33,13 @@ const HUGE_WAVE_WARNING_TIME := 7.5
 const ABORT_HOLD_TIME := 2.0
 ## 波次提示自动消失时长（秒）
 const NOTICE_TIME := 2.5
-## 手持植物卡时，跟手预览的缩放（R2GA 场景原点在植物左上方）
-const HAND_PREVIEW_SCALE := 0.7
-## 手持植物卡时，预览相对鼠标的偏移（把植物大致挪到鼠标下方）
-const HAND_PREVIEW_OFFSET := Vector2(-35.0, -45.0)
+## 手持植物卡时，跟手预览相对鼠标的偏移（照原版 `CursorObject`）
+##
+## 原版 `CursorObject::Update()` 把光标框摆在鼠标 `(-25, -35)`，`Draw()` 里植物再落在框内
+## `(-10, PlantDrawHeightOffset - 10 - 15)` —— 合计约 `(-35, -60)`（地面植物 heightOffset = 0）。
+## 植物锚点 = 格子左上（R2GA 场景原点就是 reanim 原点），所以悬停格子中心时它正对格子。
+## 缩放保持 1.0：跟手这株必须和种下去的**一样大**，原版也不缩。
+const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
 
 ## 选卡完成（流程事件 `BattleEventChooseCard` 等这个信号）
 signal choose_card_confirmed
@@ -58,12 +62,14 @@ var _entry: Dictionary = {}
 var _scene_setting: BattleSceneSetting = null
 ## 本关定义（参数 + run_flow + 钩子）
 var _level_def: BattleLevel = null
-## 本关地图（`src/battle/maps/` 下的那一个场景）
+## 本关地图（`scene.map_scene`；装配由战斗管理器调 `BattleMap.activate()` 完成）
 var _map: BattleMap = null
 ## 战斗 HUD（原版那一圈常驻 UI）
 var _hud: BattleHud = null
 ## 手持物系统（植物卡 / 铲子 / 以后的道具都从这里拿在鼠标上）
 var _hand: HandSystem = null
+## 目标格子上的半透明幽灵（挂在草坪层里，随鼠标格子走）
+var _placement_preview: PlantPlacementPreview = null
 ## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
 var _manager: BattleManager = null
 ## 战斗段执行器（`battle_flow` 表里的流程实例；与 `_manager.get_flow()` 同一个对象）
@@ -111,6 +117,7 @@ func _ready() -> void:
 	if not _create_manager():
 		return
 	_create_hand()
+	_create_placement_preview()
 	_place_layers()
 	get_viewport().size_changed.connect(_place_layers)
 	_refresh_hud()
@@ -127,10 +134,30 @@ func _process(delta: float) -> void:
 		_refresh_hud()
 
 
-func _unhandled_input(event: InputEvent) -> void:
+## 键盘：`Esc` / 空格 / 回车 呼出·收起暂停面板
+##
+## 原版 `Board::KeyDown()`：`RETURN` / `SPACE` → `DoPauseDialog()`（GAME PAUSED 弹窗），
+## `ESCAPE` → `DoNewOptions(false)`（游戏菜单木牌面板）；本工程两种入口落到同一块暂停面板上。
+##
+## 用 `_input` 而不是 `_unhandled_input`：面板里的按钮会持有焦点，空格会被 GUI 先当成
+## 「按下当前焦点按钮」吃掉，导致「空格呼出 / 恢复」时好时坏（`../Dream` 同款处理）。
+func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
+		## 手上还拿着卡 / 铲子时 ESC 先归手持物（`HandSystem._unhandled_input` 负责放下），
+		## 空手那一下才弹暂停（原版同序：`RefreshSeedPacketFromCursor()` 在前）
+		if _hand != null and _hand.has_item():
+			return
 		accept_event()
 		_toggle_pause_menu()
+	elif event.is_action_pressed("ui_accept") and _can_pause_by_accept():
+		accept_event()
+		_toggle_pause_menu()
+
+
+## 空格 / 回车只在**正式开打**后当暂停键
+## （选卡面板的「开始战斗」还等着回车 / 空格确认；原版开场过场里这两个键归过场）
+func _can_pause_by_accept() -> bool:
+	return _flow != null and _flow.phase == BattleFlow.Phase.BATTLE
 
 
 #region 进关装配
@@ -150,7 +177,7 @@ func _setup_level() -> bool:
 	return _create_map()
 
 
-## 实例化本关地图场景（一图一个 `.tscn`，底图与草坪几何都在里面）
+## 实例化本关地图场景并摆进 `MapSlot`（装配交给战斗管理器，保证层序：地图 < HUD < 手持物）
 func _create_map() -> bool:
 	if _scene_setting.map_scene.is_empty():
 		_abort("场景 %s 没有地图场景" % String(_scene_setting.id))
@@ -163,7 +190,6 @@ func _create_map() -> bool:
 			instance.free()
 		return false
 	_map_slot.add_child(_map)
-	_map.apply(_scene_setting)
 	return true
 
 
@@ -204,9 +230,12 @@ func _create_hud() -> bool:
 
 ## 把 HUD 摆到棋盘位置（底图按原图比例居中，800x600 在 1066x600 视口里左沿是 133）
 func _place_layers() -> void:
-	if _map == null or _hud == null:
+	if _manager == null or _hud == null:
 		return
-	_hud.place_at(_map.get_battle_origin())
+	var map := _manager.get_map()
+	if map == null:
+		return
+	_hud.place_at(map.get_battle_origin())
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
@@ -249,6 +278,26 @@ func _create_hand() -> bool:
 	_hand.item_taken.connect(_on_hand_item_taken)
 	_hand.item_cleared.connect(_on_hand_item_cleared)
 	return true
+
+
+## 建「目标格子半透明幽灵」：挂进草坪层（与植物同一套 800x600 坐标），换卡 / 收起由卡的回调驱动
+##
+## 没有地图（装配失败）时没有格子可算，直接不建。
+func _create_placement_preview() -> void:
+	if _manager == null or _manager.get_map() == null:
+		return
+	_placement_preview = PlantPlacementPreview.new()
+	_placement_preview.name = "PlantPlacementPreview"
+	_manager.get_battlefield().add_child(_placement_preview)
+	if not _placement_preview.setup(_manager):
+		_placement_preview.queue_free()
+		_placement_preview = null
+
+
+## 收起目标格子幽灵（放下卡 / 换铲子 / 种下之后）
+func _clear_placement_preview() -> void:
+	if _placement_preview != null:
+		_placement_preview.clear()
 
 
 ## 跑关卡流程（后台协程；`run_flow()` 自己 await 每一步，不阻塞 _ready）
@@ -359,7 +408,7 @@ func _on_all_waves_spawned() -> void:
 	_show_notice("最后一波已出现\n清光场上僵尸即通关", 0.0)
 
 
-## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（右键 / ESC 放下）
+## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（ESC 放下；右键不响应）
 func _on_packet_selected(index: int, card: CardDef) -> void:
 	if card == null:
 		return
@@ -369,20 +418,21 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 	item.setup(card.id, card.display_name, _on_hand_place_plant)
 	item.payload = index
 	item.preview_node = _make_plant_preview(card)
-	item.preview_scale = HAND_PREVIEW_SCALE
 	item.cursor_offset = HAND_PREVIEW_OFFSET
 	if _hand == null or not _hand.take(item):
 		if item.preview_node != null and is_instance_valid(item.preview_node):
 			item.preview_node.free()
 		return
-	## 动画要入树后才能播：这里补一次待机，预览才是活的
+	## 入树后把跟手那株定格在 idle 首帧：原版画的是静态缓存图，不播动画（卡面同一套口径）
 	if item.preview_node is PlantAnimator:
-		(item.preview_node as PlantAnimator).play_idle()
-	_show_notice(("已拿起：%s（%d 阳光）\n点草坪种下 · 右键放下"
+		(item.preview_node as PlantAnimator).play_static(card.thumbnail_animation)
+	if _placement_preview != null:
+		_placement_preview.show_card(index, card)
+	_show_notice(("已拿起：%s（%d 阳光）\n点草坪种下 · ESC 放下"
 		% [card.display_name, card.sun_cost]), 0.0)
 
 
-## 再点一次同一张卡 / 右键：把手持物放下（卡槽选中态由 `SeedBank` 自己清）
+## 再点一次同一张卡：把手持物放下（卡槽选中态由 `SeedBank` 自己清）
 func _on_packet_deselected() -> void:
 	if _hand != null:
 		_hand.clear()
@@ -398,11 +448,13 @@ func _on_shovel_toggled(held: bool) -> void:
 	if held:
 		if _seed_bank != null:
 			_seed_bank.clear_selection()
+		## 手上要是还拿着植物卡，换手不经过 `item_cleared`，幽灵得自己收
+		_clear_placement_preview()
 		if _hand != null:
 			var item := HeldItem.new()
 			item.setup(&"shovel", "铲子", _on_hand_dig)
 			_hand.take(item)
-		_show_notice("铲子拿起来了\n点植物铲除 · 右键放回", 0.0)
+		_show_notice("铲子拿起来了\n点植物铲除 · ESC 放回", 0.0)
 	else:
 		if _hand != null and _hand.get_item() != null and _hand.get_item().id == &"shovel":
 			_hand.clear()
@@ -419,7 +471,9 @@ func _on_start_pressed() -> void:
 
 
 #region 手持物
-## 植物卡的跟手预览：建一个只播待机的植物动画实例（拿在手上时才建）
+## 植物卡的跟手预览：建一个只定格待机的植物动画实例（拿在手上时才建）
+##
+## 只有外观，不参与战斗；姿势由拿起来之后补的 `play_static()` 定在 idle 首帧。
 func _make_plant_preview(card: CardDef) -> CanvasItem:
 	if card.plant_id == &"":
 		return null
@@ -433,9 +487,12 @@ func _make_plant_preview(card: CardDef) -> CanvasItem:
 ##
 ## 返回 true = 这次点击把卡用掉了（手持系统自动放下）；点在场外 / 不能种时返回 false 继续拿着。
 func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
-	if _manager == null or _map == null or item == null:
+	if _manager == null or item == null:
 		return false
-	var cell := _map.get_cell_at(at)
+	var map := _manager.get_map()
+	if map == null:
+		return false
+	var cell := map.get_cell_at(at)
 	if cell.x < 0:
 		return false
 	var index := int(item.payload)
@@ -448,9 +505,12 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 
 ## 手持铲子点草坪：这一格有植物就拔掉（铲子一次一株，用完自动放下）
 func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
-	if _manager == null or _map == null:
+	if _manager == null:
 		return false
-	var cell := _map.get_cell_at(at)
+	var map := _manager.get_map()
+	if map == null:
+		return false
+	var cell := map.get_cell_at(at)
 	if cell.x < 0:
 		return false
 	var plant := _manager.get_plant_at(cell.y, cell.x)
@@ -467,7 +527,7 @@ func _on_hand_item_taken(item: HeldItem) -> void:
 	Log.info("战斗场景：拿起手持物 %s（%s）" % [item.display_name, String(item.id)])
 
 
-## 放下手持物：卡槽 / 铲子 / HUD 提示跟着收回
+## 放下手持物：卡槽 / 铲子 / 目标格子幽灵 / HUD 提示跟着收回
 func _on_hand_item_cleared(previous: HeldItem) -> void:
 	if previous == null:
 		return
@@ -476,6 +536,7 @@ func _on_hand_item_cleared(previous: HeldItem) -> void:
 			_hud.clear_shovel()
 	elif _seed_bank != null:
 		_seed_bank.clear_selection()
+	_clear_placement_preview()
 	if _hud != null:
 		_hud.clear_notice()
 #endregion

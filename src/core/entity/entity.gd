@@ -19,6 +19,7 @@ extends Node2D
 ## 场景结构约定（子类 `setup()` 之后）：
 ##   Entity
 ##     ├─ HealthComponent（血量）
+##     ├─ Shadow（`ShadowSprite`，原版 DrawShadow；子弹这类没有）
 ##     └─ Animator（ReanimAnimator：内部再挂 R2GA 生成的 `Body`）
 ##
 ## 装配流程：`XxxRegistry.create_xxx()` → `setup(def)` → `add_child()` → `_ready()` 领 `entity_id`。
@@ -53,6 +54,11 @@ var faction: Faction = Faction.NONE
 var animator: ReanimAnimator = null
 ## 血量组件（状态本体），由 `_setup_entity()` 建好
 var health: HealthComponent = null
+## 影子（原版 `Plant::DrawShadow` / `Zombie::DrawShadow`）；`_shadow_profile()` 返回 null 时为 null
+var shadow: ShadowSprite = null
+
+## 本场是否夜晚（影子贴图用）；宿主建好实体后调 `set_shadow_night()`
+var _shadow_night := false
 
 ## 死亡流程是否已经开始（`die()` 只放行一次）
 var _death_started := false
@@ -113,8 +119,38 @@ func _native_facing() -> int:
 
 ## 按原画朝向决定要不要镜像（朝向与原画一致时不翻）
 func _apply_facing() -> void:
+	var mirrored := facing != _native_facing()
 	if animator != null:
-		animator.set_facing_left(facing != _native_facing())
+		animator.set_facing_left(mirrored)
+	if shadow != null:
+		## 影子不挂在 Body 下，镜像得跟着走一遍（植物被魅惑 / 僵尸掉头）
+		shadow.set_mirrored(mirrored)
+#endregion
+
+
+#region 影子
+## 子类覆盖：影子参数；null = 这个实体不画影子（子弹 / 展示物）
+func _shadow_profile() -> ShadowProfile:
+	return null
+
+
+## 夜晚场景换夜影（原版 `StageIsNight()` → `IMAGE_PLANTSHADOW2`）；建好实体后、入树前调
+func set_shadow_night(night: bool) -> void:
+	_shadow_night = night
+	if shadow != null:
+		shadow.set_night(night)
+
+
+## 建影子并排在动画之前：原版先画影子再画身体，同层兄弟按子节点顺序绘制
+func _setup_shadow() -> void:
+	var profile := _shadow_profile()
+	if profile == null or not profile.visible:
+		return
+	shadow = ShadowSprite.new()
+	shadow.name = "Shadow"
+	add_child(shadow)
+	shadow.apply(profile)
+	shadow.set_night(_shadow_night)
 #endregion
 
 
@@ -261,6 +297,8 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 	add_child(health)
 	health.setup(max_health)
 	health.died.connect(_on_health_died)
+	## 影子先建：它要排在 Animator 之前，才会画在身体下面
+	_setup_shadow()
 	var created := _create_animator()
 	if created == null:
 		if _requires_animator():

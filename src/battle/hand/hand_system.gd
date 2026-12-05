@@ -6,18 +6,21 @@ extends Control
 ##   1. `take(item)` 把手持物拿到鼠标上；同一时间只拿一件，换手直接覆盖；
 ##   2. 手持物不为空时，左键点击触发它自己的回调（`HeldItem.callback`）；
 ##      回调返回 `true` 自动放下，返回 `false` 继续拿着；
-##   3. 右键 / ESC 主动放下；`item_taken` / `item_cleared` / `item_triggered` 给表现层订阅。
+##   3. ESC 主动放下；右键不响应（原版 `Board` 只处理左键，右键在草坪上没有任何效果）；
+##      `item_taken` / `item_cleared` / `item_triggered` 给表现层订阅。
 ##
 ## 输入走 `_unhandled_input`：点 HUD 按钮（卡槽 / 铲子 / 菜单）时事件已被按钮吃掉，
 ## 不会误触；只有点在草坪这类没人消费的地方才触发。全屏面板（`Overlay`）打开时
 ## 它把点击吃掉，手持物自然也不响应（宿主另可调 `set_click_enabled()` 再收一道）。
+## **宿主根 Control 必须是 `MOUSE_FILTER_IGNORE`**：铺满屏的 `STOP` 控件会把草坪上的
+## 点击全部吃掉，`_unhandled_input` 就再也收不到了（`battle_screen.tscn` 根节点因此是 IGNORE）。
 ##
 ## 边界：只认 [HeldItem] 里的回调，不认识任何具体道具 / 植物，也不碰 SeedBank / BattleManager；
 ## 想拿植物卡就由宿主建 `HeldItem` 并在回调里种。
 
 ## 拿起一件手持物（换手时旧的那件静默丢掉，不发 `item_cleared`）
 signal item_taken(item: HeldItem)
-## 放下（右键 / ESC / 触发返回 true / 换手不触发）
+## 放下（ESC / 触发返回 true / 换手不触发）
 signal item_cleared(previous: HeldItem)
 ## 点击触发了一次回调（不管回调返回什么都会发；`at` 是点击位置）
 signal item_triggered(item: HeldItem, at: Vector2)
@@ -78,7 +81,7 @@ func get_item() -> HeldItem:
 	return _item
 
 
-## 关掉 / 打开手持物的输入（左键触发、右键 / ESC 放下；全屏面板期间宿主调 false）
+## 关掉 / 打开手持物的输入（左键触发、ESC 放下；全屏面板期间宿主调 false）
 func set_click_enabled(value: bool) -> void:
 	_click_enabled = value
 #endregion
@@ -96,10 +99,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button == null or not button.pressed:
 		return
-	if button.button_index == MOUSE_BUTTON_RIGHT:
-		clear()
-		accept_event()
-		return
+	## 只有左键算「用一次」；右键在原版里对草坪没有任何效果，这里也不接
 	if button.button_index != MOUSE_BUTTON_LEFT:
 		return
 	accept_event()

@@ -33,8 +33,8 @@ var preview_texture_path: String = ""
 var preview_scale: float = 1.0
 ## 预览相对鼠标的偏移（单位与画布坐标一致）
 var cursor_offset: Vector2 = Vector2.ZERO
-## 预览染色（默认半透明，免得挡住要点的格子）
-var preview_tint: Color = Color(1.0, 1.0, 1.0, 0.75)
+## 预览染色（默认原色不透明：原版跟手的那株就是原色，半透明的是格子上的幽灵）
+var preview_tint: Color = Color.WHITE
 
 
 ## 装配：id + 显示名 + 点击回调；返回自己方便链式写

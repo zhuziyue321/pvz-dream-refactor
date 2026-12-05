@@ -3,8 +3,10 @@ extends Node
 ## 一场战斗的管理器：**每进一次关 new 一个**（由 `battle_screen` 建、挂在它下面，退出即随场景销毁）。
 ##
 ## 它把「这一场战斗」的状态收在一处，表现层与模组只订阅事件、不自己存一份：
-##   · 地图：按场景数据的 `map_scene` 实例化 `BattleMap`（底图 + 草坪几何），
-##     植物 / 僵尸挂在它的 `Lawn` 下（坐标一律用原版 800x600 口径）；
+##   · 地图：接管宿主摆好的那张 `BattleMap`（一图一个场景），用本关场景数据
+##     `activate()` 它 —— 几何 / 每格地形 / 昼夜 / 泳池 / 雾都归 `BattleMap` 一个脚本；
+##     本类只问几何（`get_rows()` / `get_cell_at()` / `get_plant_anchor()`…）；
+##     植物 / 僵尸挂在地图的 `Lawn` 下（坐标一律用原版 800x600 口径）；
 ##   · 战斗段：持有一份 `BattleFlow`（波次 / 倒计时 / 胜负），由宿主把器件接出去；
 ##   · 卡槽：持有一份 `SeedBank`（阳光 / 冷却 / 拿起），**每帧在这里推进冷却**；
 ##   · 实体：植物按格子、僵尸按行登记，死亡 / 移除后从表里摘掉。
@@ -57,7 +59,7 @@ var round_index: int = 1
 var flow: BattleFlow = null
 ## 出战卡槽的逻辑状态（阳光 / 冷却 / 拿起）
 var seed_bank: SeedBank = null
-## 本关地图（没登记 `map_scene` 时为 null，只铺底图）
+## 本关地图（装配失败时为 null，只铺底图）
 var map: BattleMap = null
 ## 实体父节点（地图的 `Lawn`；没有地图时退回本节点）
 var battlefield: Node = null
@@ -85,8 +87,10 @@ var _closing := false
 ##
 ## 三个可选参数留给宿主注入已经装配好的那几件（宿主先建好再交接）；
 ## 传 null 时本类自己造：流程按 `level.flow_id` 建、卡槽按关卡卡组建、
-## 地图按 [member BattleSceneSetting.map_scene] 实例化（留空 = 没有草坪层）。
-## 无论哪种来源，装配后的引用都归这里，宿主与表现层只通过本类取用。
+## 地图按 `scene.map_scene` 实例化（一图一个场景）。
+## 无论哪种来源，**地图都经由 `BattleMap.activate()` 激活**：底图 / 几何 / 每格地形 /
+## 泳池 / 雾都在那一个脚本里，本类不重复算；装配后的引用都归这里，
+## 宿主与表现层只通过本类取用。
 func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 		round: int = 1, regs: ModRegistries = null,
 		flow_instance: BattleFlow = null, seed_bank_instance: SeedBank = null,
@@ -124,9 +128,8 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	else:
 		_create_map()
 	set_process(true)
-	Log.info("战斗管理器：就绪（%s / 场景 %s / 地图 %s）"
-		% [String(level.level_id), String(scene.id) if scene != null else "?",
-		String(scene.map_scene) if scene != null and not scene.map_scene.is_empty() else "无"])
+	Log.info("战斗管理器：就绪（%s / 场景 %s / 地图 %d 行）"
+		% [String(level.level_id), String(scene.id) if scene != null else "?", get_row_count()])
 	return true
 
 
@@ -156,7 +159,7 @@ func get_seed_bank() -> SeedBank:
 	return seed_bank
 
 
-## 本关地图；没有登记地图时为 null
+## 本关地图；没有地图场景时为 null
 func get_map() -> BattleMap:
 	return map
 
@@ -169,6 +172,13 @@ func has_map() -> bool:
 ## 实体父节点（植物 / 僵尸实际挂的地方）
 func get_battlefield() -> Node:
 	return battlefield if battlefield != null else self
+
+
+## 本场是不是夜晚（原版 `Board::StageIsNight()`）：影子贴图读它
+func is_night_stage() -> bool:
+	if map != null:
+		return map.is_night()
+	return scene != null and scene.is_night()
 
 
 ## 本关行数（地图优先，退回场景数据的逐行地形）
@@ -260,7 +270,8 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 
 ## 种下一张卡：成功返回植物实体（已入树、已扣阳光、已进冷却），失败返回 null
 ##
-## 落位：地图的格子中心；没有地图时保持原点（等草坪层接入）。
+## 落位：`BattleMap.get_plant_anchor()`（原版格子左上，与目标格子幽灵同一个点）；
+## 没有地图时保持原点。
 func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	var reason := get_place_reject_reason(card_index, lane, col)
 	if not reason.is_empty():
@@ -272,12 +283,14 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	var plant := PlantRegistry.create_plant(registries, card.plant_id)
 	if plant == null:
 		return null
+	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
+	plant.set_shadow_night(is_night_stage())
 	if not seed_bank.try_use(card_index):
 		plant.free()
 		return null
 	plant.set_cell(lane, col)
 	if map != null:
-		plant.position = map.get_cell_center(col, lane)
+		plant.position = map.get_plant_anchor(col, lane)
 	get_battlefield().add_child(plant)
 	_plants.append(plant)
 	_plant_cells[cell_key(lane, col)] = plant
@@ -307,6 +320,8 @@ func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
 	var zombie := ZombieRegistry.create_zombie(registries, zombie_id)
 	if zombie == null:
 		return null
+	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
+	zombie.set_shadow_night(is_night_stage())
 	zombie.set_cell(lane)
 	zombie.position = get_zombie_spawn_position(lane)
 	get_battlefield().add_child(zombie)
@@ -365,19 +380,25 @@ func _create_map() -> void:
 		return
 	map.name = "Map"
 	add_child(map)
-	map.apply(scene)
-	battlefield = map.lawn
+	_attach_map(map)
 
 
-## 接管宿主已经摆好的地图（不重复实例化、不改它的父节点）
+## 接管宿主已经摆好的地图（不重复实例化、不改它的父节点），并调它自己的 `activate()`
+##
+## 地图逻辑（几何 / 每格地形 / 昼夜 / 泳池 / 雾）全在 `BattleMap` 一个脚本里；
+## 本类只管「把场景数据交给它」，然后问它要 `Lawn` 层。宿主只负责把地图实例
+## 摆进 `MapSlot`（层序：地图 < HUD < 手持物）。
 func _attach_map(map_instance: BattleMap) -> void:
 	map = map_instance
 	if map == null:
 		return
-	if map.lawn == null:
-		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在管理器下")
-		return
-	battlefield = map.lawn
+	if not map.activate(scene):
+		Log.warn("BattleManager：地图没有装配（场景 %s）"
+			% (String(scene.id) if scene != null else "?"))
+	battlefield = map.get_lawn()
+	if battlefield == null:
+		battlefield = map
+		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在地图节点下")
 #endregion
 
 
