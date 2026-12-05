@@ -41,13 +41,11 @@ mouse_filter = 2
 texture = ExtResource("3_bg")
 
 [node name="Title" type="Label" parent="Stage"]
-offset_top = 42.0
+offset_top = 41.0
 offset_right = 800.0
-offset_bottom = 76.0
+offset_bottom = 75.0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.862745, 0.862745, 0.862745, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 4
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 28
 horizontal_alignment = 1
@@ -63,14 +61,12 @@ mouse_filter = 2
 texture = ExtResource("4_trophy")
 
 [node name="TrophyLabel" type="Label" parent="Stage"]
-offset_left = 690.0
-offset_top = 58.0
-offset_right = 790.0
-offset_bottom = 82.0
+offset_left = 689.0
+offset_top = 59.0
+offset_right = 789.0
+offset_bottom = 87.0
 mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.941176, 0, 1)
-theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.1, 1)
-theme_override_constants/outline_size = 3
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 15
 horizontal_alignment = 1
@@ -85,20 +81,23 @@ offset_bottom = 567.0
 mouse_filter = 2
 
 [node name="Cards" type="Control" parent="Stage/View"]
-offset_right = 771.0
-offset_bottom = 476.0
+offset_left = -14.0
+offset_top = -91.0
+offset_right = 757.0
+offset_bottom = 385.0
 mouse_filter = 2
 
 [node name="Hint" type="Label" parent="Stage"]
-offset_top = 500.0
+offset_left = 130.0
+offset_top = 568.0
 offset_right = 800.0
-offset_bottom = 528.0
+offset_bottom = 594.0
 mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.941176, 0, 1)
 theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.1, 1)
 theme_override_constants/outline_size = 3
 theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 15
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -121,6 +120,6 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(0.164706, 0.164706, 0.352941, 1)
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 12
-text = "返回主菜单"
+text = "返回菜单"
 horizontal_alignment = 1
 vertical_alignment = 1

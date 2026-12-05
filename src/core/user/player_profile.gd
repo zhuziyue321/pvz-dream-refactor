@@ -34,6 +34,13 @@ var has_unlocked_survival_mode := false
 ## 选关界面的通关记录：`{ "关卡下标": 最高记录 }`，键存字符串（JSON 的键只能是字符串）。
 ## 原版是 `mChallengeRecords[NUM_GAME_MODES]`，>=1 表示通关过；生存 / 无尽模式里存的是最高波数。
 var challenge_records: Dictionary = {}
+## 「刚解锁了新关卡」标记（原版 `mHasNewMiniGame / mHasNewScaryPotter / mHasNewIZombie / mHasNewSurvival`）：
+## 关卡首次通关时置位，选关界面进页读一次、清掉，用来播「锁头抖动 → 开锁」动画。
+## 关卡结算还没移植，现阶段只能手改 `users.json` 验证。
+var has_new_minigame := false
+var has_new_scary_potter := false
+var has_new_izombie := false
+var has_new_survival := false
 ## 成就墙的达成标记：下标 = 原版 `AchievementId`，长度不足时按未达成算
 var earned_achievements: Array = []
 ## 创造模式（调试用，原版没有这个开关）：打开后所有解锁判断直接放行，用来跳进度测内容。
@@ -53,6 +60,10 @@ func to_dict() -> Dictionary:
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
 		"has_unlocked_survival_mode": has_unlocked_survival_mode,
 		"challenge_records": challenge_records.duplicate(),
+		"has_new_minigame": has_new_minigame,
+		"has_new_scary_potter": has_new_scary_potter,
+		"has_new_izombie": has_new_izombie,
+		"has_new_survival": has_new_survival,
 		"earned_achievements": earned_achievements.duplicate(),
 		"creator_mode": creator_mode,
 	}
@@ -70,6 +81,10 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
 	profile.has_unlocked_survival_mode = bool(data.get("has_unlocked_survival_mode", false))
 	profile.challenge_records = _read_records(data.get("challenge_records", {}))
+	profile.has_new_minigame = bool(data.get("has_new_minigame", false))
+	profile.has_new_scary_potter = bool(data.get("has_new_scary_potter", false))
+	profile.has_new_izombie = bool(data.get("has_new_izombie", false))
+	profile.has_new_survival = bool(data.get("has_new_survival", false))
 	profile.earned_achievements = _read_achievements(data.get("earned_achievements", []))
 	profile.creator_mode = bool(data.get("creator_mode", false))
 	return profile
