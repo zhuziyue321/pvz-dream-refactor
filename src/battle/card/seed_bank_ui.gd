@@ -71,6 +71,11 @@ func setup(seed_bank: SeedBank) -> void:
 	_refresh()
 
 
+## 选卡界面打开时：卡片由选卡界面自己画在卡槽位置上，这里先藏起来（底板 / 阳光数仍显示）
+func set_packets_visible(value: bool) -> void:
+	_packet_layer.visible = value
+
+
 ## 每帧只刷新显示：冷却由 `BattleManager` 统一推进（卡槽状态只有一个推进口）
 func _process(_delta: float) -> void:
 	if bank == null:

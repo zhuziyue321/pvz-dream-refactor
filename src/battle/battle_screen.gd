@@ -31,6 +31,8 @@ const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
 const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
 ## 图鉴场景（战斗暂停菜单里当覆盖层叠，原版是 `AlmanacDialog` 模态子对话框）
 const ALMANAC_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
+## 选卡界面场景（原版 `SeedChooserScreen`，流程走到 `choose_card()` 时叠在 Overlay 上）
+const CHOOSER_SCENE := "res://src/battle/card/seed_chooser_screen.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 「一大群僵尸即将来袭」提前多久出现（秒）：原版旗帜波前 750 tick
@@ -109,6 +111,10 @@ var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
 ## 暂停菜单里打开的图鉴覆盖层（原版 `AlmanacDialog` 的模态子对话框）
 var _almanac: Control = null
+## 图鉴关掉之后要不要把暂停菜单亮回来（从暂停菜单进 = 要；从选卡界面进 = 不要）
+var _almanac_returns_to_pause := false
+## 本场选卡界面（`choose_card()` 期间存在，确认后销毁）
+var _chooser: SeedChooserScreen = null
 ## 教程提示条 + 箭头（1-1 首次游玩时由流程事件逐句驱动）
 var _tutorial_advice: TutorialAdvice = null
 ## 「准备…安放…植物」三张字卡容器
@@ -148,6 +154,10 @@ func _ready() -> void:
 	_create_seed_bank()
 	if not _create_hud():
 		return
+	## 要选卡的关卡：从进关起卡槽卡片与铲子先不画（原版过场里卡槽是空的，选完才落卡）；
+	## 续玩快照会跳过选卡，卡组直接用存档里那份，不能再藏
+	if _level_def != null and _level_def.can_choose_cards and not has_resume_snapshot():
+		_hud.set_chooser_mode(true)
 	if not _create_flow():
 		return
 	if not _create_manager():
@@ -191,6 +201,9 @@ func _process(delta: float) -> void:
 ## 用 `_input` 而不是 `_unhandled_input`：面板里的按钮会持有焦点，空格会被 GUI 先当成
 ## 「按下当前焦点按钮」吃掉，导致「空格呼出 / 恢复」时好时坏（`../Dream` 同款处理）。
 func _input(event: InputEvent) -> void:
+	## 图鉴覆盖层开着时 ESC 归它（它自己收起来），别再叠一层暂停菜单
+	if _almanac != null:
+		return
 	if event.is_action_pressed("ui_cancel"):
 		## 手上还拿着卡 / 铲子时 ESC 先归手持物（`HandSystem._unhandled_input` 负责放下），
 		## 空手那一下才弹暂停（原版同序：`RefreshSeedPacketFromCursor()` 在前）
@@ -296,6 +309,7 @@ func _place_layers() -> void:
 		_sun_layer.size = BattleMap.BOARD_SIZE
 	if _hud != null:
 		_hud.place_at(origin)
+	_position_chooser(origin)
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
@@ -321,6 +335,7 @@ func _create_manager() -> bool:
 			ModLoader.registries, _flow, _seed_bank, _map):
 		_abort("战斗管理器初始化失败")
 		return false
+	_manager.battle_started.connect(_on_battle_started)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准
@@ -492,19 +507,111 @@ func _clear_zombie_preview() -> void:
 	_zombie_preview = null
 
 
-## 选卡：原版 `SeedChooserScreen` 未移植，卡槽已按解锁进度填好，直接放行流程
+## 选卡：弹原版 `SeedChooserScreen`，等玩家把卡槽填满后确认（`Let's Rock!`）
 ##
-## 对齐 Dream `choose_card_finish()`：放行前先把镜头移回草坪、收掉预览僵尸，
-## 这样下一拍的开战演出不会还在右侧马路上。
+## 选完把卡组重填进 `SeedBank`（冷却从这里重新起算，与原版 `CloseSeedChooser()` 同口径），
+## 再对齐 Dream `choose_card_finish()`：镜头移回草坪、收掉预览僵尸，这样下一拍的开战演出
+## 不会还在右侧马路上。
 func begin_choose_card() -> void:
 	if _leaving:
 		return
-	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {})
+	var chosen: Array = await _run_seed_chooser()
+	if _leaving:
+		return
+	if chosen.is_empty():
+		Log.warn("战斗场景：选卡没有结果，沿用按解锁进度自动填好的卡组")
+		if _hud != null:
+			_hud.set_chooser_mode(false)
+	else:
+		_apply_chosen_cards(chosen)
+	var card_ids: Array[StringName] = []
+	for card: Variant in chosen:
+		if card is CardDef:
+			card_ids.append((card as CardDef).id)
+	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {
+		"count": card_ids.size(),
+		"card_ids": card_ids,
+	})
 	## 保留一帧的事件边界，避免后续演出与展示僵尸挤在同一帧
 	await get_tree().process_frame
 	if _leaving:
 		return
 	await play_camera_back()
+
+
+## 弹选卡界面并等确认；返回按卡槽顺序排好的卡（空数组 = 没选出东西 / 界面起不来）
+func _run_seed_chooser() -> Array:
+	if _level_def == null:
+		return []
+	var candidates := _level_def.get_chooser_cards(ModLoader.registries)
+	if candidates.is_empty():
+		Log.warn("战斗场景：没有可选的卡，跳过选卡界面")
+		return []
+	var instance := AssetRegistry.instantiate(CHOOSER_SCENE)
+	_chooser = instance as SeedChooserScreen
+	if _chooser == null:
+		Log.error("战斗场景：选卡界面实例化失败（%s）" % CHOOSER_SCENE)
+		if instance != null:
+			instance.free()
+		return []
+	_overlay.add_child(_chooser)
+	## 排到 Overlay 最底层：暂停菜单 / 图鉴 / 结算是后加的兄弟节点，要盖在选卡界面之上
+	_overlay.move_child(_chooser, 0)
+	_position_chooser()
+	var slots := mini(maxi(_level_def.card_slot_count, 1), candidates.size())
+	if not _chooser.setup(candidates, slots,
+			_level_def.get_preselected_cards(ModLoader.registries)):
+		_chooser.queue_free()
+		_chooser = null
+		return []
+	_chooser.menu_requested.connect(_open_pause_menu)
+	_chooser.almanac_requested.connect(_open_chooser_almanac)
+	if _hud != null:
+		_hud.set_chooser_mode(true)
+	_set_modal(true)
+	var chosen: Array = await _chooser.confirmed
+	if _chooser != null and is_instance_valid(_chooser):
+		await _chooser.play_close()
+		_chooser.queue_free()
+		_chooser = null
+	if _hud != null:
+		_hud.set_chooser_mode(false)
+	_set_modal(false)
+	return chosen
+
+
+## 把玩家选出的卡组写回 `SeedBank` 并重建 HUD 卡槽栏
+##
+## 阳光沿用当前余额（选卡期间天降阳光 / 植物产阳光都不会走，与开打前一致）。
+func _apply_chosen_cards(chosen: Array) -> void:
+	if _seed_bank == null:
+		Log.warn("战斗场景：卡槽不可用，选卡结果没有写回")
+		return
+	var cards: Array[CardDef] = []
+	for card: Variant in chosen:
+		if card is CardDef:
+			cards.append(card as CardDef)
+	if cards.is_empty():
+		return
+	var sun := _seed_bank.sun
+	if not _seed_bank.setup(cards, sun):
+		Log.error("战斗场景：选卡结果写回卡槽失败")
+		return
+	if _hud != null:
+		_hud.setup(_seed_bank)
+	Log.info("战斗场景：选卡完成（%d 张：%s）"
+		% [cards.size(), ", ".join(cards.map(func(c: CardDef) -> String: return String(c.id)))])
+
+
+## 选卡界面摆到棋盘原点（800x600 坐标；16:9 下是 (133,0)）
+func _position_chooser(origin: Vector2 = Vector2(-1.0, -1.0)) -> void:
+	if _chooser == null or not is_instance_valid(_chooser):
+		return
+	if origin.x < 0.0:
+		if _manager == null or _manager.get_map() == null:
+			return
+		origin = _manager.get_map().get_battle_origin()
+	_chooser.position = origin
 
 
 ## 本关是否已经失败（结算事件据此跳过胜利收尾）
@@ -550,6 +657,15 @@ func _ensure_resume_snapshot() -> void:
 
 
 #region 流程回调
+## 开打：正式战斗段开始后放开草坪操作
+##
+## 1-1 的教程排在开战之前，已经自己 `allow_operation()` 过，这里再调是幂等的；
+## 其余关卡没有教程步骤，靠这一拍把卡槽 / 铲子 / 种植打开（原版过场结束后即可操作）。
+func _on_battle_started() -> void:
+	if not _operation_allowed:
+		set_operation_allowed(true)
+
+
 ## 发波：先更新进度条与「最后一波」大字图片，再让关卡脚本跑本关的波次钩子。
 ##
 ## 出怪由 `ZombieSpawner` 订阅同一个信号放（它的连接排在本方法之后），
@@ -997,6 +1113,15 @@ func _on_pause_closed() -> void:
 
 ## 暂停菜单的「查看图鉴」：原版是模态子对话框，这里把图鉴场景当覆盖层叠在暂停菜单上
 func _open_almanac() -> void:
+	_open_almanac_overlay(true)
+
+
+## 选卡界面的「图鉴」按钮：关掉之后回到选卡界面（没有暂停菜单要还原）
+func _open_chooser_almanac() -> void:
+	_open_almanac_overlay(false)
+
+
+func _open_almanac_overlay(return_to_pause: bool) -> void:
 	if _almanac != null or _leaving:
 		return
 	var instance := AssetRegistry.instantiate(ALMANAC_SCENE)
@@ -1006,11 +1131,13 @@ func _open_almanac() -> void:
 		if instance != null:
 			instance.free()
 		return
+	_almanac_returns_to_pause = return_to_pause
 	_almanac.set("overlay_mode", true)
 	## 暂停中也要能点：跟着暂停菜单一起 ALWAYS
 	_almanac.process_mode = Node.PROCESS_MODE_ALWAYS
 	_almanac.tree_exited.connect(_on_almanac_closed)
-	_pause_dialog.visible = false
+	if return_to_pause:
+		_pause_dialog.visible = false
 	_overlay.add_child(_almanac)
 
 
@@ -1018,7 +1145,8 @@ func _on_almanac_closed() -> void:
 	_almanac = null
 	if _leaving or _result_panel.visible:
 		return
-	_pause_dialog.visible = true
+	if _almanac_returns_to_pause:
+		_pause_dialog.visible = true
 #endregion
 
 

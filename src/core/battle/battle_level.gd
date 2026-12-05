@@ -126,9 +126,11 @@ func get_unlocked_plant_count() -> int:
 	return clampi(count, 1, total)
 
 
-## 本关的卡槽卡组：`starting_cards` 优先，否则取解锁进度前 [member card_slot_count] 张
+## 本关的卡槽卡组（**不经过选卡界面**时的默认值）：`starting_cards` 优先，
+## 否则取解锁进度前 [member card_slot_count] 张。
 ##
-## 没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），所以直接按解锁顺序填满卡槽；
+## 需要选卡的关卡在 `choose_card()` 之后会用玩家选出的卡重填 `SeedBank`；
+## 不能选卡的关卡（`can_choose_cards = false`）直接用这份默认卡组。
 ## 关卡脚本要固定卡组就写 `starting_cards = [&"pvz:peashooter", ...]`。
 func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 	var cards: Array[CardDef] = []
@@ -143,6 +145,24 @@ func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 		return cards
 	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
 		clampi(card_slot_count, 1, 10))
+
+
+## 选卡界面的候选池：固定卡组 = `starting_cards`（只让玩家在这几张里调整），
+## 否则 = 全部已解锁植物（原版 `GetSeedsAvailable()` 的口径，顺序 = 登记顺序）。
+func get_chooser_cards(registries: ModRegistries) -> Array[CardDef]:
+	if not starting_cards.is_empty():
+		return get_starting_cards(registries)
+	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
+		CardRegistry.get_data_count())
+
+
+## 打开选卡界面时预先放进卡槽的卡：只有固定卡组关卡会预填，其余从空槽开始选
+## （原版只有重打已通关的关卡才由疯狂戴夫预选，见 `CrazyDavePickSeeds()`）。
+func get_preselected_cards(registries: ModRegistries) -> Array[CardDef]:
+	var cards: Array[CardDef] = []
+	if starting_cards.is_empty():
+		return cards
+	return get_starting_cards(registries)
 #endregion
 
 

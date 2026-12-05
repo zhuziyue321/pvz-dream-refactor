@@ -91,7 +91,10 @@ var _animator: PlantAnimator = null
 
 
 ## 装配一张卡：底板帧、价格、卡面
-func setup(packet_index: int, def: CardDef) -> bool:
+##
+## [param defer_thumbnail] = true 时先不建卡面植物（选卡界面一次开几十张卡，
+## 只给真正落在可视区里的那些建），之后由 [method ensure_thumbnail] 补上。
+func setup(packet_index: int, def: CardDef, defer_thumbnail: bool = false) -> bool:
 	index = packet_index
 	card = def
 	if def == null:
@@ -99,8 +102,26 @@ func setup(packet_index: int, def: CardDef) -> bool:
 		return false
 	_background.texture = _make_packet_texture(def.get_packet_style())
 	_cost_label.text = str(def.sun_cost)
-	_spawn_thumbnail(def)
+	if not defer_thumbnail:
+		_spawn_thumbnail(def)
 	return true
+
+
+## 补建卡面植物（延迟装配用；已经建过就什么也不做）
+func ensure_thumbnail() -> void:
+	if card == null or (_animator != null and is_instance_valid(_animator)):
+		return
+	_spawn_thumbnail(card)
+
+
+## 选卡界面用：静态展示，不显示冷却遮罩 / 阳光不足压暗（选卡时还没有阳光账本）
+##
+## 卡槽栏的卡每帧走 [method refresh]；选卡界面的卡只调一次本方法，之后不再刷新。
+func set_chooser_mode() -> void:
+	_cooldown_mask.visible = false
+	modulate = Color.WHITE
+	_cost_label.modulate = Color.WHITE
+	self_modulate = Color.WHITE
 
 
 ## 底板贴图：普通卡返回 2 倍图（`TextureRect` 会把它拉到 50x70，等于原版 0.5 缩放）；

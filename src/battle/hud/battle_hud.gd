@@ -171,7 +171,15 @@ func _ready() -> void:
 
 #region 装配
 ## 建卡槽栏并把卡槽宽度告诉铲子（铲子位置 = 456 + 卡槽延长宽）
+##
+## 选卡完成后会用玩家选出的卡组重调一次（`SeedBank` 换内容），所以旧的卡槽栏要先摘掉，
+## 不能叠加两份。
 func setup(bank: SeedBank) -> bool:
+	if _seed_bank_ui != null:
+		if is_instance_valid(_seed_bank_ui):
+			_seed_bank_slot.remove_child(_seed_bank_ui)
+			_seed_bank_ui.queue_free()
+		_seed_bank_ui = null
 	_bank = bank
 	var count := bank.get_count() if bank != null else 0
 	if bank != null and count > 0:
@@ -190,8 +198,17 @@ func setup(bank: SeedBank) -> bool:
 			func(index: int, reason: String) -> void: packet_rejected.emit(index, reason))
 	else:
 		Log.warn("战斗 HUD：本关没有可用卡片，卡槽栏只占位")
+	_shovel_button.visible = true
 	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(count)
 	return true
+
+
+## 选卡界面打开 / 关闭：卡片由选卡界面画在卡槽位置上，HUD 这边先藏卡片与铲子
+## （原版过场里 `mShowShovel = false`；底板与阳光数仍留在屏幕上）
+func set_chooser_mode(active: bool) -> void:
+	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
+		_seed_bank_ui.set_packets_visible(not active)
+	_shovel_button.visible = not active
 
 
 ## 摆到棋盘位置：HUD 内部一律用原版 800x600 坐标，这里只给底图左上角
