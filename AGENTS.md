@@ -9,7 +9,7 @@
 | -- | -- |
 | 项目 | 从 `../Dream` 移植的 Godot 版《植物大战僵尸》同人基座 |
 | 引擎 / 语言 | Godot 4.7 / GDScript（版本口径以 `project.godot` 的 `config/features` 为准） |
-| 定位 | 表现对齐原版 C++ 实现 `../stabledecompile-master`；`../Dream` 只作 GDScript 参考 |
+| 参照仓库 | 原版参照 `../stabledecompile-master`（表现基准）；Godot 实现参照 `../Dream`；`../PVZ-Godot-Dream_20261005_v1.3.0` 只用来取可能的 16:9 资源 |
 | 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 生命周期钩子 / 带命名空间的注册表 / 依赖排序均已落地） |
 | 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗）、用户系统（多用户 / 切换 / 新建 / 改名 / 删除 / 基础档） |
 | autoload | `Log` `GlobalUtils` `SoundManager` `DisplaySettings` `KeyBindings` `UserManager` `ModLoader` `SettingsPanel` |
