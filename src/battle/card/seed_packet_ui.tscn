@@ -17,6 +17,7 @@ layout_mode = 0
 offset_right = 50.0
 offset_bottom = 70.0
 mouse_filter = 2
+expand_mode = 1
 texture = ExtResource("2_seeds")
 
 [node name="PlantLayer" type="Control" parent="."]
