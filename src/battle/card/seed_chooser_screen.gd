@@ -45,8 +45,10 @@ const CARD_SIZE := Vector2(50.0, 70.0)
 ## 卡片飞行 / 卡槽内挪位时长（原版 25 tick / 15 tick）
 const FLY_TIME := 0.25
 const SHIFT_TIME := 0.15
-## 关闭时向下滑出的时长
+## 关闭时向下滑出的时长与距离（原版 `TimeSeedChoserSlideOffStart/End` 4500 → 4750 tick，
+## `CalcPosition()` 走 `CURVE_EASE_IN_OUT`；面板本体整块滑到屏幕下方外）
 const CLOSE_TIME := 0.25
+const CLOSE_OFFSET := 620.0
 ## 滚轮一格滚多少像素
 const SCROLL_STEP := 70.0
 ## 「一起摇滚！」字色（可用 = 原版黄字；不可用 = 原版 64,64,64）
@@ -67,6 +69,7 @@ enum State {
 @onready var _start_button: TextureButton = $StartButton
 @onready var _start_label: Label = $StartButton/Label
 @onready var _start_glow: TextureRect = $StartButton/Glow
+@onready var _menu_button: Control = $MenuButton
 @onready var _menu_click: Button = $MenuButton/Click
 @onready var _menu_label: Label = $MenuButton/Label
 @onready var _almanac_button: TextureButton = $AlmanacButton
@@ -127,13 +130,28 @@ func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardD
 
 
 ## 确认后滑出屏幕（宿主 await 完再销毁本节点）
+##
+## 照原版 `CutScene::AnimateBoard()` 的滑落段（4500 → 4750 tick）：**只有面板本体**往下走。
+## 菜单木牌与卡槽里的种子包在原版是换算成棋盘坐标再画的（`SeedChooserScreen::Draw()`：
+## `mMenuButton->Draw(&aBoardFrameG)`、`SEED_IN_BANK` 的卡 `aPosX -= mX - mWideScreenOffsetX`），
+## 所以它们停在原位、不跟着面板下滑 —— 跟着滑会与 HUD 上同样的木牌 / 卡槽位重叠成两份。
+## 这里用同一条曲线反向补间这两个子层，等于把它们钉在棋盘坐标上。
 func play_close() -> void:
 	_confirmed = true
 	_start_button.disabled = true
 	_start_glow.hide()
-	var tween := create_tween()
-	tween.tween_property(self, "position:y", position.y + 620.0, CLOSE_TIME)\
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_menu_click.disabled = true
+	_almanac_button.disabled = true
+	var tween := create_tween().set_parallel(true)
+	## 三条补间同一条曲线：面板往下 +620，木牌与卡槽层各自 -620，抵消成「留在棋盘坐标上」
+	tween.tween_property(self, "position:y", position.y + CLOSE_OFFSET, CLOSE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(_menu_button, "position:y",
+		_menu_button.position.y - CLOSE_OFFSET, CLOSE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(_bank_layer, "position:y",
+		_bank_layer.position.y - CLOSE_OFFSET, CLOSE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await tween.finished
 
 
