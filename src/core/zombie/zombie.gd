@@ -55,12 +55,23 @@ const HEAD_LOST_HEALTH_RATIO := 1.0 / 3.0
 const CHILL_SECONDS := 10.0
 ## 原版 `Zombie::GetZombieRect()` 的默认框（相对僵尸原点；其余僵尸类型共用这一份）
 const ZOMBIE_RECT := Rect2(36.0, 0.0, 42.0, 115.0)
-## 掉胳膊：原版 `SetupReanimForLostArm()` 的 default 分支（`Zombie_outerarm_*`）
-const LOST_ARM_PREFIXES: Array[StringName] = [
-	&"Zombie_outerarm_lower",
-	&"Zombie_outerarm_upper",
-	&"Zombie_outerarm_hand",
-]
+## 掉胳膊：原版 `SetupReanimForLostArm()` 按类型分支 —— 只藏**下臂和手**，
+## 大臂留着并把贴图换成断口（同函数 `SetImageOverride(..., IMAGE_REANIM_ZOMBIE_*_UPPER2)`）。
+## 表字段：`hidden` 要藏的前缀 / `upper` 留下的大臂 track / `upper_broken` 断口贴图 /
+## `particle` 手臂粒子出生点 track（原版 `GetTrackPosition()`）。
+const LOST_ARM_DEFAULT := {
+	"hidden": [&"Zombie_outerarm_lower", &"Zombie_outerarm_hand"],
+	"upper": &"Zombie_outerarm_upper",
+	"upper_broken": "res://pak/reanim/Zombie_outerarm_upper2.png",
+	"particle": &"Zombie_outerarm_lower",
+}
+## 撑杆跳僵尸的掉胳膊分支（节点名带 `polevaulter` 前缀）
+const LOST_ARM_POLE_VAULTER := {
+	"hidden": [&"Zombie_polevaulter_outerarm_lower", &"Zombie_outerarm_hand"],
+	"upper": &"Zombie_polevaulter_outerarm_upper",
+	"upper_broken": "res://pak/reanim/Zombie_polevaulter_outerarm_upper2.png",
+	"particle": &"Zombie_polevaulter_outerarm_lower",
+}
 ## 掉头：原版 `SetupReanimForLostHead()` 的 `anim_head` / `anim_hair` / `anim_tongue`
 const LOST_HEAD_PREFIXES: Array[StringName] = [
 	&"Anim_head",
@@ -599,12 +610,26 @@ func _update_damage_states() -> void:
 		_drop_head()
 
 
-## 掉胳膊：藏 `Zombie_outerarm_*`（原版 `SetupReanimForLostArm()` 的 default 分支），
+## 掉胳膊：藏**下臂 + 手**、大臂留着换断口贴图（原版 `SetupReanimForLostArm()`），
 ## 同时喷手臂粒子 + `limbs_pop`（原版同函数尾部 + `DropArm()` 的 `FOLEY_LIMBS_POP`）
 func _drop_arm() -> void:
 	_has_arm = false
-	_add_hidden_prefixes(LOST_ARM_PREFIXES)
-	ZombieParticles.drop_arm(self)
+	var parts := _lost_arm_parts()
+	var hidden: Array[StringName] = []
+	for prefix: StringName in parts["hidden"]:
+		hidden.append(prefix)
+	_add_hidden_prefixes(hidden)
+	## 大臂不藏，只把贴图换成断口（原版同函数的 `SetImageOverride`）
+	_apply_gear_texture(StringName(parts["upper"]), String(parts["upper_broken"]))
+	ZombieParticles.drop_arm(self, StringName(parts["particle"]))
+
+
+## 本类型的掉胳膊部件表：原版 `SetupReanimForLostArm()` 的 switch；
+## 目前只接共用 `Zombie.reanim` 的 default 分支与撑杆跳，其余特殊种等各自行为移植
+func _lost_arm_parts() -> Dictionary:
+	if definition != null and definition.is_pole_vaulter():
+		return LOST_ARM_POLE_VAULTER
+	return LOST_ARM_DEFAULT
 
 
 ## 掉头：藏 `anim_head` / `anim_hair` / `anim_tongue`（原版 `SetupReanimForLostHead()`），

@@ -157,9 +157,10 @@ static func drop_head(zombie: Zombie) -> void:
 
 
 ## 掉胳膊：喷一条手臂 + `limbs_pop`（原版 `SetupReanimForLostArm()` 尾部；
-## 泳池里的僵尸原版不喷，这里按「有没有父节点」统一处理，泳池判定等泳池行为接上再补）
-static func drop_arm(zombie: Zombie) -> void:
-	_spawn(zombie, ARM, ARM_TRACK, ARM_FALLBACK)
+## 泳池里的僵尸原版不喷，这里按「有没有父节点」统一处理，泳池判定等泳池行为接上再补）。
+## `track` 是手臂粒子出生点：default 分支取 `Zombie_outerarm_lower`，撑杆跳取自己的下臂。
+static func drop_arm(zombie: Zombie, track: StringName = ARM_TRACK) -> void:
+	_spawn(zombie, ARM, track, ARM_FALLBACK)
 
 
 ## 子弹命中僵尸的溅射 / 撞击音：具体分弹种演出交给 `BulletImpactEffect`
