@@ -10,8 +10,9 @@ extends Control
 ## 后两个在 `_ready()` 里预建成**兄弟节点**（`add_sibling()`）：本页 `visible = false` 时它们
 ## 照常显示，三页各带自己的全屏 blocker，谁显示谁挡鼠标；场景切换时随父节点一起销毁。
 ##
-## 视觉边界：照搬原版 `LawnDialog` —— `dialog_*` 9-slice 石框 + `button_*` 石按钮，
-## 节点与静态样式写在 .tscn 里，本文件只填动态内容（用户行 / 错误文本 / 选中态）。
+## 视觉边界：照搬原版 `LawnDialog` —— `dialog_*` 9-slice 石框 + `button_*` 石按钮。
+## **节点、静态样式、行背景全部在 `.tscn` 里**（行背景是 6 个 `StyleBoxFlat` 子资源，
+## 经下面的导出变量接进脚本）；本文件只做「选中用哪一套」「行文本填什么」。
 
 ## 面板关闭（用户点了取消 / 切换成功）
 signal closed
@@ -20,15 +21,20 @@ signal closed
 const DOUBLE_CLICK_INTERVAL_MSEC := 500
 const SCENE_NEW_USER := "res://src/menus/start_menu/new_user_dialog.tscn"
 const SCENE_CONFIRM_DELETE := "res://src/menus/start_menu/confirm_delete_user_dialog.tscn"
-
-## 原版列表颜色（`gUserListWidgetColors`）：底 / 选中 / 正文
-## 行是动态建的，这三色只能留在代码里；`.tscn` 里那行「建立一位新用户」用的是同一组值
-const LIST_BG := Color(0.090196, 0.094118, 0.137255, 1.0)
-const LIST_SELECTED := Color(0.078431, 0.705882, 0.058824, 1.0)
-const LIST_TEXT := Color(0.921569, 0.882353, 0.705882, 1.0)
-const ROW_HEIGHT := 24.0
 const SFX_TAP := "res://pak/sounds/tap.ogg"
 const SFX_BLEEP := "res://pak/sounds/bleep.ogg"
+
+## 列表行背景（原版 `gUserListWidgetColors`）：六套 StyleBoxFlat 在 `user_dialog.tscn` 里定义，
+## 未选中深蓝底 / 选中绿底，各带 hover / pressed 一档提亮
+@export var row_style: StyleBox
+@export var row_style_hover: StyleBox
+@export var row_style_pressed: StyleBox
+@export var row_style_selected: StyleBox
+@export var row_style_selected_hover: StyleBox
+@export var row_style_selected_pressed: StyleBox
+## 行文字色（未选中米色 / 选中白），值与 `.tscn` 里的行模板一致
+@export var row_text_color := Color(0.921569, 0.882353, 0.705882, 1.0)
+@export var row_text_color_selected := Color(1.0, 1.0, 1.0, 1.0)
 
 @onready var _title_label: Label = $Panel/Title
 @onready var _rows: VBoxContainer = $Panel/ListView/ListFrame/Scroll/Rows
@@ -312,13 +318,14 @@ func _name_less(a: String, b: String) -> bool:
 	return a.to_lower() < b.to_lower()
 
 
-## 动态用户行：字体 / 字号 / focus 样式都从 `.tscn` 里那行「建立一位新用户」抄，避免两处维护
+## 动态用户行：尺寸 / 对齐 / 字体 / focus 样式全从 `.tscn` 里那行「建立一位新用户」复刻，
+## 只有文本是按用户名填的
 func _make_row_button(text: String) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.focus_mode = Control.FOCUS_NONE
-	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.custom_minimum_size = Vector2(0.0, ROW_HEIGHT)
+	button.focus_mode = _button_create.focus_mode
+	button.alignment = _button_create.alignment
+	button.custom_minimum_size = _button_create.custom_minimum_size
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var face := _button_create.get_theme_font("font")
 	if face != null:
@@ -333,26 +340,14 @@ func _make_row_button(text: String) -> Button:
 	return button
 
 
+## 换一套行背景：6 个 StyleBoxFlat 都在 `.tscn` 里，这里只挑「选中 / 未选中」
 func _style_row(button: Button, selected: bool) -> void:
-	var bg := LIST_SELECTED if selected else LIST_BG
-	var text_color := Color.WHITE if selected else LIST_TEXT
-	button.add_theme_stylebox_override("normal", _make_row_style(bg))
-	button.add_theme_stylebox_override("hover", _make_row_style(bg.lightened(0.08)))
-	button.add_theme_stylebox_override("pressed", _make_row_style(bg.lightened(0.04)))
+	button.add_theme_stylebox_override("normal", row_style_selected if selected else row_style)
+	button.add_theme_stylebox_override("hover", row_style_selected_hover if selected else row_style_hover)
+	button.add_theme_stylebox_override("pressed", row_style_selected_pressed if selected else row_style_pressed)
+	var text_color := row_text_color_selected if selected else row_text_color
 	for key: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		button.add_theme_color_override(key, text_color)
-
-
-func _make_row_style(bg: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.set_corner_radius_all(0)
-	style.content_margin_left = 8.0
-	style.content_margin_right = 8.0
-	style.content_margin_top = 2.0
-	style.content_margin_bottom = 2.0
-	style.anti_aliasing = true
-	return style
 
 
 func _play_sfx(path: String) -> void:

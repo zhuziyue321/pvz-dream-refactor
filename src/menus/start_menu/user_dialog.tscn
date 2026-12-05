@@ -18,6 +18,54 @@ border_width_bottom = 2
 border_color = Color(0, 0, 0, 1)
 anti_aliasing = true
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.0901961, 0.0941176, 0.137255, 1)
+anti_aliasing = true
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_hover"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.16298, 0.166589, 0.206275, 1)
+anti_aliasing = true
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_pressed"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.126588, 0.130353, 0.171765, 1)
+anti_aliasing = true
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_selected"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.0784314, 0.705882, 0.0588235, 1)
+anti_aliasing = true
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_selected_hover"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.152157, 0.729411, 0.134118, 1)
+anti_aliasing = true
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_row_selected_pressed"]
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 2.0
+bg_color = Color(0.115294, 0.717647, 0.0964706, 1)
+anti_aliasing = true
+
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_focus"]
 
 [node name="UserDialog" type="Control"]
@@ -26,6 +74,14 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_root")
+row_style = SubResource("StyleBoxFlat_row")
+row_style_hover = SubResource("StyleBoxFlat_row_hover")
+row_style_pressed = SubResource("StyleBoxFlat_row_pressed")
+row_style_selected = SubResource("StyleBoxFlat_row_selected")
+row_style_selected_hover = SubResource("StyleBoxFlat_row_selected_hover")
+row_style_selected_pressed = SubResource("StyleBoxFlat_row_selected_pressed")
+row_text_color = Color(0.921569, 0.882353, 0.705882, 1)
+row_text_color_selected = Color(1, 1, 1, 1)
 
 [node name="Blocker" type="Control" parent="."]
 anchor_right = 1.0
@@ -89,6 +145,9 @@ theme_override_colors/font_pressed_color = Color(0.921569, 0.882353, 0.705882, 1
 theme_override_colors/font_focus_color = Color(0.921569, 0.882353, 0.705882, 1)
 theme_override_fonts/font = ExtResource("4_font")
 theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBoxFlat_row")
+theme_override_styles/hover = SubResource("StyleBoxFlat_row_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_row_pressed")
 theme_override_styles/focus = SubResource("StyleBoxEmpty_focus")
 text = "（建立一位新用户）"
 alignment = 1
