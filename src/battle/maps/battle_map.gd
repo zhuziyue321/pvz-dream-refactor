@@ -63,9 +63,12 @@ const POOL_SIZE := Vector2(720.0, 159.0)
 const POOL_BASE_DAY := "res://assets/image/background/pool_base.png"
 const POOL_BASE_NIGHT := "res://assets/image/background/pool_base_night.png"
 ## 水面明暗层（原版 `IMAGE_POOL_SHADING` / `_NIGHT`，整张铺在水面上，alpha 已烘好）。
-## 原版第三层「水波焦散」要用 256x256 灰度图实时算像素，还没移植（见 `docs/备忘.md`）。
 const POOL_SHADING_DAY := "res://assets/image/background/pool_shading.png"
 const POOL_SHADING_NIGHT := "res://assets/image/background/pool_shading_night.png"
+## 第三层焦散源图（原版 `IMAGE_POOL_CAUSTIC_EFFECT`，256x256 灰度）：shader 里按时滚动采样。
+const POOL_CAUSTIC := "res://pak/images/pool_caustic_effect.jpg"
+## 三层合成 + 水波 UV 扰动的 shader（原版 `PoolEffectDraw()` / `UpdateWaterEffect()` 的逐像素版）
+const POOL_WATER_SHADER := "res://src/battle/maps/shaders/pool_water.gdshader"
 #endregion
 
 #region 雾（原版 `Board::StageHasFog()` + `mFogOffset` 淡入；逐格雾团还没移植）
@@ -236,28 +239,50 @@ func needs_flower_pot() -> bool:
 ## 建泳池水面：原版水面矩形 = (35, 279) 起、720x159（`IMAGE_POOL` 的 15x5 网格铺满），
 ## 只在泳池场地（后院 / 浓雾）出现；夜晚（浓雾）换 night 版贴图。
 ##
-## 照 `PoolEffectDraw()` 的叠放顺序：先底色 `PoolBase`，再明暗层 `PoolShading`
-## （两张同矩形、同尺寸，alpha 已在 `assets/` 里烘好）。
+## 三层（底色 / 明暗 / 焦散）+ 水波 UV 扰动全在一张 shader 里合成，
+## 节点就一个 `PoolWater`（原版也是一次 `PoolEffectDraw()` 画完三层）。
 func _build_pool_water() -> void:
 	if terrain == null:
 		return
+	## 顺带摘掉旧版的两层节点：老存档 / 探针重建时不会留下半套水面
 	_remove_child_named(terrain, "PoolBase")
 	_remove_child_named(terrain, "PoolShading")
+	_remove_child_named(terrain, "PoolWater")
 	if not is_pool_stage():
 		return
-	_add_terrain_texture("PoolBase",
+	var water := _add_terrain_texture("PoolWater",
 		POOL_BASE_NIGHT if is_night() else POOL_BASE_DAY, POOL_ORIGIN, POOL_SIZE)
-	_add_terrain_texture("PoolShading",
-		POOL_SHADING_NIGHT if is_night() else POOL_SHADING_DAY, POOL_ORIGIN, POOL_SIZE)
+	if water == null:
+		return
+	water.material = _make_pool_material()
 
 
-## 往地形层放一张按原版尺寸画的贴图（`res://` 路径走 `AssetRegistry`）
+## 水面 shader 材质：底色走节点自己的贴图，明暗层 / 焦散 / 昼夜当 uniform 传
+func _make_pool_material() -> ShaderMaterial:
+	var shader := AssetRegistry.get_resource(POOL_WATER_SHADER) as Shader
+	if shader == null:
+		Log.error("BattleMap：取不到水面 shader %s" % POOL_WATER_SHADER)
+		return null
+	var shading := AssetRegistry.get_texture(
+		POOL_SHADING_NIGHT if is_night() else POOL_SHADING_DAY)
+	var caustic := AssetRegistry.get_texture(POOL_CAUSTIC)
+	if shading == null or caustic == null:
+		return null
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("shading_tex", shading)
+	material.set_shader_parameter("caustic_tex", caustic)
+	material.set_shader_parameter("is_night", 1.0 if is_night() else 0.0)
+	return material
+
+
+## 往地形层放一张按原版尺寸画的贴图（`res://` 路径走 `AssetRegistry`）；取不到贴图返回 null
 func _add_terrain_texture(node_name: String, texture_path: String,
-		at: Vector2, texture_size: Vector2) -> void:
+		at: Vector2, texture_size: Vector2) -> TextureRect:
 	var texture := AssetRegistry.get_texture(texture_path)
 	if texture == null:
 		Log.error("BattleMap：取不到水面贴图 %s" % texture_path)
-		return
+		return null
 	var rect := TextureRect.new()
 	rect.name = node_name
 	rect.texture = texture
@@ -268,6 +293,7 @@ func _add_terrain_texture(node_name: String, texture_path: String,
 	rect.position = at
 	rect.size = texture_size
 	terrain.add_child(rect)
+	return rect
 
 
 ## 先摘再排队释放：同名节点当帧重建时不会撞名
