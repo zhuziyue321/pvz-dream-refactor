@@ -60,6 +60,11 @@ var shadow: ShadowSprite = null
 ## 本场是否夜晚（影子贴图用）；宿主建好实体后调 `set_shadow_night()`
 var _shadow_night := false
 
+## 死亡原因（`&"shovel"` = 被铲 / 主动拔掉；空 = 被吃 / 被打死 / 清场）
+##
+## 只用于事件区分，不参与玩法判定：宿主在 `die()` 之前用 `set_death_cause()` 标记。
+var death_cause: StringName = &""
+
 ## 死亡流程是否已经开始（`die()` 只放行一次）
 var _death_started := false
 ## 是否已经从场上移除（`_dispose()` 只放行一次）
@@ -247,6 +252,11 @@ func heal(amount: int) -> int:
 	return health.heal(amount)
 
 
+## 标记这次死亡的来源（要在 `die()` 之前调；铲子 = `&"shovel"`）
+func set_death_cause(cause: StringName) -> void:
+	death_cause = cause
+
+
 ## 处决 / 主动死亡：把血量一并归零（不留「实体死了但血量还有」），再发实体死亡信号
 func die() -> void:
 	if _death_started:
@@ -255,6 +265,7 @@ func die() -> void:
 	if health != null and health.is_alive():
 		health.kill()
 	died.emit()
+	CoreEvents.emit(CoreEvents.ENTITY_DIED, {"entity": self, "cause": death_cause})
 	_on_died()
 
 
@@ -269,6 +280,7 @@ func _dispose() -> void:
 		return
 	_disposed = true
 	removed.emit()
+	CoreEvents.emit(CoreEvents.ENTITY_REMOVED, {"entity": self, "cause": death_cause})
 	queue_free()
 
 

@@ -256,6 +256,12 @@ func hit(target: Entity) -> bool:
 	_hit_targets.append(target.get_instance_id())
 	target.take_damage(damage)
 	hit_target.emit(target)
+	CoreEvents.emit(CoreEvents.BULLET_HIT, {
+		"bullet": self,
+		"target": target,
+		"damage": damage,
+		"source": source,
+	})
 	_after_hit(target)
 	if pierce_left < 0:
 		return true

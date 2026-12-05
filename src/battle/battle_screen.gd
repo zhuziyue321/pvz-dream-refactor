@@ -123,6 +123,14 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_place_layers)
 	_refresh_hud()
 	set_process(true)
+	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_ENTERED, {
+		"level": int(_entry.get("level", 0)),
+		"level_id": _level_def.level_id if _level_def != null else &"",
+		"scene_id": _scene_setting.id if _scene_setting != null else &"",
+		"round": int(_entry.get("round", 1)),
+		"wave_count": int(_entry.get("wave_count", 0)),
+		"is_replay": bool(_entry.get("is_replay", false)),
+	})
 	_run_level_flow()
 
 
@@ -278,6 +286,7 @@ func _create_hand() -> bool:
 	move_child(_hand, _overlay.get_index())
 	_hand.item_taken.connect(_on_hand_item_taken)
 	_hand.item_cleared.connect(_on_hand_item_cleared)
+	_hand.item_triggered.connect(_on_hand_item_triggered)
 	return true
 
 
@@ -360,9 +369,11 @@ func finish_level() -> void:
 		return
 	_level_finished = true
 	_start_panel.hide()
-	if _flow.phase == BattleFlow.Phase.WIN:
+	var won := _flow.phase == BattleFlow.Phase.WIN
+	var result: Dictionary = {}
+	if won:
 		_level_def.on_level_won(_flow)
-		var result := AdventureProgress.complete_level(int(_entry.get("level", 0)), 0)
+		result = AdventureProgress.complete_level(int(_entry.get("level", 0)), 0)
 		if bool(result.get("ok", false)):
 			_show_result(_build_win_text(result))
 		else:
@@ -371,6 +382,15 @@ func finish_level() -> void:
 		_level_def.on_level_lost(_flow)
 		AdventureProgress.clear_battle_snapshot()
 		_show_result("僵尸吃掉了你的脑子……")
+	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_FINISHED, {
+		"won": won,
+		"level": int(_entry.get("level", 0)),
+		"next_level": int(result.get("next_level", 0)),
+		"round": int(result.get("round", 0)),
+		"unlocked": result.get("unlocked", []),
+		"coins": int(result.get("coins", 0)),
+		"result": result,
+	})
 
 
 func _ensure_resume_snapshot() -> void:
@@ -433,12 +453,13 @@ func _on_packet_deselected() -> void:
 ## 点了现在不能用的卡：冷却中 / 阳光不足
 ##
 ## 原版这里只有音效 + 卡面抖动，不出文字，所以本回调暂时空着（等音效接上再补）。
-func _on_packet_rejected(_index: int, _reason: String) -> void:
-	pass
+func _on_packet_rejected(index: int, reason: String) -> void:
+	CoreEvents.emit(CoreEvents.CARD_REJECTED, {"index": index, "reason": reason})
 
 
 ## 铲子拿起 / 放下：拿起时把手持物换成铲子（光标由 HUD 画），放下时清掉
 func _on_shovel_toggled(held: bool) -> void:
+	CoreEvents.emit(CoreEvents.HAND_SHOVEL_TOGGLED, {"held": held})
 	if held:
 		if _seed_bank != null:
 			_seed_bank.clear_selection()
@@ -458,6 +479,7 @@ func _on_start_pressed() -> void:
 		return
 	_start_panel.hide()
 	_set_modal(false)
+	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {})
 	choose_card_confirmed.emit()
 #endregion
 
@@ -516,12 +538,30 @@ func _on_hand_item_taken(item: HeldItem) -> void:
 	if item == null:
 		return
 	Log.info("战斗场景：拿起手持物 %s（%s）" % [item.display_name, String(item.id)])
+	CoreEvents.emit(CoreEvents.HAND_TAKEN, {
+		"item_id": item.id,
+		"display_name": item.display_name,
+	})
+
+
+## 手持物点击触发（`HandSystem` 发，不管回调返回什么都会到）
+func _on_hand_item_triggered(item: HeldItem, at: Vector2) -> void:
+	if item == null:
+		return
+	CoreEvents.emit(CoreEvents.HAND_TRIGGERED, {
+		"item_id": item.id,
+		"at": at,
+	})
 
 
 ## 放下手持物：卡槽 / 铲子 / 目标格子幽灵 / HUD 提示跟着收回
 func _on_hand_item_cleared(previous: HeldItem) -> void:
 	if previous == null:
 		return
+	CoreEvents.emit(CoreEvents.HAND_CLEARED, {
+		"item_id": previous.id,
+		"display_name": previous.display_name,
+	})
 	if previous.id == &"shovel":
 		if _hud != null:
 			_hud.clear_shovel()
@@ -637,6 +677,7 @@ func _open_pause_menu() -> void:
 		_hud.clear_shovel()
 	_pause_dialog.open()
 	get_tree().paused = true
+	CoreEvents.emit(CoreEvents.BATTLE_PAUSED, {"paused": true})
 
 
 func _close_pause_menu() -> void:
@@ -646,6 +687,7 @@ func _close_pause_menu() -> void:
 ## 暂停面板关闭（「返回游戏」/ `Esc`）：解除树暂停
 func _on_pause_closed() -> void:
 	get_tree().paused = false
+	CoreEvents.emit(CoreEvents.BATTLE_PAUSED, {"paused": false})
 
 
 ## 暂停菜单的「查看图鉴」：原版是模态子对话框，这里把图鉴场景当覆盖层叠在暂停菜单上
@@ -689,10 +731,16 @@ func _return_to_menu() -> void:
 		_timeline.stop()
 	if _manager != null:
 		_manager.shutdown()
+	var saved_snapshot := false
 	if _flow != null and _flow.is_running():
-		if AdventureProgress.save_battle_snapshot(_flow):
+		saved_snapshot = AdventureProgress.save_battle_snapshot(_flow)
+		if saved_snapshot:
 			Log.info("战斗场景：已保存续玩快照（第 %d 关 / 波 %d / 阶段 %d）"
 				% [int(_entry["level"]), _flow.wave, int(_flow.phase)])
+	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_EXITED, {
+		"level": int(_entry.get("level", 0)),
+		"saved_snapshot": saved_snapshot,
+	})
 	BattleLauncher.leave_to_start_menu()
 
 

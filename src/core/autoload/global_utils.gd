@@ -23,7 +23,7 @@ func change_scene(scene_path: String) -> void:
 	if scene_path.is_empty():
 		Log.error("GlobalUtils.change_scene：场景路径为空，忽略本次切换")
 		return
-	ModLoader.events.emit(&"core.scene_changing", {"path": scene_path})
+	CoreEvents.emit(CoreEvents.CORE_SCENE_CHANGING, {"path": scene_path})
 	_switch_serial += 1
 	_change_scene_async(scene_path, _switch_serial)
 
@@ -45,6 +45,7 @@ func _change_scene_async(scene_path: String, serial: int) -> void:
 			% [err, scene_path])
 		_restore_old_scene(old_scene, old_process_mode)
 		tree.change_scene_to_file.call_deferred(scene_path)
+		_notify_scene_changed(scene_path, serial)
 		return
 
 	while true:
@@ -55,6 +56,7 @@ func _change_scene_async(scene_path: String, serial: int) -> void:
 			Log.error("GlobalUtils.change_scene：后台加载失败(%d)：%s" % [status, scene_path])
 			_restore_old_scene(old_scene, old_process_mode)
 			tree.change_scene_to_file.call_deferred(scene_path)
+			_notify_scene_changed(scene_path, serial)
 			return
 		await tree.process_frame
 		if serial != _switch_serial:
@@ -65,8 +67,23 @@ func _change_scene_async(scene_path: String, serial: int) -> void:
 		Log.error("GlobalUtils.change_scene：加载结果不是 PackedScene：%s" % scene_path)
 		_restore_old_scene(old_scene, old_process_mode)
 		tree.change_scene_to_file.call_deferred(scene_path)
+		_notify_scene_changed(scene_path, serial)
 		return
 	tree.change_scene_to_packed.call_deferred(packed)
+	_notify_scene_changed(scene_path, serial)
+
+
+## 切换完成后广播：等一帧让新场景 `_ready` 跑完，监听方拿到的就是可用场景
+##
+## 期间又发起别的切换（`serial` 变了）就不发 —— 与加载结果丢弃是同一个口径。
+func _notify_scene_changed(scene_path: String, serial: int) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	await tree.process_frame
+	if serial != _switch_serial:
+		return
+	CoreEvents.emit(CoreEvents.CORE_SCENE_CHANGED, {"path": scene_path})
 
 
 ## 后台加载走不通时回落：把旧场景的 process_mode 放回去，交给引擎同步切

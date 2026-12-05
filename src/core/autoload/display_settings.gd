@@ -86,6 +86,11 @@ func set_ratio_index(index: int) -> void:
 	apply()
 	_save()
 	ratio_changed.emit(_index)
+	CoreEvents.emit(CoreEvents.SETTINGS_RATIO_CHANGED, {
+		"index": _index,
+		"label": get_ratio_label(),
+		"width": int(RATIO_WIDTHS[_index]),
+	})
 	Log.info("画面：屏幕比例改为 %s，视口 %d × %d" % [get_ratio_label(),
 		int(RATIO_WIDTHS[_index]), BASE_HEIGHT])
 

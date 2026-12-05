@@ -86,6 +86,7 @@ func get_profile(user_name: String) -> PlayerProfile:
 ## 让主菜单等界面按新档重刷。当前用户不变，只是通知「数据变了」。
 func notify_profile_changed() -> void:
 	current_user_changed.emit(_current_name)
+	CoreEvents.emit(CoreEvents.USER_PROFILE_CHANGED, {"name": _current_name})
 
 
 ## 当前用户的存档目录；没有用户时返回空串。后续关卡存档写这里，不要直接拼用户名
@@ -137,8 +138,11 @@ func add_user(raw_name: String) -> String:
 		_current_name = user_name
 	save_users()
 	users_changed.emit()
+	CoreEvents.emit(CoreEvents.USER_CREATED, {"name": user_name, "id": profile.id})
+	CoreEvents.emit(CoreEvents.USER_LIST_CHANGED, {})
 	if became_current:
 		current_user_changed.emit(_current_name)
+		CoreEvents.emit(CoreEvents.USER_SWITCHED, {"name": _current_name, "previous": ""})
 	Log.info("用户系统：新建用户「%s」（id=%d）" % [user_name, profile.id])
 	return ""
 
@@ -170,8 +174,11 @@ func rename_user(old_name: String, new_name: String) -> String:
 		_current_name = new_key
 	save_users()
 	users_changed.emit()
+	CoreEvents.emit(CoreEvents.USER_RENAMED, {"old_name": old_key, "new_name": new_key})
+	CoreEvents.emit(CoreEvents.USER_LIST_CHANGED, {})
 	if was_current:
 		current_user_changed.emit(_current_name)
+		CoreEvents.emit(CoreEvents.USER_SWITCHED, {"name": new_key, "previous": old_key})
 	Log.info("用户系统：用户「%s」改名为「%s」" % [old_key, new_key])
 	return ""
 
@@ -194,8 +201,11 @@ func delete_user(user_name: String) -> String:
 		_current_name = _profiles[0].name if not _profiles.is_empty() else ""
 	save_users()
 	users_changed.emit()
+	CoreEvents.emit(CoreEvents.USER_DELETED, {"name": deleted_name})
+	CoreEvents.emit(CoreEvents.USER_LIST_CHANGED, {})
 	if was_current:
 		current_user_changed.emit(_current_name)
+		CoreEvents.emit(CoreEvents.USER_SWITCHED, {"name": _current_name, "previous": deleted_name})
 	Log.info("用户系统：已删除用户「%s」" % deleted_name)
 	return ""
 
@@ -212,9 +222,11 @@ func switch_user(user_name: String) -> String:
 	var canonical := _profiles[index].name
 	if canonical == _current_name:
 		return ""
+	var previous := _current_name
 	_current_name = canonical
 	save_users()
 	current_user_changed.emit(_current_name)
+	CoreEvents.emit(CoreEvents.USER_SWITCHED, {"name": canonical, "previous": previous})
 	Log.info("用户系统：切换到「%s」" % _current_name)
 	return ""
 #endregion

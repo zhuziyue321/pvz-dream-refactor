@@ -42,6 +42,12 @@ func play_sfx_with_pool(stream: AudioStream, volume_db: float = 0.0) -> void:
 	player.stream = stream
 	player.volume_db = volume_db + _volume_db(sfx_volume)
 	player.play()
+	## 模组要换音源 / 做静音策略时才需要这条；没人听就别构造 payload
+	if CoreEvents.has_listeners(CoreEvents.SOUND_PLAYED):
+		CoreEvents.emit(CoreEvents.SOUND_PLAYED, {
+			"path": stream.resource_path,
+			"volume_db": player.volume_db,
+		})
 
 
 #region 音量
@@ -50,8 +56,15 @@ func get_music_volume() -> float:
 
 
 func set_music_volume(value: float) -> void:
-	music_volume = clampf(value, 0.0, 1.0)
+	var next := clampf(value, 0.0, 1.0)
+	if next == music_volume:
+		return
+	music_volume = next
 	_save_audio()
+	CoreEvents.emit(CoreEvents.SETTINGS_VOLUME_CHANGED, {
+		"music": music_volume,
+		"sfx": sfx_volume,
+	})
 
 
 func get_sfx_volume() -> float:
@@ -59,8 +72,15 @@ func get_sfx_volume() -> float:
 
 
 func set_sfx_volume(value: float) -> void:
-	sfx_volume = clampf(value, 0.0, 1.0)
+	var next := clampf(value, 0.0, 1.0)
+	if next == sfx_volume:
+		return
+	sfx_volume = next
 	_save_audio()
+	CoreEvents.emit(CoreEvents.SETTINGS_VOLUME_CHANGED, {
+		"music": music_volume,
+		"sfx": sfx_volume,
+	})
 
 
 ## 线性增益 → dB；0 走静音而不是 -inf

@@ -337,7 +337,7 @@ func _enter_ready() -> void:
 	_status.mouse_filter = Control.MOUSE_FILTER_STOP
 	Log.info("标题画面：资源加载完成（%d 条，%.2f s，缓存 %d 条），等待玩家点击开始"
 		% [_paths.size(), _elapsed_sec(), AssetRegistry.get_cached_count()])
-	ModLoader.events.emit(&"core.title_screen_ready", {
+	CoreEvents.emit(CoreEvents.CORE_TITLE_SCREEN_READY, {
 		"resource_count": _paths.size(),
 		"cached_count": AssetRegistry.get_cached_count(),
 	})

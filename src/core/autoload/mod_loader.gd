@@ -69,6 +69,8 @@ var _core_content_registered := false
 
 func _init() -> void:
 	events = ModEventBus.new()
+	## 总线一建好就交给 `CoreEvents`：接下来登记本体内容时就会发 `registry.registered`
+	CoreEvents.bind_bus(events)
 	registries = ModRegistries.new()
 	_read_overrides()
 	## 本体内容在 autoload 初始化时就登记：任何入口（含直接运行主菜单 / 探针）取表都拿得到；
@@ -236,6 +238,7 @@ func set_enabled(mod_id: String, enabled: bool) -> bool:
 		_overrides[mod_id] = enabled
 	_save_overrides()
 	Log.info("ModLoader：模组「%s」将于下次启动%s" % [mod_id, "启用" if enabled else "禁用"])
+	CoreEvents.emit(CoreEvents.MOD_ENABLED_CHANGED, {"id": mod_id, "enabled": enabled, "reset": false})
 	return true
 
 
@@ -258,6 +261,7 @@ func reset_enabled_overrides() -> void:
 	_overrides.clear()
 	_save_overrides()
 	Log.info("ModLoader：启用状态覆盖已清空，恢复按各模组清单执行")
+	CoreEvents.emit(CoreEvents.MOD_ENABLED_CHANGED, {"id": "", "enabled": true, "reset": true})
 
 
 ## 热重载（实验性）：卸全部 → 重新扫描 → 一次装完，返回本次装上的个数
@@ -378,7 +382,7 @@ func _install_one(entry: Dictionary) -> void:
 	installed_mods[mod_id] = true
 	instance.on_load()
 	Log.info("ModLoader：模组「%s」（%s v%s）安装完成" % [mod_id, instance.display_name, instance.version])
-	events.emit(&"mod.loaded", {"id": mod_id, "name": instance.display_name, "mod": instance})
+	events.emit(CoreEvents.MOD_LOADED, {"id": mod_id, "name": instance.display_name, "mod": instance})
 
 
 ## 通知所有模组「全部装完」、冻结注册表、再广播核心事件（空载也广播一次，监听方不用判空）
@@ -390,7 +394,7 @@ func _fire_all_loaded() -> void:
 	for mod: ModBase in _mods.values():
 		mod.on_all_loaded()
 	registries.freeze_all()
-	events.emit(&"core.mods_loaded", {
+	events.emit(CoreEvents.CORE_MODS_LOADED, {
 		"count": _mods.size(),
 		"order": get_load_order(),
 		"skipped": get_skipped_mods(),
@@ -417,7 +421,7 @@ func _mark_skipped(mod_id: String, reason: String, severe: bool = true) -> void:
 		Log.error("ModLoader：模组「%s」被跳过：%s" % [mod_id, reason])
 	else:
 		Log.info("ModLoader：模组「%s」被跳过：%s" % [mod_id, reason])
-	events.emit(&"mod.skipped", {"id": mod_id, "reason": reason})
+	events.emit(CoreEvents.MOD_SKIPPED, {"id": mod_id, "reason": reason})
 
 
 ## 从待装队列里摘掉「直接或间接依赖 failed_id」的模组，并记下跳过原因

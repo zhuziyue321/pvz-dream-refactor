@@ -12,6 +12,9 @@ signal health_changed(current: int, maximum: int)
 ## 血量归零（只在第一次归零时发）
 signal died()
 
+## 伤害前事件里「实际打出去多少」的键（模组改这个数就是减伤 / 增伤）
+const DAMAGE_AMOUNT_KEY := &"amount"
+
 ## 血量上限（至少 1：0 上限的实体没有意义，装配时就夹住）
 var maximum: int = 1
 ## 当前血量（0 = 已死）
@@ -30,17 +33,49 @@ func is_alive() -> bool:
 
 
 ## 扣血，返回扣完剩余；`amount <= 0` 或已死不做事（伤害值不走负数加血）
+##
+## 扣血前发 `entity.damage`（**可取消、可改伤害**），扣血后发 `entity.damaged`；
+## 处决（`kill()`）不经过这里 —— 伤害事件不该拦住「铲子 / 清场」这类非战斗死亡。
 func take_damage(amount: int) -> int:
 	if amount <= 0 or current <= 0:
 		return current
-	return _apply_delta(-amount)
+	var host := get_parent()
+	var payload := CoreEvents.emit(CoreEvents.ENTITY_DAMAGE, {
+		"entity": host,
+		DAMAGE_AMOUNT_KEY: amount,
+		"cancelled": false,
+	})
+	if bool(payload.get(ModEventBus.CANCEL_KEY, false)):
+		return current
+	var applied := int(payload.get(DAMAGE_AMOUNT_KEY, amount))
+	if applied <= 0:
+		return current
+	var before := current
+	var left := _apply_delta(-applied)
+	CoreEvents.emit(CoreEvents.ENTITY_DAMAGED, {
+		"entity": host,
+		"amount": before - left,
+		"requested": amount,
+		"health": left,
+		"maximum": maximum,
+	})
+	return left
 
 
 ## 回血，返回回完剩余；已死不复活（要复活就重建实体，别把死掉的节点拉回来）
 func heal(amount: int) -> int:
 	if amount <= 0 or current <= 0:
 		return current
-	return _apply_delta(amount)
+	var before := current
+	var left := _apply_delta(amount)
+	if left > before:
+		CoreEvents.emit(CoreEvents.ENTITY_HEALED, {
+			"entity": get_parent(),
+			"amount": left - before,
+			"health": left,
+			"maximum": maximum,
+		})
+	return left
 
 
 ## 直接归零（处决 / 铲除 / 清场）：与扣血走同一条死亡信号，但不经过任何减伤

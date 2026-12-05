@@ -121,7 +121,7 @@ static func complete_level(level: int, coins: int, is_replay_override: bool = fa
 	UserManager.save_users()
 	Log.info("冒险进度：通关第 %d 关（周目 %d%s，金币 %d，下一关 %d）"
 		% [level, current_round, "，重玩" if replay else "", coins, next_level])
-	return {
+	var result := {
 		"ok": true,
 		"level": level,
 		"round": current_round,
@@ -130,6 +130,16 @@ static func complete_level(level: int, coins: int, is_replay_override: bool = fa
 		"unlocked": unlocked,
 		"coins": coins,
 	}
+	CoreEvents.emit(CoreEvents.ADVENTURE_LEVEL_COMPLETED, result.duplicate())
+	CoreEvents.emit(CoreEvents.ADVENTURE_PROGRESS_CHANGED, {
+		"level": level,
+		"next_level": next_level,
+		"round": current_round,
+		"unlocked": unlocked,
+		"coins": coins,
+		"is_replay": replay,
+	})
+	return result
 #endregion
 
 

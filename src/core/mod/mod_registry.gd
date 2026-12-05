@@ -36,24 +36,42 @@ func _init(registry_name: ModId) -> void:
 func register(id: Variant, value: Variant) -> bool:
 	var entry_id := ModId.resolve(id)
 	if entry_id == null:
+		_reject(id, "标识符非法")
 		Log.error("ModRegistry(%s)：标识符非法，登记失败：%s" % [get_name_key(), String(id)])
 		return false
 	var key := entry_id.key()
 	if _frozen:
+		_reject(key, "表已冻结")
 		Log.error("ModRegistry(%s)：已冻结，拒绝登记 %s（冻结在 core.mods_loaded 之前完成）"
 			% [get_name_key(), String(key)])
 		return false
 	if _entries.has(key):
+		_reject(key, "重复登记")
 		Log.error("ModRegistry(%s)：%s 已由「%s」登记，重复登记被拒"
 			% [get_name_key(), String(key), String(_origins.get(key, ""))])
 		return false
 	if value == null:
+		_reject(key, "内容为 null")
 		Log.error("ModRegistry(%s)：%s 的内容为 null，登记被拒" % [get_name_key(), String(key)])
 		return false
 	_entries[key] = value
 	_origins[key] = entry_id.namespace_name
 	_order.append(key)
+	CoreEvents.emit(CoreEvents.REGISTRY_REGISTERED, {
+		"table": get_name_key(),
+		"id": key,
+		"namespace": entry_id.namespace_name,
+	})
 	return true
+
+
+## 广播「登记被拒」（模组靠它知道自己写错了哪条 id / 是不是晚了）
+func _reject(id: Variant, reason: String) -> void:
+	CoreEvents.emit(CoreEvents.REGISTRY_REJECTED, {
+		"table": get_name_key(),
+		"id": String(id),
+		"reason": reason,
+	})
 
 
 ## 撤销一条内容（只在未冻结时可用；模组热重载以外不要调）
@@ -70,6 +88,7 @@ func unregister(id: Variant) -> bool:
 	_entries.erase(key)
 	_origins.erase(key)
 	_order.erase(key)
+	CoreEvents.emit(CoreEvents.REGISTRY_UNREGISTERED, {"table": get_name_key(), "id": key})
 	return true
 #endregion
 
@@ -137,6 +156,10 @@ func freeze() -> void:
 		return
 	_frozen = true
 	Log.info("ModRegistry(%s)：已冻结，共 %d 条" % [get_name_key(), _entries.size()])
+	CoreEvents.emit(CoreEvents.REGISTRY_FROZEN, {
+		"table": get_name_key(),
+		"entries": _entries.size(),
+	})
 
 
 ## 解冻：只给模组热重载用（正常流程走 `ModLoader.unload_all()` 清表）

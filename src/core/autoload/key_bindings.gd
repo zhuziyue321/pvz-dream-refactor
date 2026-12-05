@@ -131,6 +131,10 @@ func set_binding(action: StringName, keycode: int,
 	_apply_to_input_map(action)
 	_save()
 	binding_changed.emit(action)
+	CoreEvents.emit(CoreEvents.KEY_BINDING_CHANGED, {
+		"action": action,
+		"binding": get_binding(action),
+	})
 	return true
 
 
@@ -142,6 +146,10 @@ func reset_action(action: StringName) -> bool:
 	_apply_to_input_map(action)
 	_save()
 	binding_changed.emit(action)
+	CoreEvents.emit(CoreEvents.KEY_BINDING_CHANGED, {
+		"action": action,
+		"binding": get_binding(action),
+	})
 	return true
 
 
@@ -153,6 +161,10 @@ func reset_all() -> void:
 		_bindings[action] = (_defaults[action] as Dictionary).duplicate()
 		_apply_to_input_map(action)
 		binding_changed.emit(action)
+		CoreEvents.emit(CoreEvents.KEY_BINDING_CHANGED, {
+			"action": action,
+			"binding": get_binding(action),
+		})
 	_save()
 
 

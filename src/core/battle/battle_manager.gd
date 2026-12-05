@@ -120,7 +120,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_connect_flow()
 	if seed_bank_instance != null:
 		seed_bank = seed_bank_instance
-		seed_bank.sun_changed.connect(_on_sun_changed)
+		_connect_seed_bank()
 	else:
 		_create_seed_bank()
 	if map_instance != null:
@@ -172,6 +172,11 @@ func has_map() -> bool:
 ## 实体父节点（植物 / 僵尸实际挂的地方）
 func get_battlefield() -> Node:
 	return battlefield if battlefield != null else self
+
+
+## 本关 id（事件 payload 里的稳定标识；还没 setup 时为空）
+func get_level_key() -> StringName:
+	return level.level_id if level != null else &""
 
 
 ## 本场是不是夜晚（原版 `Board::StageIsNight()`）：影子贴图读它
@@ -280,6 +285,19 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	var card := seed_bank.get_card(card_index)
 	if card == null:
 		return null
+	## 可取消：模组据此做「禁种区 / 额外费用 / 换成别的植物」
+	var placing := CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACING, {
+		"card_index": card_index,
+		"lane": lane,
+		"col": col,
+		"plant_id": card.plant_id,
+		"sun_cost": card.sun_cost,
+		"cancelled": false,
+	})
+	if bool(placing.get(ModEventBus.CANCEL_KEY, false)):
+		Log.info("战斗管理器：种植物被模组取消（%d, %d / %s）"
+			% [lane, col, String(card.plant_id)])
+		return null
 	var plant := PlantRegistry.create_plant(registries, card.plant_id)
 	if plant == null:
 		return null
@@ -296,6 +314,18 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	_plant_cells[cell_key(lane, col)] = plant
 	plant.removed.connect(_on_plant_removed.bind(plant))
 	plant_placed.emit(plant)
+	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
+		"plant": plant,
+		"card_index": card_index,
+		"lane": lane,
+		"col": col,
+		"plant_id": card.plant_id,
+	})
+	CoreEvents.emit(CoreEvents.CARD_USED, {
+		"index": card_index,
+		"card_id": card.id,
+		"sun_cost": card.sun_cost,
+	})
 	_play_planting_effect(plant, lane, col)
 	return plant
 
@@ -313,9 +343,12 @@ func _play_planting_effect(plant: Plant, lane: int, col: int) -> void:
 
 
 ## 主动拔掉一株植物（铲子 / 关卡机制）；战斗内的死亡走实体自己的 `die()`
+##
+## 死亡原因标成 `shovel`：`battle.plant_removed` 的 `cause` 因此能区分「被铲」与「被吃」。
 func remove_plant(plant: Plant) -> void:
 	if plant == null or not is_instance_valid(plant):
 		return
+	plant.set_death_cause(&"shovel")
 	plant.die()
 #endregion
 
@@ -343,8 +376,13 @@ func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
 	_spawned_zombies += 1
 	zombie.died.connect(_on_zombie_died.bind(zombie))
 	zombie.removed.connect(_on_zombie_removed.bind(zombie))
-	zombie.reached_house.connect(_on_zombie_reached_house)
+	zombie.reached_house.connect(_on_zombie_reached_house.bind(zombie))
 	zombie_spawned.emit(zombie)
+	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNED, {
+		"zombie": zombie,
+		"lane": lane,
+		"zombie_id": zombie_id,
+	})
 	return zombie
 
 
@@ -367,7 +405,11 @@ func notify_house_reached() -> void:
 
 
 ## 僵尸走到棋盘边缘（原版 `Zombie::CheckForBoardEdge()`）：判负只走这一条路
-func _on_zombie_reached_house() -> void:
+func _on_zombie_reached_house(zombie: Zombie = null) -> void:
+	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_HOUSE_REACHED, {
+		"zombie": zombie,
+		"lane": zombie.lane if zombie != null else -1,
+	})
 	notify_house_reached()
 #endregion
 
@@ -389,7 +431,21 @@ func _create_seed_bank() -> void:
 	if not seed_bank.setup(cards, level.starting_sun):
 		seed_bank = null
 		return
-	seed_bank.sun_changed.connect(_on_sun_changed)
+	_connect_seed_bank()
+
+
+## 接卡槽信号（注入 / 自建两条路都走这里；重复连接由 `is_connected` 挡住）
+##
+## 卡槽是纯逻辑类（不认事件总线），转发集中在本类：阳光 / 冷却 / 拿起都从这里出总线。
+func _connect_seed_bank() -> void:
+	if seed_bank == null:
+		return
+	if not seed_bank.sun_changed.is_connected(_on_sun_changed):
+		seed_bank.sun_changed.connect(_on_sun_changed)
+	if not seed_bank.packet_ready.is_connected(_on_card_ready):
+		seed_bank.packet_ready.connect(_on_card_ready)
+	if not seed_bank.selection_changed.is_connected(_on_card_selection_changed):
+		seed_bank.selection_changed.connect(_on_card_selection_changed)
 
 
 func _create_map() -> void:
@@ -429,9 +485,11 @@ func _attach_map(map_instance: BattleMap) -> void:
 #region 内部：流程事件转发
 func _on_flow_phase_changed(phase: int, previous: int) -> void:
 	phase_changed.emit(phase, previous)
+	CoreEvents.emit(CoreEvents.BATTLE_PHASE_CHANGED, {"phase": phase, "previous": previous})
 	if phase == BattleFlow.Phase.BATTLE and not _started_emitted:
 		_started_emitted = true
 		battle_started.emit()
+		CoreEvents.emit(CoreEvents.BATTLE_STARTED, {"level_id": get_level_key()})
 	if phase == BattleFlow.Phase.WIN:
 		_emit_finished(true)
 	elif phase == BattleFlow.Phase.LOSE:
@@ -440,12 +498,18 @@ func _on_flow_phase_changed(phase: int, previous: int) -> void:
 
 func _on_flow_wave_started(wave: int, total: int, is_flag: bool) -> void:
 	wave_started.emit(wave, total, is_flag)
+	CoreEvents.emit(CoreEvents.BATTLE_WAVE_STARTED, {
+		"wave": wave,
+		"total": total,
+		"is_flag": is_flag,
+	})
 	## 订阅方（出怪系统）可能在本信号里同步放僵尸，放完再判一次清场
 	_check_battle_cleared()
 
 
 func _on_flow_all_waves_spawned() -> void:
 	all_waves_spawned.emit()
+	CoreEvents.emit(CoreEvents.BATTLE_ALL_WAVES_SPAWNED, {})
 	_check_battle_cleared()
 
 
@@ -454,6 +518,7 @@ func _emit_finished(won: bool) -> void:
 		return
 	_finished_emitted = true
 	battle_finished.emit(won)
+	CoreEvents.emit(CoreEvents.BATTLE_FINISHED, {"won": won, "level_id": get_level_key()})
 #endregion
 
 
@@ -464,10 +529,17 @@ func _on_plant_removed(plant: Plant) -> void:
 	if _plant_cells.get(key) == plant:
 		_plant_cells.erase(key)
 	plant_removed.emit(plant)
+	CoreEvents.emit(CoreEvents.BATTLE_PLANT_REMOVED, {
+		"plant": plant,
+		"lane": plant.lane,
+		"col": plant.col,
+		"cause": plant.death_cause,
+	})
 
 
 func _on_zombie_died(zombie: Zombie) -> void:
 	zombie_died.emit(zombie)
+	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_DIED, {"zombie": zombie, "lane": zombie.lane})
 
 
 func _on_zombie_removed(zombie: Zombie) -> void:
@@ -493,4 +565,25 @@ func _check_battle_cleared() -> void:
 
 func _on_sun_changed(value: int) -> void:
 	sun_changed.emit(value)
+	CoreEvents.emit(CoreEvents.BATTLE_SUN_CHANGED, {"value": value})
+
+
+func _on_card_ready(index: int) -> void:
+	var card := seed_bank.get_card(index) if seed_bank != null else null
+	CoreEvents.emit(CoreEvents.CARD_READY, {
+		"index": index,
+		"card_id": card.id if card != null else &"",
+	})
+
+
+## 卡槽选中态变化：`-1` 是放下，收到 `card.deselected`；否则带卡的 id
+func _on_card_selection_changed(index: int) -> void:
+	if index < 0:
+		CoreEvents.emit(CoreEvents.CARD_DESELECTED, {})
+		return
+	var card := seed_bank.get_card(index) if seed_bank != null else null
+	CoreEvents.emit(CoreEvents.CARD_SELECTED, {
+		"index": index,
+		"card_id": card.id if card != null else &"",
+	})
 #endregion
