@@ -21,15 +21,15 @@ static func register_all(registries: ModRegistries) -> Dictionary:
 	if registries == null:
 		Log.error("CoreBattleContent：注册表集合不可用，核心战斗内容没有登记")
 		return {"battle_scene": 0, "battle_flow": 0, "level": 0,
-			"plant": 0, "zombie": 0, "projectile": 0, "card": 0}
+			"plant": 0, "zombie": 0, "bullet": 0, "card": 0}
 	var scenes := BattleScenes.register_into(registries)
 	var flows := BattleFlows.register_into(registries)
 	var levels := BattleLevels.register_into(registries)
 	var plants := PlantRegistry.register_into(registries)
 	var zombies := ZombieRegistry.register_into(registries)
-	var projectiles := ProjectileRegistry.register_into(registries)
+	var bullets := BulletRegistry.register_into(registries)
 	var cards := CardRegistry.register_into(registries)
 	Log.info("CoreBattleContent：核心战斗内容已登记（场景 %d 条 / 流程 %d 条 / 关卡 %d 条 / 植物 %d 条 / 僵尸 %d 条 / 子弹 %d 条 / 卡片 %d 条）"
-		% [scenes, flows, levels, plants, zombies, projectiles, cards])
+		% [scenes, flows, levels, plants, zombies, bullets, cards])
 	return {"battle_scene": scenes, "battle_flow": flows, "level": levels,
-		"plant": plants, "zombie": zombies, "projectile": projectiles, "card": cards}
+		"plant": plants, "zombie": zombies, "bullet": bullets, "card": cards}

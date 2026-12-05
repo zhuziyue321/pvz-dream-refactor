@@ -69,7 +69,7 @@ func _setup_scene(scene_path: String, label: String, manual_advance: bool = fals
 	return true
 
 
-## `_setup_scene()` 的公开入口：给不 subclass 本类的调用方（如 `Projectile`）用
+## `_setup_scene()` 的公开入口：给不 subclass 本类的调用方（如 `Bullet`）用
 func setup_scene(scene_path: String, label: String, manual_advance: bool = false) -> bool:
 	return _setup_scene(scene_path, label, manual_advance)
 

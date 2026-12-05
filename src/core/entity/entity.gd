@@ -268,8 +268,9 @@ func _setup_entity(entity_key: StringName, name_text: String, max_health: int) -
 			return false
 	else:
 		animator = created
-		animator.name = "Animator"
-		add_child(animator)
+		if created.get_parent() == null:
+			created.name = "Animator"
+			add_child(created)
 	_apply_facing()
 	return true
 

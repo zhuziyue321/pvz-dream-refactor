@@ -1,88 +1,239 @@
 class_name Bullet
 extends Entity
-## 子弹基类：飞出去、撞到敌对目标、结算一次伤害、按穿透或收场消失。
+## 一颗子弹 / 投掷物实体：外观 + 原版弹道 + 阵营 + 伤害 + 命中收场，**整套逻辑都在这一个类里**。
 ##
-## 本类收口所有子弹的共性：
-##   · 身份（`id`）/ 阵营（`faction`，一般取发射者的）/ 发射者（`source`）；
-##   · 伤害（`damage`）与命中（`hit()`：阵营自检 → 扣血 → `hit_target` → 穿透 / 消失）；
-##   · 飞行方向与速度（`launch()`），默认直线推进（`_advance()`）。
+## 数据来自 `BulletDef`（`bullet` 注册表，见 `BulletData`），实例由 `BulletRegistry.create()` /
+## `spawn()` 按每颗子弹自己的 `.tscn` 建：场景里预置 `Sprite`（静态贴图）或 `Animator`
+## （`ReanimAnimator`，火豌豆 / 孢子）。
 ##
-## 差异点留给子类：抛物线 / 追踪弹道覆盖 `_advance()`；溅射 / 减速 / 特殊命中覆盖 `_after_hit()`；
-## 命中演出覆盖 `_on_died()`。**本类不认识任何具体子弹**。
+## 本类收口：
+##   · 身份 / 阵营（`Entity`）/ 发射者（`source`）/ 伤害（`damage`）；
+##   · 外观：静态贴图（旋转 / 缩放照原版）或 R2GA 动画（偏移照原版）；
+##   · 运动：`straight` / `lobbed` / `threepeater` / `puff` / `backwards` / `star` / `homing`
+##     （照原版 `ProjectileMotion`，表里是每 tick 口径，运行时 × `TICKS_PER_SECOND`）；
+##   · 生命周期：`lifetime` 到期 / 命中后按穿透决定收场；
+##   · 命中：阵营自检 → 扣血 → `hit_target` → `_after_hit()` → 穿透 / `die()`。
 ##
-## 建法（装配顺序与其他实体一致：`setup()` → `add_child()` → `launch()`）：
-##   var bullet := Bullet.new()
-##   bullet.setup(&"pvz:pea", Entity.Faction.PLANT, 20, "", peashooter)
-##   bullet.set_cell(2)
+## 差异点留给子类：溅射 / 减速 / 眩晕等效果覆盖 `_after_hit()`；命中演出覆盖 `_on_died()`；
+## 新的弹道覆盖 `_drive(delta)`。**本类不认识任何具体子弹**。
+##
+## 建法：
+##   var bullet := BulletRegistry.spawn(ModLoader.registries, &"pvz:pea", global_position,
+##           Entity.Faction.PLANT, peashooter)
 ##   add_child(bullet)
-##   bullet.launch(1, 300.0)      ## 朝右 300 像素/秒
-##
-## 动画：`setup()` 的 `scene_path` 可空 —— 原版豌豆这类「一张贴图」的子弹不需要 R2GA 场景，
-## 留空就是纯逻辑节点（视觉由子类自己挂 `Sprite2D`）；给路径时挂通用 `ReanimAnimator`，
-## 播哪个动作由子类点名（`play_animation(完整动画名)`，子弹没有角色别名表）。
+## 也可以 `Bullet.new()` + `setup(def, faction, source)` + `launch(...)`（探针 / 测试用）。
 ##
 ## 血量：子弹恒为 1（`Entity` 的通用装配要求），**不要**拿 `take_damage()` 打子弹；
-## 要它消失一律走 `die()` / `hit()`，那是唯一的收场通道。
+## 要它消失一律走 `die()` / `hit()` / 过期，那是唯一的收场通道。
 
 ## 命中一个敌对目标时发（扣血之后、收场之前）
 signal hit_target(target: Entity)
 
-## 伤害（0 也算命中，只是不掉血；留给「只上状态」的子弹）
-var damage: int = 0
+## 原版逻辑帧率（100 tick/s）：数据表里的速度 / 自转 / 抛物线加速度都是每 tick 口径
+const TICKS_PER_SECOND := 100.0
+
+## 定义（`setup()` 成功后才有）
+var definition: BulletDef = null
 ## 发射者（可为空：关卡 / 测试直接生成；只作「谁打的」依据，不参与结算）
 var source: Entity = null
-## 飞行方向：1 = 朝右（植物子弹），-1 = 朝左（僵尸子弹）
-var direction: int = 1
-## 速度（像素/秒；0 = 不自动前进，由子类自己推进）
-var speed: float = 0.0
-## 还能再打穿几个目标（0 = 命中即消失；> 0 时命中后减一继续飞）
+## 伤害（默认取 `BulletDef.damage`，允许调用方覆盖）
+var damage: int = 0
+## 当前速度（px/s）
+var velocity: Vector2 = Vector2.ZERO
+## 已存活秒数（配合 `BulletDef.lifetime`）
+var age: float = 0.0
+## 还能再打穿几个目标：0 = 命中即收场；-1 = 无限穿透（原版星星）
 var pierce_left: int = 0
 
-## 动画场景（空 = 无动画；`_create_animator()` 读它）
-var animation_scene: String = ""
+## 静态贴图子弹的 `Sprite` 子节点（与 `Animator` 二选一）
+var _sprite: Sprite2D = null
+var _base_size: Vector2 = Vector2.ZERO
+var _spin_deg: float = 0.0
+var _spin_rate_deg: float = 0.0
+var _accel_y: float = 0.0
+## 追踪弹的目标（`MOTION_HOMING`）
+var _target: Node2D = null
 ## 本次飞行已结算过的目标（实例 id；带穿透的子弹不能对同一个目标打两次）
 var _hit_targets: Array[int] = []
 
 
-## 装配：身份 / 阵营 / 伤害 / 可选动画 / 发射者；失败返回 false（已打日志）
+#region 装配
+## 装配：定义 → 身份 / 阵营 / 血量 / 外观；失败返回 false（已打日志）
 ##
-## [param bullet_id] 带命名空间的子弹 id（`pvz:pea`，只作标识与日志）
-## [param faction_] 阵营（一般写 `source.faction`；僵尸子弹是 ZOMBIE）
-## [param damage_] 伤害，负数按 0 处理
-## [param scene_path] R2GA 动画场景，可空
-## [param source_] 发射者，可空
-func setup(bullet_id: StringName, faction_: Faction, damage_: int,
-		scene_path: String = "", source_: Entity = null) -> bool:
-	if bullet_id == &"":
-		Log.error("Bullet：子弹 id 为空，装配被拒绝")
+## [param faction_] 阵营；传 `NONE` 且给了 `source_` 时取发射者阵营
+func setup(def: BulletDef, faction_: Entity.Faction = Entity.Faction.NONE,
+		source_: Entity = null) -> bool:
+	if def == null:
+		Log.error("Bullet：子弹定义为空，无法装配")
 		return false
-	animation_scene = scene_path
+	if def.id == &"":
+		Log.error("Bullet：子弹定义缺 id（%s），装配被拒绝" % def.display_name)
+		return false
+	definition = def
 	source = source_
-	damage = maxi(damage_, 0)
-	var ok := _setup_entity(bullet_id, String(bullet_id), 1)
-	if ok:
-		set_faction(faction_)
-	return ok
+	damage = def.damage
+	if faction_ == Entity.Faction.NONE and source_ != null:
+		faction_ = source_.faction
+	if not _setup_entity(def.id, def.display_name, 1):
+		return false
+	set_faction(faction_)
+	pierce_left = -1 if def.pierces() else 0
+	return _setup_visual()
 
 
-## 起飞：方向（1 右 / -1 左）+ 速度（像素/秒，负数按 0 处理）
-func launch(dir: int = 1, speed_: float = 0.0) -> void:
-	direction = -1 if dir < 0 else 1
-	speed = maxf(speed_, 0.0)
-	## 子弹原画朝右（`_native_facing() = 1`），朝左时镜像
-	set_facing(direction)
+## 外观：静态贴图（场景里预置或补建 `Sprite`）或 R2GA 动画（`_create_animator()` 已挂好）
+func _setup_visual() -> bool:
+	if definition.texture_path != "":
+		var texture := AssetRegistry.get_texture(definition.texture_path)
+		if texture == null:
+			Log.error("Bullet：取不到贴图 %s（%s）"
+				% [definition.texture_path, String(definition.id)])
+			return false
+		_sprite = get_node_or_null(^"Sprite") as Sprite2D
+		if _sprite == null:
+			_sprite = Sprite2D.new()
+			_sprite.name = &"Sprite"
+			add_child(_sprite)
+		_sprite.texture = texture
+		_sprite.centered = true
+		_sprite.scale = Vector2(definition.scale_factor, definition.scale_factor)
+		_base_size = texture.get_size() * definition.scale_factor
+		return true
+	if definition.reanim_path != "":
+		if animator == null:
+			Log.error("Bullet：动画建立失败（%s）" % String(definition.id))
+			return false
+		return true
+	Log.error("Bullet：%s 既没有贴图也没有动画场景" % String(definition.id))
+	return false
 
 
-#region 飞行
-func _physics_process(delta: float) -> void:
-	if speed <= 0.0 or not is_alive():
+## 子弹不强制要有动画：没有 reanim 的子弹返回 null，`_requires_animator()` 放行
+func _create_animator() -> ReanimAnimator:
+	if definition == null or definition.reanim_path == "":
+		return null
+	var animator_node := get_node_or_null(^"Animator") as ReanimAnimator
+	if animator_node == null:
+		animator_node = ReanimAnimator.new()
+	if not animator_node.setup_scene(definition.reanim_path, "Bullet"):
+		if animator_node.get_parent() == null:
+			animator_node.free()
+		return null
+	if not animator_node.play(definition.animation, true):
+		Log.warn("Bullet：动画场景里没有 %s（%s）"
+			% [String(definition.animation), String(definition.id)])
+	return animator_node
+
+
+func _requires_animator() -> bool:
+	return false
+
+
+## 子弹原画朝右（植物子弹的方向）；倒飞 / 僵尸子弹靠 `launch()` 镜像
+func _native_facing() -> int:
+	return 1
+
+
+func _log_tag() -> String:
+	return "Bullet"
+#endregion
+
+
+#region 发射 / 运动
+## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用
+func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> void:
+	if definition == null:
+		Log.warn("Bullet：还没 setup，launch 被忽略")
 		return
-	_advance(delta)
+	position = from
+	age = 0.0
+	_hit_targets.clear()
+	_target = target
+	var speed := definition.speed_per_tick * TICKS_PER_SECOND
+	_accel_y = definition.lob_acc * TICKS_PER_SECOND * TICKS_PER_SECOND
+	_spin_deg = definition.rotation_deg
+	_spin_rate_deg = definition.spin_per_tick() * TICKS_PER_SECOND
+	var backwards := false
+	match definition.motion:
+		BulletDef.MOTION_STRAIGHT, BulletDef.MOTION_PUFF:
+			velocity = Vector2(speed, 0.0)
+		BulletDef.MOTION_BACKWARDS:
+			velocity = Vector2(-speed, 0.0)
+			backwards = true
+		BulletDef.MOTION_STAR:
+			var angle := 0.0
+			if definition.star_angles.size() > 0:
+				angle = definition.star_angles[direction_index % definition.star_angles.size()]
+			velocity = Vector2.from_angle(deg_to_rad(angle)) * speed
+		BulletDef.MOTION_LOBBED:
+			velocity = Vector2(speed, definition.lob_vz * TICKS_PER_SECOND)
+		BulletDef.MOTION_THREEPEATER:
+			var side := -1.0 if direction_index % 2 == 0 else 1.0
+			velocity = Vector2(speed, side * 3.0 * TICKS_PER_SECOND)
+		BulletDef.MOTION_HOMING:
+			velocity = Vector2(speed, 0.0)
+		_:
+			velocity = Vector2(speed, 0.0)
+	## 倒飞（僵尸豌豆 / 火豌豆反向）镜像贴图与动画
+	set_facing(-1 if backwards else 1)
+	if _sprite != null:
+		_sprite.flip_h = backwards
+	_update_visual()
 
 
-## 推进一帧：默认直线（像素/秒）。抛物线 / 追踪 / 撞地反弹的子类覆盖它
-func _advance(delta: float) -> void:
-	position.x += float(direction) * speed * delta
+## 推进一帧；宿主也可以关掉 `_process` 自己每 tick 调
+func advance(delta: float) -> void:
+	if definition == null or not is_alive():
+		return
+	age += delta
+	_drive(delta)
+	_spin_deg += _spin_rate_deg * delta
+	if definition.lifetime > 0.0 and age >= definition.lifetime:
+		die()
+		return
+	_update_visual()
+
+
+## 弹道：默认按 `BulletDef.motion` 推进；新运动类型覆盖它
+func _drive(delta: float) -> void:
+	var ticks := delta * TICKS_PER_SECOND
+	match definition.motion:
+		BulletDef.MOTION_LOBBED:
+			velocity.y += _accel_y * delta
+			position += velocity * delta
+		BulletDef.MOTION_THREEPEATER:
+			position += velocity * delta
+			velocity.y *= pow(0.97, ticks)
+		BulletDef.MOTION_HOMING:
+			_steer(delta)
+			position += velocity * delta
+			_spin_deg = rad_to_deg(velocity.angle())
+		_:
+			position += velocity * delta
+
+
+func _process(delta: float) -> void:
+	advance(delta)
+
+
+## 追踪：朝目标转（原版 `UpdateHomingMotion` 的近似实现）
+func _steer(delta: float) -> void:
+	if _target == null or not is_instance_valid(_target):
+		return
+	var to_target := _target.global_position - position
+	if to_target.length_squared() < 1.0:
+		return
+	var desired := to_target.normalized() * definition.speed_per_tick * TICKS_PER_SECOND
+	velocity = velocity.lerp(desired, clampf(delta * 3.0, 0.0, 1.0))
+
+
+func _update_visual() -> void:
+	if _sprite != null:
+		## 原版贴图按左上角画在 (mPosX, mPosY)，这里把子节点补到中心
+		_sprite.position = _base_size * 0.5
+		_sprite.rotation = deg_to_rad(_spin_deg)
+	if animator != null:
+		animator.position = definition.reanim_offset
 #endregion
 
 
@@ -106,6 +257,8 @@ func hit(target: Entity) -> bool:
 	target.take_damage(damage)
 	hit_target.emit(target)
 	_after_hit(target)
+	if pierce_left < 0:
+		return true
 	if pierce_left > 0:
 		pierce_left -= 1
 		return true
@@ -113,41 +266,16 @@ func hit(target: Entity) -> bool:
 	return true
 
 
-## 命中后的子类扩展（溅射 / 减速 / 特殊效果；默认什么都不做）
+## 命中后的子类扩展（溅射 / 减速 / 眩晕 / 特殊效果；默认什么都不做）
 func _after_hit(_target: Entity) -> void:
 	pass
 #endregion
 
 
-#region 装配钩子
-## 子弹不强制要有动画：`scene_path` 为空返回 null，`_requires_animator()` 放行
-func _create_animator() -> ReanimAnimator:
-	if animation_scene == "":
-		return null
-	var bullet_animator := ReanimAnimator.new()
-	if not bullet_animator.setup_scene(animation_scene, "Bullet"):
-		bullet_animator.free()
-		return null
-	return bullet_animator
-
-
-func _requires_animator() -> bool:
-	return false
-
-
-## 子弹原画朝右（植物子弹的方向）；僵尸子弹靠 `launch(-1, …)` 镜像
-func _native_facing() -> int:
-	return 1
-
-
-func _log_tag() -> String:
-	return "Bullet"
-#endregion
-
-
 #region 收场
-## 命中 / 超时收场：先停动画再移除（子类要播命中特效就覆盖这里，播完再 `_dispose()`）
+## 命中 / 过期：先隐藏并停动画，再移除（子类要播命中特效就覆盖这里，播完再 `_dispose()`）
 func _on_died() -> void:
+	visible = false
 	stop_animation()
 	_dispose()
 #endregion

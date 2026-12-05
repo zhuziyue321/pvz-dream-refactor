@@ -1,12 +1,12 @@
 extends RefCounted
-class_name ProjectileDef
-## 一种子弹 / 投掷物的静态定义：`projectile` 注册表里登记的值。
+class_name BulletDef
+## 一种子弹 / 投掷物的静态定义：`bullet` 注册表里登记的值。
 ##
-## 只放数据。移动 / 旋转 / 生命周期由 `Projectile` 节点按这里的 `motion` 与速度跑，
-## 命中判定归未来的战斗系统（这里只记伤害与效果标记）。
+## 只放数据：外观（贴图 / R2GA 动画场景）、伤害、运动类型与参数、生命周期、效果标记。
+## 运行时的位移 / 旋转 / 命中 / 阵营结算都在 `Bullet`（`extends Entity`）里。
 ##
 ## ⚠️ `speed` / `spin_*` / 抛物线的初速与加速度都是**原版每 tick**口径（100 tick/s），
-##    `Projectile` 运行时乘 100 换成 px/s，别在这里提前换算。
+##    `Bullet` 运行时乘 100 换成 px/s，别在这里提前换算。
 
 ## 运动类型（照原版 `ProjectileMotion`）
 const MOTION_STRAIGHT := &"straight"
@@ -34,7 +34,7 @@ var spin_min: float = 0.0
 var spin_max: float = 0.0
 ## 贴图缩放（原版 `aScaleX/aScaleY`）
 var scale_factor: float = 1.0
-## 子弹自己的场景（`res://.../scenes/<id>.tscn`），注册表按它实例化
+## 子弹自己的场景（`res://src/core/bullet/scenes/<id>.tscn`），注册表按它实例化
 var scene_path: String = ""
 ## 静态贴图（`res://`）；与 `reanim_path` 二选一
 var texture_path: String = ""
@@ -56,8 +56,8 @@ var star_angles: PackedFloat32Array = PackedFloat32Array()
 var flags: Dictionary = {}
 
 
-static func from_dict(data: Dictionary) -> ProjectileDef:
-	var def := ProjectileDef.new()
+static func from_dict(data: Dictionary) -> BulletDef:
+	var def := BulletDef.new()
 	def.id = StringName(data.get("id", ""))
 	def.display_name = String(data.get("name", ""))
 	def.damage = int(data.get("damage", 0))
@@ -87,6 +87,7 @@ static func from_dict(data: Dictionary) -> ProjectileDef:
 	return def
 
 
+## 每 tick 自转角度（区间内随机，区间相同就是定值）
 func spin_per_tick() -> float:
 	if is_equal_approx(spin_min, spin_max):
 		return spin_min

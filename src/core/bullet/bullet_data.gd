@@ -1,6 +1,6 @@
 extends RefCounted
-class_name ProjectileData
-## 全部子弹 / 投掷物的静态数据表（`projectile` 注册表的登记源）。
+class_name BulletData
+## 全部子弹 / 投掷物的静态数据表（`bullet` 注册表的登记源）。
 ##
 ## 数据来源：原版 `Lawn/Projectile.cpp`：
 ##   · `gProjectileDefinition[]` —— 伤害；
@@ -9,7 +9,7 @@ class_name ProjectileData
 ##     运行时乘 100 换成 px/s）；
 ##   · `Projectile::Draw()` —— 贴图 id，再到 `pak/properties/resources.xml` 查实际文件。
 ##
-## 每颗子弹都有自己的 `.tscn`（`src/core/projectile/scenes/<id>.tscn`）：
+## 每颗子弹都有自己的 `.tscn`（`src/core/bullet/scenes/<id>.tscn`）：
 ## 场景里预置 `Sprite`（静态贴图）或 `Animator`（`ReanimAnimator`），注册表按 `scene` 实例化。
 ## 表现分两种：
 ##   · `texture` —— 静态贴图（豌豆 / 西瓜 / 玉米 / 篮球 / 星星 …），旋转与缩放照原版；
@@ -18,10 +18,10 @@ class_name ProjectileData
 ## ⚠️ 这张表是**登记顺序**，不要按字母重排。
 ## ⚠️ 条件编译里的 `PROJECTILE_PIERCE_SPIKE` / `LETTUCE` / `BEE` 不在 pak 里，不登记。
 
-const PROJECTILES: Array[Dictionary] = [
+const BULLETS: Array[Dictionary] = [
 	{
 		"id": &"pvz:pea",
-		"scene": "res://src/core/projectile/scenes/pea.tscn",
+		"scene": "res://src/core/bullet/scenes/pea.tscn",
 		"name": "豌豆",
 		"damage": 20,
 		"motion": &"straight",
@@ -31,7 +31,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:snowpea",
-		"scene": "res://src/core/projectile/scenes/snowpea.tscn",
+		"scene": "res://src/core/bullet/scenes/snowpea.tscn",
 		"name": "寒冰豌豆",
 		"damage": 20,
 		"motion": &"straight",
@@ -41,7 +41,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:cabbage",
-		"scene": "res://src/core/projectile/scenes/cabbage.tscn",
+		"scene": "res://src/core/bullet/scenes/cabbage.tscn",
 		"name": "卷心菜",
 		"damage": 40,
 		"motion": &"lobbed",
@@ -54,7 +54,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:melon",
-		"scene": "res://src/core/projectile/scenes/melon.tscn",
+		"scene": "res://src/core/bullet/scenes/melon.tscn",
 		"name": "西瓜",
 		"damage": 80,
 		"motion": &"lobbed",
@@ -67,7 +67,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:puff",
-		"scene": "res://src/core/projectile/scenes/puff.tscn",
+		"scene": "res://src/core/bullet/scenes/puff.tscn",
 		"name": "孢子",
 		"damage": 20,
 		"motion": &"puff",
@@ -79,7 +79,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:wintermelon",
-		"scene": "res://src/core/projectile/scenes/wintermelon.tscn",
+		"scene": "res://src/core/bullet/scenes/wintermelon.tscn",
 		"name": "冰西瓜",
 		"damage": 80,
 		"motion": &"lobbed",
@@ -92,7 +92,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:fireball",
-		"scene": "res://src/core/projectile/scenes/fireball.tscn",
+		"scene": "res://src/core/bullet/scenes/fireball.tscn",
 		"name": "火豌豆",
 		"damage": 40,
 		"motion": &"straight",
@@ -105,7 +105,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:star",
-		"scene": "res://src/core/projectile/scenes/star.tscn",
+		"scene": "res://src/core/bullet/scenes/star.tscn",
 		"name": "星星",
 		"damage": 20,
 		"motion": &"star",
@@ -119,7 +119,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:spike",
-		"scene": "res://src/core/projectile/scenes/spike.tscn",
+		"scene": "res://src/core/bullet/scenes/spike.tscn",
 		"name": "尖刺",
 		"damage": 20,
 		"motion": &"straight",
@@ -129,7 +129,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:basketball",
-		"scene": "res://src/core/projectile/scenes/basketball.tscn",
+		"scene": "res://src/core/bullet/scenes/basketball.tscn",
 		"name": "篮球",
 		"damage": 75,
 		"motion": &"lobbed",
@@ -142,7 +142,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:kernel",
-		"scene": "res://src/core/projectile/scenes/kernel.tscn",
+		"scene": "res://src/core/bullet/scenes/kernel.tscn",
 		"name": "玉米粒",
 		"damage": 20,
 		"motion": &"lobbed",
@@ -155,7 +155,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:cobbig",
-		"scene": "res://src/core/projectile/scenes/cobbig.tscn",
+		"scene": "res://src/core/bullet/scenes/cobbig.tscn",
 		"name": "玉米加农炮",
 		"damage": 300,
 		"motion": &"lobbed",
@@ -169,7 +169,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:butter",
-		"scene": "res://src/core/projectile/scenes/butter.tscn",
+		"scene": "res://src/core/bullet/scenes/butter.tscn",
 		"name": "黄油",
 		"damage": 40,
 		"motion": &"lobbed",
@@ -183,7 +183,7 @@ const PROJECTILES: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:zombie_pea",
-		"scene": "res://src/core/projectile/scenes/zombie_pea.tscn",
+		"scene": "res://src/core/bullet/scenes/zombie_pea.tscn",
 		"name": "僵尸豌豆",
 		"damage": 20,
 		"motion": &"backwards",
