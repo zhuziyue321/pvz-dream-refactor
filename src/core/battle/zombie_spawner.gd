@@ -37,6 +37,11 @@ var _registries: ModRegistries = null
 var _allowed: Array[StringName] = []
 ## 本波放出的僵尸（调试 / 关卡脚本读）
 var _wave_zombies: Array[Zombie] = []
+## 整关出怪表（setup 时一次性预生成；每项一波）
+##
+## 原版 `Board::PickZombieWaves()` 在开场就把 `mZombiesInWave` 填满，
+## 展示僵尸按这份表统计；本作同样在开战前预生成，波次开始时直接取用。
+var _wave_plan: Array[Array] = []
 var _rng := RandomNumberGenerator.new()
 
 
@@ -52,12 +57,28 @@ func setup(battle_manager: BattleManager, registries: ModRegistries) -> bool:
 	_registries = registries
 	_rng.randomize()
 	_allowed = manager.level.get_allowed_zombies(registries)
+	_build_wave_plan()
 	if not manager.wave_started.is_connected(_on_wave_started):
 		manager.wave_started.connect(_on_wave_started)
 	Log.info("出怪系统：就绪（%s / 允许 %d 种僵尸 / 共 %d 波）"
 		% [String(manager.level.level_id), _allowed.size(),
 			manager.level.get_wave_count(manager.round_index)])
 	return true
+
+
+## 整关出怪表（按波次；展示僵尸 / 调试探针读）
+func get_wave_plan() -> Array[Array]:
+	return _wave_plan
+
+
+## 展示僵尸用的整关清单（摊平所有波次；预览自己按原版规则过滤旗帜 / 雪人等）
+func get_preview_zombie_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for wave: Array in _wave_plan:
+		var wave_ids: Array[StringName] = []
+		wave_ids.assign(wave)
+		ids.append_array(wave_ids)
+	return ids
 
 
 ## 本波已经放出的僵尸（宿主 / 调试探针用；波与波之间会被下一波覆盖）
@@ -89,12 +110,37 @@ func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 
 
 #region 内部：订流程
+## 开场预生成整关出怪表（原版 `PickZombieWaves()` 在进关时就填好 `mZombiesInWave`）
+##
+## 提前算好有两个好处：展示僵尸统计的就是真正会出的僵尸；波次开始时不再掷骰，
+## 续玩 / 重开也走同一份表。
+func _build_wave_plan() -> void:
+	_wave_plan.clear()
+	if manager == null or manager.level == null:
+		return
+	var total := manager.level.get_wave_count(manager.round_index)
+	if total <= 0:
+		return
+	var flow := manager.get_flow()
+	for wave in range(1, total + 1):
+		## `BattleFlow.is_flag_wave()` 是 1 起口径（`_spawn_next_wave()` 直接传 wave）
+		var is_flag := flow != null and flow.is_flag_wave(wave)
+		_wave_plan.append(ZombieWaves.build_wave(_registries, _allowed,
+			manager.level.adventure_level, manager.round_index,
+			wave, is_flag, total, _rng))
+
+
 func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 	if manager == null or not is_instance_valid(manager):
 		return
-	var ids := ZombieWaves.build_wave(_registries, _allowed,
-		manager.level.adventure_level, manager.round_index,
-		wave, is_flag, total, _rng)
+	var ids: Array[StringName] = []
+	if wave >= 1 and wave <= _wave_plan.size():
+		ids.assign(_wave_plan[wave - 1])
+	else:
+		## 预生成失败 / 外部手工加波时退回现算，宁可出怪也不要静默少一波
+		ids = ZombieWaves.build_wave(_registries, _allowed,
+			manager.level.adventure_level, manager.round_index,
+			wave, is_flag, total, _rng)
 	spawn_wave(ids, wave, is_flag)
 #endregion
 

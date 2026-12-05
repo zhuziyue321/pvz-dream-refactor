@@ -59,10 +59,6 @@ const READY_OFFSETS: Array[Vector2] = [
 const READY_SCALES: Array[float] = [1.0, 1.0, 1.3]
 ## 每张字卡停留时长（Dream `UIRemindWord.ready_set_plant()`）
 const READY_CARD_SECONDS := 0.6
-## 展示僵尸的预览份数 / 落点（草坪坐标；原版 CutScene 把出怪表摆到草坪右沿外的马路上）
-## 镜头右移后可见区 0..1066 → 247..1313，这三个 x 落在屏幕约 696 / 756 / 816。
-const ZOMBIE_PREVIEW_COUNT := 3
-const ZOMBIE_PREVIEW_X := [810.0, 870.0, 930.0]
 
 @onready var _map_slot: Control = $MapSlot
 @onready var _sun_layer: Control = $SunLayer
@@ -117,8 +113,8 @@ var _almanac: Control = null
 var _tutorial_advice: TutorialAdvice = null
 ## 「准备…安放…植物」三张字卡容器
 var _ready_set_layer: Control = null
-## 展示僵尸阶段摆在草坪右侧的预览僵尸（相机归位时清掉）
-var _preview_zombies: Array[Node] = []
+## 展示僵尸阶段摆在街道上的预览群（相机归位时清掉）
+var _zombie_preview: ZombiePreview = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 ## 教程等待条件用的计数：捡起的卡 / 收走的阳光
@@ -454,33 +450,32 @@ func take_resume_snapshot() -> Dictionary:
 	return _resume_snapshot
 
 
-## 展示僵尸：按本关出怪表在草坪右沿外摆几只静态僵尸，镜头右移由流程事件接着调
+## 展示僵尸：把本关整关出怪表摆到街道上（原版 `CutScene::PlaceStreetZombies()`）
 ##
-## 原版这一拍不在画面上挂文字；预览僵尸只播 idle，不参与战斗。
+## 出怪表取 `ZombieSpawner` 开场预生成的整关清单；清单取不到（出怪系统没起来 /
+## 关卡是手写事件）才退回事件传入的 `zombie_ids`。镜头右移由流程事件接着调。
 func show_zombie_preview(zombie_ids: Array[StringName]) -> void:
 	_clear_zombie_preview()
 	if _manager == null or _manager.get_battlefield() == null:
 		return
 	var ids := zombie_ids.duplicate()
-	if ids.is_empty():
-		ids.append(&"pvz:normal")
-	var rows := _manager.get_row_count()
-	for i in range(ZOMBIE_PREVIEW_COUNT):
-		var animator := ZombieRegistry.create_animator(ModLoader.registries,
-			ids[i % ids.size()])
-		if animator == null:
-			continue
-		var row := clampi(i, 0, maxi(rows - 1, 0))
-		var y := 0.0
-		if _manager.get_map() != null:
-			y = _manager.get_map().get_zombie_y(ZOMBIE_PREVIEW_X[i], row)
-		else:
-			y = float(row) * 100.0 + BattleMap.LAWN_YMIN - BattleMap.ZOMBIE_Y_OFFSET
-		animator.position = Vector2(ZOMBIE_PREVIEW_X[i], y)
-		_manager.get_battlefield().add_child(animator)
-		animator.play_idle()
-		_preview_zombies.append(animator)
-	Log.info("战斗场景：展示僵尸预览（%d 只）" % _preview_zombies.size())
+	if _spawner != null:
+		var plan_ids := _spawner.get_preview_zombie_ids()
+		if not plan_ids.is_empty():
+			ids = plan_ids
+	var preview := ZombiePreview.new()
+	preview.name = "ZombiePreview"
+	if not preview.setup(_manager, _camera, get_viewport_rect().size):
+		preview.free()
+		return
+	_manager.get_battlefield().add_child(preview)
+	var count := preview.build(ids)
+	if count <= 0:
+		preview.clear()
+		preview.queue_free()
+		return
+	_zombie_preview = preview
+	Log.info("战斗场景：展示僵尸预览（%d 只 / 出怪表 %d 只）" % [count, ids.size()])
 
 
 ## 镜头右移看预览僵尸（事件在摆好僵尸并停留后调，对齐 Dream `move_look_zombie`）
@@ -491,10 +486,10 @@ func move_camera_look_zombie() -> void:
 
 
 func _clear_zombie_preview() -> void:
-	for node: Node in _preview_zombies:
-		if is_instance_valid(node):
-			node.queue_free()
-	_preview_zombies.clear()
+	if _zombie_preview != null and is_instance_valid(_zombie_preview):
+		_zombie_preview.clear()
+		_zombie_preview.queue_free()
+	_zombie_preview = null
 
 
 ## 选卡：原版 `SeedChooserScreen` 未移植，卡槽已按解锁进度填好，直接放行流程
