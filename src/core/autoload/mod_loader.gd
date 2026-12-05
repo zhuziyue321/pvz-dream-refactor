@@ -35,6 +35,8 @@ const DEFAULT_ENTRY := "main.gd"
 const OVERRIDE_PATH := "user://mods.cfg"
 ## 覆盖表的段名：一条 `id = true/false`
 const OVERRIDE_SECTION := "enabled"
+## 本体内容登记脚本（走 AssetRegistry 按路径取，避免与 autoload 互引成环）
+const CORE_CONTENT_SCRIPT := "res://src/core/battle/core_battle_content.gd"
 
 ## 已安装模组：id → bool（运行期关掉 / 清单里禁用 / 依赖不满足 / 安装失败的留 false，不能按 size 算个数）
 var installed_mods: Dictionary = {}
@@ -61,12 +63,17 @@ var _overrides: Dictionary = {}
 var _disabled_mods: Dictionary = {}
 ## 本轮是否已经发过 `core.mods_loaded`（空载时也要发一次）
 var _all_loaded_fired := false
+## 本体内容（战斗场景 / 战斗流程 …）是否已经登记：注册表被 `unload_all()` 清空后要重新登记
+var _core_content_registered := false
 
 
 func _init() -> void:
 	events = ModEventBus.new()
 	registries = ModRegistries.new()
 	_read_overrides()
+	## 本体内容在 autoload 初始化时就登记：任何入口（含直接运行主菜单 / 探针）取表都拿得到；
+	## `prepare_install()` 里还会再调一次（幂等），热重载 `unload_all()` 后自动重建。
+	_register_core_content()
 
 
 ## 扫描 `res://mods/`、解析依赖、排好待装队列，返回本次待装个数
@@ -83,6 +90,8 @@ func prepare_install() -> int:
 	_manifests.clear()
 	_disabled_mods.clear()
 	_all_loaded_fired = false
+	## 本体内容必须先于模组登记：模组 on_load() 里会引用 `pvz:front_day` / `pvz:adventure`
+	_register_core_content()
 
 	## 候选：清单里启用的模组；目录名升序进来，同层排序的确定性靠它
 	var candidates: Array[Dictionary] = []
@@ -283,7 +292,29 @@ func unload_all() -> void:
 	_all_loaded_fired = false
 	events.clear()
 	registries.clear()
+	## 注册表被清空，本体内容也要跟着重建（否则热重载后 `battle_scene` 等核心表是空的）
+	_core_content_registered = false
+	_register_core_content()
 	Log.info("ModLoader：已卸载全部模组，事件监听与注册表一并清空")
+
+
+#region 本体内容
+## 登记本体内容（战斗场景 / 战斗流程 …）；已登记过就跳过，返回是否本次真的登记了
+##
+## 走 `AssetRegistry` 按路径取脚本再 `call` 静态方法，而不是 `class_name` 引用：
+## 本类是 autoload，直接引用 `CoreBattleContent` 会与它的历史依赖形成脚本环。
+func _register_core_content() -> bool:
+	if _core_content_registered:
+		return false
+	var script := AssetRegistry.get_resource(CORE_CONTENT_SCRIPT) as Script
+	if script == null:
+		Log.error("ModLoader：本体内容脚本取不到（%s），核心内容不会出现在注册表里"
+			% CORE_CONTENT_SCRIPT)
+		return false
+	script.call("register_all", registries)
+	_core_content_registered = true
+	return true
+#endregion
 
 
 #region 发现
