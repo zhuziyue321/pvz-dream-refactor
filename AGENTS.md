@@ -27,6 +27,7 @@
 7. 一关专属机制留在关卡脚本，复用 ≥2~3 关才上浮。
 8. 交付前跑编译门禁：`powershell -ExecutionPolicy Bypass -File test/check_scripts.ps1`，`result=PASS` 即算过。
 9. 表现以 `../stabledecompile-master` 为准，差异写进注释或 `docs/备忘.md`。
+10. `pak/` **只读**：不手改 / 不增删 / 不改名里面任何一个文件（Godot 自动生成的 `.import` 不去手改）。要换贴图、音频就放 `assets/`，由代码或 `AssetRegistry` 指向 `assets/` 的那份。
 
 > 完整表述、例外与落位见 `docs/规范.md`；这里不重复。
 
