@@ -50,7 +50,7 @@ const ZOMBIE_COUNTDOWN_RANGE := 600
 const ZOMBIE_COUNTDOWN_BEFORE_FLAG := 4500
 ## 原版逻辑时钟：100 tick = 1 秒
 const TICKS_PER_SECOND := 100.0
-## 每几波插一面旗（原版 `mCurrentWave % 10 == 0`）
+## 每几波插一面旗（原版 `GetNumWavesPerFlag()` 的默认值）
 const FLAG_WAVE_EVERY := 10
 ## 存档阶段版本：`to_dict` 写、`restore` 读。
 ## v1 = 流程化前的 6 阶段（IDLE/INTRO/CHOOSE_CARDS/BATTLE/WIN/LOSE），
@@ -150,9 +150,28 @@ func is_finished() -> bool:
 	return phase == Phase.WIN or phase == Phase.LOSE
 
 
-## 这一波是否是旗帜波（每 10 波；原版 `mCurrentWave % 10 == 0` 且从 1 起）
+## 本关几波一面旗（原版 `Board::GetNumWavesPerFlag()`）
+##
+## 首周目且整关不足 10 波时，整关只算一面旗（1-2 的 6 波、1-3 的 8 波都是第 6 / 8 波插旗）；
+## 其余每 10 波一面旗。二周目加过波后一律走 10。
+func get_waves_per_flag() -> int:
+	if round <= 1 and wave_count < FLAG_WAVE_EVERY:
+		return maxi(wave_count, 1)
+	return FLAG_WAVE_EVERY
+
+
+## 这一波（1 起）是否是旗帜波（原版 `Board::IsFlagWave()`）
+##
+## 原版首周目 1-1 永远没有旗帜波；其余按 `get_waves_per_flag()` 取余。
 func is_flag_wave(wave_index: int) -> bool:
-	return wave_index > 0 and wave_index % FLAG_WAVE_EVERY == 0
+	if wave_index <= 0:
+		return false
+	if round <= 1 and level == 1:
+		return false
+	var waves_per_flag := get_waves_per_flag()
+	if waves_per_flag <= 0:
+		return false
+	return wave_index % waves_per_flag == 0
 
 
 ## 已发波数 / 总波数（0~1，进度条用）

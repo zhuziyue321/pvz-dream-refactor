@@ -10,6 +10,8 @@ func _init() -> void:
 	scene_id = BattleScenes.FRONT_DAY
 	wave_count = 6
 
+	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 2 关一行；权重 0 的只由固定规则放）
+	allowed_zombies = [&"pvz:normal", &"pvz:flag"]
 ## 原版 1-2 首周目首波要等 50 秒（`ZOMBIE_COUNTDOWN * 2`），二周目回到 18 秒。
 func get_first_wave_delay(round_index: int = 1) -> float:
 	if round_index == 1:

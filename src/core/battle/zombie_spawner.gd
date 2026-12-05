@@ -1,0 +1,150 @@
+class_name ZombieSpawner
+extends Node
+## 每场一个的**出怪执行器**：把 `ZombieWaves` 算出来的一波清单放进场。
+##
+## 分工：
+##   · 「这一波出哪些僵尸」= `ZombieWaves.build_wave()`（纯数据，允许种类取关卡脚本的
+##     `allowed_zombies`）；
+##   · 「放在哪一行」= 本类（水面 / 屋顶 / 舞王的行限制，原版
+##     `Board::RowCanHaveZombieType()`）；
+##   · 「建实体 / 入树 / 登记」= `BattleManager.spawn_zombie()`。
+##
+## 进场口径（原版 `Zombie::ZombieInitialize()` + `Board::SpawnZombieWave()`）：
+## 一波同帧全部生成，位置只在 0~40 像素里随机错开；旗帜波再整体往场外挪 40 像素。
+##
+## 与原版的差异：
+##   · 钉耙吸引 / 割草机行保护没接 → 可用行均等随机（原版是平滑权重）；
+##   · 泳池行的普通僵尸原版会在同一份 reanim 里显示 `Zombie_duckytube` 轨道，
+##     本作僵尸模块还没接「按行显示部件」，这里直接换成 `pvz:ducky_tube`（同血同速）；
+##     路障 / 铁桶 / 旗帜的鸭子圈轨道同样没接，先保持原类型（画面差异见 docs）。
+
+## 原版 `ZOMBIE_START_RANDOM_OFFSET`：一波内每只的入场错开（像素）
+const SPAWN_RANDOM_OFFSET := 40.0
+## 原版旗帜波额外往场外挪的像素（`if (IsFlagWave) mPosX += 40.0f`）
+const FLAG_WAVE_EXTRA_OFFSET := 40.0
+## 前几波水面只出纯水生僵尸（原版 `RowCanHaveZombieType()` 的 `aCurrentWave < 5`）
+const FIRST_POOL_SAFE_WAVES := 5
+## 泳池行普通僵尸的替代类型（同 reanim、同血量、同速度，只多鸭子圈）
+const POOL_NORMAL_SUBSTITUTE := &"pvz:ducky_tube"
+
+## 本场管理器（进程内唯一入口；随战斗场景销毁）
+var manager: BattleManager = null
+
+## 注册表集合（`ZombieWaves` / 类型替换用）
+var _registries: ModRegistries = null
+## 本关允许出现的僵尸（`BattleLevel.allowed_zombies` 解析结果）
+var _allowed: Array[StringName] = []
+## 本波放出的僵尸（调试 / 关卡脚本读）
+var _wave_zombies: Array[Zombie] = []
+var _rng := RandomNumberGenerator.new()
+
+
+## 接管一场战斗：取本关允许列表并订阅 `wave_started`
+##
+## 反过来的装配顺序不行：`BattleManager` 必须在 `setup()` 之后、开打之前就绪，
+## 否则第一波的 `wave_started` 会漏掉（宿主的 `_ready()` 里先建管理器再建本类）。
+func setup(battle_manager: BattleManager, registries: ModRegistries) -> bool:
+	if battle_manager == null or battle_manager.level == null:
+		Log.error("出怪系统：战斗管理器或关卡定义为空，无法建立")
+		return false
+	manager = battle_manager
+	_registries = registries
+	_rng.randomize()
+	_allowed = manager.level.get_allowed_zombies(registries)
+	if not manager.wave_started.is_connected(_on_wave_started):
+		manager.wave_started.connect(_on_wave_started)
+	Log.info("出怪系统：就绪（%s / 允许 %d 种僵尸 / 共 %d 波）"
+		% [String(manager.level.level_id), _allowed.size(),
+			manager.level.get_wave_count(manager.round_index)])
+	return true
+
+
+## 本波已经放出的僵尸（宿主 / 调试探针用；波与波之间会被下一波覆盖）
+func get_wave_zombies() -> Array[Zombie]:
+	var out: Array[Zombie] = []
+	for zombie: Zombie in _wave_zombies:
+		if is_instance_valid(zombie):
+			out.append(zombie)
+	return out
+
+
+## 手工放一波（关卡脚本做「固定登场」时可以直接调；`is_flag` 只影响入场偏移）
+func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
+		is_flag: bool = false) -> Array[Zombie]:
+	_wave_zombies.clear()
+	if manager == null or not is_instance_valid(manager):
+		return _wave_zombies
+	var extra := FLAG_WAVE_EXTRA_OFFSET if is_flag else 0.0
+	for zombie_id: StringName in zombie_ids:
+		var lane := _pick_lane(zombie_id, wave_number)
+		var actual := _resolve_type(zombie_id, lane)
+		var zombie := manager.spawn_zombie(actual, lane, extra)
+		if zombie != null:
+			_wave_zombies.append(zombie)
+	Log.info("出怪系统：第 %d 波放出 %d/%d 只（%s）"
+		% [wave_number, _wave_zombies.size(), zombie_ids.size(),
+			"旗帜波" if is_flag else "普通波"])
+	return _wave_zombies
+
+
+#region 内部：订流程
+func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
+	if manager == null or not is_instance_valid(manager):
+		return
+	var ids := ZombieWaves.build_wave(_registries, _allowed,
+		manager.level.adventure_level, manager.round_index,
+		wave, is_flag, total, _rng)
+	spawn_wave(ids, wave, is_flag)
+#endregion
+
+
+#region 内部：选行 / 换皮
+## 挑一条这一只僵尸能走的行（原版 `Board::PickRowForNewZombie()`）
+##
+## 可用行均等随机；一行都挑不出来时退回全部行 —— 宁可放在不合地形的行，
+## 也不要「本波少了一只」把清场判定拖住。
+func _pick_lane(zombie_id: StringName, wave_number: int) -> int:
+	var rows := manager.get_row_count()
+	if rows <= 0:
+		return 0
+	var map := manager.get_map()
+	var wave_index := maxi(wave_number - 1, 0)
+	var candidates: Array[int] = []
+	for row in range(rows):
+		if _row_allows(zombie_id, row, wave_index, map, rows):
+			candidates.append(row)
+	if candidates.is_empty():
+		for row in range(rows):
+			candidates.append(row)
+	return candidates[_rng.randi_range(0, candidates.size() - 1)]
+
+
+## 这一行放不放得下这种僵尸（原版 `Board::RowCanHaveZombieType()`）
+func _row_allows(zombie_id: StringName, row: int, wave_index: int,
+		map: BattleMap, rows: int) -> bool:
+	var in_pool := map != null and map.is_pool_row(row)
+	if in_pool:
+		## 泳池行只收能进水的；前 5 波只收潜水 / 海豚这类纯水生
+		if not ZombieWaves.can_enter_pool(zombie_id):
+			return false
+		if wave_index < FIRST_POOL_SAFE_WAVES and not ZombieWaves.is_pool_only(zombie_id):
+			return false
+	elif ZombieWaves.is_pool_only(zombie_id):
+		return false
+	if map != null and map.is_roof_stage() and not ZombieWaves.can_walk_roof(zombie_id):
+		return false
+	## 非泳池关的舞王要保证上下两行能站伴舞，只落中间行
+	if zombie_id == &"pvz:dancer" and (map == null or not map.is_pool_stage()):
+		return row > 0 and row < rows - 1
+	return true
+
+
+## 泳池行的普通僵尸换成鸭子救生圈版本（见文件头「与原版的差异」）
+func _resolve_type(zombie_id: StringName, lane: int) -> StringName:
+	var map := manager.get_map()
+	if map == null or not map.is_pool_row(lane) or zombie_id != &"pvz:normal":
+		return zombie_id
+	if ZombieRegistry.find(_registries, POOL_NORMAL_SUBSTITUTE) == null:
+		return zombie_id
+	return POOL_NORMAL_SUBSTITUTE
+#endregion

@@ -71,6 +71,9 @@ var starting_sun: int = 50
 var card_slot_count: int = 6
 ## 本关固定卡组（`card` 表 id）；留空 = 按冒险解锁进度自动取前 N 张
 var starting_cards: Array[StringName] = []
+## 本关允许出现的僵尸（`zombie` 表 id，原版 `gZombieAllowedLevels` 的一行）；
+## 留空 = 按 `starting_level <= 本关` 兜底（模组关卡不用抄这张表）
+var allowed_zombies: Array[StringName] = []
 
 ## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
@@ -128,6 +131,34 @@ func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 		return cards
 	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
 		clampi(card_slot_count, 1, 10))
+#endregion
+
+
+#region 出怪（本关允许的种类）
+## 本关允许出哪些僵尸：`allowed_zombies` 优先（关卡脚本自己指定）；
+## 没填时按「登记顺序 + `starting_level <= 本关` + 权重 > 0」兜底。
+##
+## 返回的是**注册顺序**（原版枚举顺序），出怪表的固定登场 / 最后一波补齐按它排。
+## 权重 0 的类型（旗帜 / 伴舞 / 小鬼…）也可以留在列表里：随机抽取会跳过它们，
+## 它们只由「旗帜波补旗子」「关卡固定出怪」这类显式规则放。
+func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
+	var ids: Array[StringName] = []
+	if not allowed_zombies.is_empty():
+		for zombie_id: StringName in allowed_zombies:
+			if ZombieRegistry.find(registries, zombie_id) == null:
+				Log.error("BattleLevel(%s)：允许出怪列表里的 %s 没有登记，已跳过"
+					% [String(level_id), String(zombie_id)])
+				continue
+			ids.append(zombie_id)
+		return ids
+	for zombie_id: StringName in ZombieRegistry.get_registered_ids(registries):
+		var def := ZombieRegistry.find(registries, zombie_id)
+		if def == null or def.starting_level <= 0 or def.pick_weight <= 0:
+			continue
+		if def.starting_level > maxi(adventure_level, 1):
+			continue
+		ids.append(zombie_id)
+	return ids
 #endregion
 
 

@@ -9,3 +9,5 @@ func _init() -> void:
 	display_name = "2-4"
 	scene_id = BattleScenes.FRONT_NIGHT
 	wave_count = 20
+	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 14 关一行；权重 0 的只由固定规则放）
+	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:pole_vaulter", &"pvz:screen_door"]

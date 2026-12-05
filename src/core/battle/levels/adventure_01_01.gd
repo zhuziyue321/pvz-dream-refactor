@@ -9,5 +9,7 @@ func _init() -> void:
 	display_name = "1-1"
 	scene_id = BattleScenes.FRONT_DAY
 	wave_count = 4
+	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 1 关一行；权重 0 的只由固定规则放）
+	allowed_zombies = [&"pvz:normal", &"pvz:flag"]
 	## 原版 1-1 开局阳光 150（Dream `adventure_01_01.gd` 的 start_sun）
 	starting_sun = 150

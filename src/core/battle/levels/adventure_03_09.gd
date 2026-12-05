@@ -9,3 +9,5 @@ func _init() -> void:
 	display_name = "3-9"
 	scene_id = BattleScenes.BACKYARD
 	wave_count = 30
+	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 29 关一行；权重 0 的只由固定规则放）
+	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket", &"pvz:pole_vaulter", &"pvz:zomboni", &"pvz:bobsled", &"pvz:dolphin_rider"]

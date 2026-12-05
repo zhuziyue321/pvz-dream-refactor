@@ -17,7 +17,8 @@ extends Node
 ##   `battle_finished`
 ##
 ## 不做的事：关卡流程编排（`BattleLevel.run_flow()` + `timeline/`）、出怪表、
-## 僵尸移动 / 攻击、HUD。要出怪就调 `spawn_zombie()`，要种植物就调 `place_plant()`；
+## 僵尸移动 / 攻击、HUD。「本关出哪些僵尸」归 `ZombieWaves`（允许种类写在关卡脚本），
+## 「放哪一行」归 `ZombieSpawner`；本类只管 `spawn_zombie()` 建实体 / 入树 / 登记。
 ## 僵尸进屋调 `notify_house_reached()`；场上僵尸清光由本类自己判（最后一波发完 + 无存活僵尸）。
 ##
 ## 时序：`BattleFlow.advance()` 仍由 `BattleEventStartBattle` 每帧调（开战那一段的节奏归流程），
@@ -48,6 +49,8 @@ signal battle_finished(won: bool)
 const PLANT_COLUMNS := BattleMap.COLUMNS
 ## 僵尸出生点相对棋盘右沿的偏移（原版从屏幕外走进来）
 const ZOMBIE_SPAWN_OFFSET_X := 40.0
+## 一波内每只的入场随机错开（原版 `ZOMBIE_START_RANDOM_OFFSET` = 40）
+const ZOMBIE_SPAWN_RANDOM_OFFSET := 40.0
 
 ## 本关定义（参数 + 流程）
 var level: BattleLevel = null
@@ -80,6 +83,8 @@ var _started_emitted := false
 var _finished_emitted := false
 ## 是否已经收尾（退出关卡后不再推进卡槽 / 出怪 / 种植）
 var _closing := false
+## 出怪入场位置随机（原版 `Rand(ZOMBIE_START_RANDOM_OFFSET)`）
+var _spawn_rng := RandomNumberGenerator.new()
 
 
 #region 装配 / 生命周期
@@ -109,6 +114,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_started_emitted = false
 	_finished_emitted = false
 	_closing = false
+	_spawn_rng.randomize()
 	if flow_instance != null:
 		flow = flow_instance
 	else:
@@ -356,9 +362,10 @@ func remove_plant(plant: Plant) -> void:
 #region 僵尸
 ## 放一只僵尸到某一行：成功返回实体（已入树），失败返回 null
 ##
-## 出生点在棋盘右沿之外；之后的行走 / 啃食由僵尸自己的组件推进，
-## 走到棋盘边缘时它会发 `reached_house`，本类据此判负。
-func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
+## 出生点在棋盘右沿之外（原版 `mPosX = 780 + Rand(40)`）：一波同帧生成时靠
+## [param extra_offset_x] 再整体往场外挪（旗帜波 +40），本类自己叠 0~40 的随机错开。
+## 之后的行走 / 啃食由僵尸自己的组件推进，走到棋盘边缘时它会发 `reached_house`，本类据此判负。
+func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0) -> Zombie:
 	if _closing:
 		return null
 	if lane < 0 or lane >= get_row_count():
@@ -370,7 +377,8 @@ func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
 	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
 	zombie.set_shadow_night(is_night_stage())
 	zombie.set_cell(lane)
-	zombie.position = get_zombie_spawn_position(lane)
+	var offset := _spawn_rng.randf_range(0.0, ZOMBIE_SPAWN_RANDOM_OFFSET) + extra_offset_x
+	zombie.position = get_zombie_spawn_position(lane) + Vector2(offset, 0.0)
 	get_battlefield().add_child(zombie)
 	_zombies.append(zombie)
 	_spawned_zombies += 1

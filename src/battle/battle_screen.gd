@@ -14,9 +14,8 @@ extends Control
 ## 战斗画面上不挂自造文字：原版只有卡槽数字 / 菜单木牌字 / `APPROACHING` `FinalWave` 图片，
 ## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。
 ##
-## 植物 / 僵尸 / 卡片 / 出怪系统接上后：在地图的 `Lawn` 层加战场层，订阅
-## `BattleFlow.wave_started` 生成僵尸、清场后调 `notify_battle_cleared()`，
-## 本脚本的地图 / HUD 装配与流程驱动都不用改。
+## 出怪：`ZombieSpawner` 订阅管理器的 `wave_started`，按 `ZombieWaves` 算出的清单放僵尸；
+## 清场判定归 `BattleManager`（最后一波发完 + 场上无存活僵尸 → `notify_battle_cleared()`）。
 ##
 ## 进关链路：主菜单冒险过场 → `BattleLauncher.enter(entry)` → 本场景 `_ready()` 里 `take()`。
 ## 退出：ESC / 右上菜单按钮 → 暂停面板 → 返回主菜单（进行中存续玩快照）；
@@ -73,6 +72,8 @@ var _hand: HandSystem = null
 var _placement_preview: PlantPlacementPreview = null
 ## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
 var _manager: BattleManager = null
+## 出怪执行器（每场一个：订阅波次信号，把本波僵尸放进场）
+var _spawner: ZombieSpawner = null
 ## 战斗段执行器（`battle_flow` 表里的流程实例；与 `_manager.get_flow()` 同一个对象）
 var _flow: BattleFlow = null
 ## 出战卡槽的逻辑状态（阳光 / 冷却 / 拿起的是哪张）
@@ -117,6 +118,7 @@ func _ready() -> void:
 		return
 	if not _create_manager():
 		return
+	_create_spawner()
 	_create_hand()
 	_create_placement_preview()
 	_place_layers()
@@ -276,6 +278,21 @@ func _create_manager() -> bool:
 	return true
 
 
+## 建出怪执行器：本关允许种类取 `_level_def.allowed_zombies`，每波由关卡的
+## `on_wave_started()` 先跑（本脚本的回调连在它前面），再由它放僵尸。
+##
+## 失败只告警不中断：没有出怪时 `BattleManager` 的清场判定会卡在「本场没出过怪」，
+## 表现为打不完，但地图 / 卡槽仍可用，比直接退出关卡好排查。
+func _create_spawner() -> void:
+	_spawner = ZombieSpawner.new()
+	_spawner.name = "ZombieSpawner"
+	add_child(_spawner)
+	if not _spawner.setup(_manager, ModLoader.registries):
+		Log.warn("战斗场景：出怪系统没有就绪，本场不会出僵尸")
+		_spawner.queue_free()
+		_spawner = null
+
+
 ## 建手持物系统：插在地图之上、HUD 之下（全屏面板又盖在 HUD 上，自然压住它）
 ##
 ## 为什么在 HUD 下面：跟手那株是「棋盘上的东西」，原版 `CursorObject` 画在棋盘内容里、
@@ -411,13 +428,17 @@ func _on_phase_changed(phase: int, _previous: int) -> void:
 			_start_panel.hide()
 
 
-## 发波：只更新进度条与「最后一波」大字图片，不发文字播报（原版战斗画面无文字播报）
-func _on_wave_started(wave: int, total: int, _is_flag: bool) -> void:
-	if _hud == null:
-		return
-	_hud.set_wave(wave, total)
-	if wave >= total:
-		_hud.show_final_wave()
+## 发波：先更新进度条与「最后一波」大字图片，再让关卡脚本跑本关的波次钩子。
+##
+## 出怪由 `ZombieSpawner` 订阅同一个信号放（它的连接排在本方法之后），
+## 所以关卡钩子里做的调整对**这一波**已经生效。
+func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
+	if _hud != null:
+		_hud.set_wave(wave, total)
+		if wave >= total:
+			_hud.show_final_wave()
+	if _level_def != null and _flow != null:
+		_level_def.on_wave_started(_flow, wave, is_flag)
 
 
 ## 最后一波已经发完：清场判定归管理器（场上僵尸清光后判胜）
