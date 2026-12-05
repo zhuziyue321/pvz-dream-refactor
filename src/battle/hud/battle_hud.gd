@@ -1,0 +1,316 @@
+class_name BattleHud
+extends Control
+## 战斗 HUD（原版 `Board` 上那一圈常驻 UI）：卡槽 + 铲子 + 菜单 + 波次进度条 + 大字提示。
+##
+## **一个独立场景**（`src/battle/hud/battle_hud.tscn`），不再散在战斗场景里拼 Label。
+## 内部所有坐标都是原版 800x600 棋盘坐标，`Board` 这个容器由宿主用
+## `place_at(origin)` 摆到底图左上角（800x600 底图在 1066x600 视口里是 (133, 0)）。
+##
+## 逐元素照原版 `Board::Draw*` / `SeedPacket.cpp`：
+##   · 卡槽 `SeedBank.png` 446x87 在 (0,0)；卡片 y=8；卡槽 > 6 时右端延长
+##     （`Board::GetSeedBankExtraWidth()`，见 `SeedBankWidget`）；
+##   · 铲子 `ShovelBank.png` 70x72 在 (456 + extra, 0)（`Board::GetShovelButtonRect()`）；
+##   · 菜单按钮木牌三段 `button_left/middle/right` 总宽 117、高 46，在 (681, -10)
+##     （`Board::Board()` 的 `mMenuButton->Resize(681, -10, 117, 46)`，`mDrawStoneButton`）；
+##   · 波次进度条 `FlagMeter.png` 在 (600, 575)：底帧 (0,0,158,27)，进度帧 (0,27,158,27)，
+##     进度段右端固定、往左长 0~143；每 10 波画一面旗（`FlagMeterParts.png` 三帧：
+##     僵尸头 / 杆 / 旗）；「关卡进度」小牌子 `FlagMeterLevelProgress.png` 在 (638, 589)
+##     （`Board::DrawProgressMeter()`）；
+##   · 「一大波僵尸正在接近 / 最后一波」用原版 `APPROACHING.png` / `FinalWave.png` 居中显示。
+##
+## 本类只做表现与点击：卡槽状态在 `SeedBank`（`src/core/card/seed_bank.gd`），
+## 波次状态在 `BattleFlow`，宿主每帧/每波把值写进来。种植 / 出怪还没接，
+## 所以铲子只切「拿在手上」的光标并给提示（见 `docs/模块/卡槽.md`）。
+
+## 卡槽拿起一张卡（index, card）
+signal packet_selected(index: int, card: CardDef)
+## 放下手里的卡
+signal packet_deselected
+## 点了一张现在不能用的卡（原因已拼好）
+signal packet_rejected(index: int, reason: String)
+## 点了右上角的菜单按钮（暂停菜单由宿主弹）
+signal menu_pressed
+## 铲子状态变了（true = 拿在手上）
+signal shovel_toggled(held: bool)
+
+## 原版棋盘尺寸（`BOARD_WIDTH` / `BOARD_HEIGHT`）
+const BOARD_SIZE := Vector2(800.0, 600.0)
+## 卡槽栏场景
+const SEED_BANK_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
+## 铲子底板贴图 / 卡牌跟随光标贴图
+const SHOVEL_BANK_TEXTURE := "res://pak/images/ShovelBank.png"
+const SHOVEL_CURSOR_TEXTURE := "res://pak/images/Shovel.png"
+## 菜单木牌三段（按下态另有一组）
+const MENU_NORMAL_TEXTURES: Array[String] = [
+	"res://pak/images/button_left.png",
+	"res://pak/images/button_middle.png",
+	"res://pak/images/button_right.png",
+]
+const MENU_DOWN_TEXTURES: Array[String] = [
+	"res://pak/images/button_down_left.png",
+	"res://pak/images/button_down_middle.png",
+	"res://pak/images/button_down_right.png",
+]
+## 木牌三段宽（36 + 46 + 35 = 117，正好原版菜单按钮宽）
+const MENU_SEGMENT_WIDTHS: Array[float] = [36.0, 46.0, 35.0]
+
+## 铲子底板位置（`GetShovelButtonRect()` 的 x；y 跟卡槽的 0）
+const SHOVEL_BANK_X := 456.0
+## 铲子光标相对鼠标的偏移（80x80 的图，中心对准鼠标）
+const SHOVEL_CURSOR_OFFSET := Vector2(40.0, 40.0)
+
+## 进度条底板在图集里的帧高（原版上下两帧各 27 高）
+const METER_FRAME_HEIGHT := 27.0
+## 进度段最大长度（原版 `aClipWidth` 上限 143）
+const METER_FILL_MAX := 143.0
+## 进度段右端 x（原版 `aCelWidth - aClipWidth + 593` 的右端 = 600 内 151）
+const METER_FILL_RIGHT := 151.0
+## 僵尸头可走的最右 / 最左 x（原版 `158 - headProgress + 580`，相对底板 -22）
+const METER_HEAD_RIGHT := 138.0
+const METER_HEAD_LEFT := 3.0
+## 旗帜可走的最右 / 最左 x（原版 `aFlagsPosEnd = 590 + 158` → 148、`606` → 6）
+const METER_FLAG_RIGHT := 148.0
+const METER_FLAG_LEFT := 6.0
+## 旗帜升起的高度（原版 `aHeight = 14`）
+const FLAG_RAISE := 14.0
+## 每几波插一面旗（原版 `GetNumWavesPerFlag()`，冒险模式 10）
+const WAVES_PER_FLAG := 10
+
+## 逻辑卡槽（阳光 / 冷却 / 选中的卡）
+var _bank: SeedBank = null
+## 卡槽栏控件（运行时从 `seed_bank_ui.tscn` 实例化）
+var _seed_bank_ui: SeedBankWidget = null
+## 已建好的旗帜（{pole, flag, wave}）
+var _flags: Array[Dictionary] = []
+
+## 当前波次 / 总波数（进度条用）
+var _wave := 0
+var _wave_total := 0
+## 波次标记变化时才重建旗帜（避免每帧 free / new）
+var _flags_built_for := 0
+## 文字提示剩余时间（0 = 常驻）
+var _notice_left := 0.0
+## 大字图片剩余时间
+var _banner_left := 0.0
+## 铲子是否拿在手上
+var _shovel_held := false
+
+@onready var _board: Control = $Board
+@onready var _seed_bank_slot: Control = $Board/SeedBankSlot
+@onready var _shovel_button: Control = $Board/ShovelButton
+@onready var _shovel_click: Button = $Board/ShovelButton/Click
+@onready var _shovel_cursor: TextureRect = $Board/ShovelCursor
+@onready var _menu_button: Control = $Board/MenuButton
+@onready var _menu_click: Button = $Board/MenuButton/Click
+@onready var _menu_segments: Array[TextureRect] = [
+	$Board/MenuButton/Left, $Board/MenuButton/Middle, $Board/MenuButton/Right,
+]
+@onready var _progress: Control = $Board/ProgressMeter
+@onready var _progress_fill: TextureRect = $Board/ProgressMeter/Fill
+@onready var _progress_head: TextureRect = $Board/ProgressMeter/ZombieHead
+@onready var _flag_layer: Control = $Board/ProgressMeter/Flags
+@onready var _notice: Label = $Board/NoticeLabel
+@onready var _approach: TextureRect = $Board/ApproachImage
+@onready var _final_wave: TextureRect = $Board/FinalWaveImage
+@onready var _title: Label = $Board/TitleLabel
+
+
+func _ready() -> void:
+	_menu_click.pressed.connect(_on_menu_pressed)
+	_menu_click.button_down.connect(_set_menu_down.bind(true))
+	_menu_click.button_up.connect(_set_menu_down.bind(false))
+	_shovel_click.pressed.connect(_on_shovel_clicked)
+	_shovel_cursor.hide()
+	_notice.hide()
+	_approach.hide()
+	_final_wave.hide()
+	_title.visible = OS.is_debug_build()
+	_progress.hide()
+	set_process(true)
+
+
+#region 装配
+## 建卡槽栏并把卡槽宽度告诉铲子（铲子位置 = 456 + 卡槽延长宽）
+func setup(bank: SeedBank) -> bool:
+	_bank = bank
+	var count := bank.get_count() if bank != null else 0
+	if bank != null and count > 0:
+		var instance := AssetRegistry.instantiate(SEED_BANK_SCENE)
+		_seed_bank_ui = instance as SeedBankWidget
+		if _seed_bank_ui == null:
+			Log.error("战斗 HUD：卡槽栏场景实例化失败（%s）" % SEED_BANK_SCENE)
+			if instance != null:
+				instance.free()
+			return false
+		_seed_bank_slot.add_child(_seed_bank_ui)
+		_seed_bank_ui.setup(bank)
+		_seed_bank_ui.packet_selected.connect(_on_packet_selected)
+		_seed_bank_ui.packet_deselected.connect(func() -> void: packet_deselected.emit())
+		_seed_bank_ui.packet_rejected.connect(
+			func(index: int, reason: String) -> void: packet_rejected.emit(index, reason))
+	else:
+		Log.warn("战斗 HUD：本关没有可用卡片，卡槽栏只占位")
+	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(count)
+	return true
+
+
+## 摆到棋盘位置：HUD 内部一律用原版 800x600 坐标，这里只给底图左上角
+func place_at(origin: Vector2) -> void:
+	_board.position = origin
+#endregion
+
+
+#region 卡槽转发
+func get_seed_bank_widget() -> SeedBankWidget:
+	return _seed_bank_ui
+
+
+func _on_packet_selected(index: int, card: CardDef) -> void:
+	packet_selected.emit(index, card)
+#endregion
+
+
+#region 进度条（原版 `Board::DrawProgressMeter`）
+## 每波写一次：进度段长度 + 僵尸头位置 + 旗帜升降
+func set_wave(wave: int, total: int) -> void:
+	_wave = maxi(wave, 0)
+	_wave_total = maxi(total, 0)
+	if _flags_built_for != _wave_total:
+		_rebuild_flags()
+	_refresh_progress()
+
+
+## 进度条整体显隐（原版 `HasProgressMeter()`：没有波次的模式不画）
+func set_progress_visible(value: bool) -> void:
+	_progress.visible = value
+	if value:
+		_refresh_progress()
+
+
+func _refresh_progress() -> void:
+	var total := maxi(_wave_total, 1)
+	var ratio := clampf(float(_wave) / float(total), 0.0, 1.0)
+	var clip := METER_FILL_MAX * ratio
+	_progress_fill.visible = clip >= 0.5
+	_progress_fill.position.x = METER_FILL_RIGHT - clip
+	_progress_fill.size.x = clip
+	var atlas := _progress_fill.texture as AtlasTexture
+	if atlas != null:
+		atlas.region = Rect2(METER_FILL_RIGHT - clip, METER_FRAME_HEIGHT, clip, METER_FRAME_HEIGHT)
+	_progress_head.position.x = lerpf(METER_HEAD_RIGHT, METER_HEAD_LEFT, ratio)
+	for entry: Dictionary in _flags:
+		var pole := entry["pole"] as TextureRect
+		var flag := entry["flag"] as TextureRect
+		if pole == null or flag == null:
+			continue
+		var raised := int(entry["wave"]) <= _wave
+		flag.position.y = -3.0 - (FLAG_RAISE if raised else 0.0)
+
+
+## 按总波数重建旗帜：第 10/20/30… 波各一面，位置照原版线性插值
+func _rebuild_flags() -> void:
+	for entry: Dictionary in _flags:
+		var pole := entry["pole"] as Node
+		if is_instance_valid(pole):
+			pole.queue_free()
+	_flags.clear()
+	_flags_built_for = _wave_total
+	if _wave_total < WAVES_PER_FLAG:
+		return
+	var texture := AssetRegistry.get_texture("res://pak/images/FlagMeterParts.png")
+	if texture == null:
+		return
+	for mark: int in range(WAVES_PER_FLAG, _wave_total + 1, WAVES_PER_FLAG):
+		var x := lerpf(METER_FLAG_RIGHT, METER_FLAG_LEFT,
+			clampf(float(mark) / float(_wave_total), 0.0, 1.0))
+		var pole := _make_flag_part(texture, 1, Vector2(x, -4.0))
+		var flag := _make_flag_part(texture, 2, Vector2(x, -3.0))
+		_flags.append({"pole": pole, "flag": flag, "wave": mark})
+
+
+func _make_flag_part(texture: Texture2D, cel: int, pos: Vector2) -> TextureRect:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = texture
+	atlas.region = Rect2(float(cel) * 25.0, 0.0, 25.0, 25.0)
+	var rect := TextureRect.new()
+	rect.texture = atlas
+	rect.position = pos
+	rect.size = Vector2(25.0, 25.0)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flag_layer.add_child(rect)
+	return rect
+#endregion
+
+
+#region 提示
+## 一条文字提示（`seconds = 0` 常驻；> 0 到时自动消失）
+func show_notice(text: String, seconds: float = 0.0) -> void:
+	_notice.text = text
+	_notice.show()
+	_notice_left = seconds
+
+
+func clear_notice() -> void:
+	_notice.hide()
+	_notice_left = 0.0
+
+
+## 原版大字：旗帜波「一大波僵尸正在接近！」/ 最后一波「最后一波！」
+func show_wave_banner(is_final_wave: bool) -> void:
+	_approach.visible = not is_final_wave
+	_final_wave.visible = is_final_wave
+	_banner_left = 2.5
+
+
+## 关卡名（调试构建才显示；原版战斗界面不挂标题）
+func set_title(text: String) -> void:
+	_title.text = text
+#endregion
+
+
+#region 铲子 / 菜单
+func is_shovel_held() -> bool:
+	return _shovel_held
+
+
+func clear_shovel() -> void:
+	if not _shovel_held:
+		return
+	_shovel_held = false
+	_shovel_cursor.hide()
+	shovel_toggled.emit(false)
+
+
+func _on_shovel_clicked() -> void:
+	_shovel_held = not _shovel_held
+	_shovel_cursor.visible = _shovel_held
+	if _shovel_held:
+		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
+	shovel_toggled.emit(_shovel_held)
+
+
+func _on_menu_pressed() -> void:
+	menu_pressed.emit()
+
+
+## 木牌按下 / 抬起换图（原版 `DrawStoneButton` 用 down 那一组）
+func _set_menu_down(down: bool) -> void:
+	var paths := MENU_DOWN_TEXTURES if down else MENU_NORMAL_TEXTURES
+	for i in _menu_segments.size():
+		if i < paths.size():
+			_menu_segments[i].texture = AssetRegistry.get_texture(paths[i])
+#endregion
+
+
+func _process(delta: float) -> void:
+	if _shovel_held:
+		_shovel_cursor.global_position = get_global_mouse_position() - SHOVEL_CURSOR_OFFSET
+	if _notice_left > 0.0:
+		_notice_left -= delta
+		if _notice_left <= 0.0:
+			_notice.hide()
+	if _banner_left > 0.0:
+		_banner_left -= delta
+		if _banner_left <= 0.0:
+			_approach.hide()
+			_final_wave.hide()

@@ -71,10 +71,10 @@ func setup(seed_bank: SeedBank) -> void:
 	_refresh()
 
 
-func _process(delta: float) -> void:
+## 每帧只刷新显示：冷却由 `BattleManager` 统一推进（卡槽状态只有一个推进口）
+func _process(_delta: float) -> void:
 	if bank == null:
 		return
-	bank.advance(delta)
 	_refresh()
 
 

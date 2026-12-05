@@ -34,81 +34,29 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.043, 0.059, 0.024, 1)
 
-[node name="Background" type="TextureRect" parent="."]
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-expand_mode = 1
-stretch_mode = 5
-
-[node name="Hud" type="Control" parent="."]
+[node name="MapSlot" type="Control" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="TopBar" type="HBoxContainer" parent="Hud"]
-anchor_top = 1.0
+[node name="HudSlot" type="Control" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 16.0
-offset_top = -48.0
-offset_right = -16.0
-offset_bottom = -6.0
 grow_horizontal = 2
-grow_vertical = 0
-theme_override_constants/separation = 14
+grow_vertical = 2
+mouse_filter = 2
 
-[node name="BackButton" type="Button" parent="Hud/TopBar"]
-layout_mode = 2
-custom_minimum_size = Vector2(96, 40)
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 18
-text = "← 返回"
-
-[node name="TitleLabel" type="Label" parent="Hud/TopBar"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 22
-text = "关卡"
-
-[node name="WaveLabel" type="Label" parent="Hud/TopBar"]
-layout_mode = 2
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(1, 0.96, 0.72, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 20
-text = "波次 0 / 0"
-horizontal_alignment = 2
-
-[node name="PhaseLabel" type="Label" parent="Hud"]
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -360.0
-offset_top = 96.0
-offset_right = 360.0
-offset_bottom = 176.0
+[node name="Overlay" type="Control" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
 grow_horizontal = 2
-theme_override_colors/font_color = Color(1, 0.93, 0.5, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 10
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 30
-text = ""
-horizontal_alignment = 1
-vertical_alignment = 1
+grow_vertical = 2
+mouse_filter = 2
 
-[node name="StartPanel" type="PanelContainer" parent="Hud"]
+[node name="StartPanel" type="PanelContainer" parent="Overlay"]
+visible = false
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
@@ -121,20 +69,20 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
-[node name="VBox" type="VBoxContainer" parent="Hud/StartPanel"]
+[node name="VBox" type="VBoxContainer" parent="Overlay/StartPanel"]
 layout_mode = 2
 theme_override_constants/separation = 18
 alignment = 1
 
-[node name="StartHint" type="Label" parent="Hud/StartPanel/VBox"]
+[node name="StartHint" type="Label" parent="Overlay/StartPanel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.88, 0.93, 0.82, 1)
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 20
-text = "卡片系统尚未实现"
+text = "卡槽已就绪"
 horizontal_alignment = 1
 
-[node name="StartButton" type="Button" parent="Hud/StartPanel/VBox"]
+[node name="StartButton" type="Button" parent="Overlay/StartPanel/VBox"]
 custom_minimum_size = Vector2(240, 56)
 layout_mode = 2
 size_flags_horizontal = 4
@@ -142,7 +90,51 @@ theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 24
 text = "开始战斗"
 
-[node name="ResultPanel" type="PanelContainer" parent="Hud"]
+[node name="PausePanel" type="PanelContainer" parent="Overlay"]
+visible = false
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -116.0
+offset_right = 200.0
+offset_bottom = 116.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="VBox" type="VBoxContainer" parent="Overlay/PausePanel"]
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="PauseTitle" type="Label" parent="Overlay/PausePanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.95, 0.7, 1)
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 24
+text = "游戏暂停"
+horizontal_alignment = 1
+
+[node name="ResumeButton" type="Button" parent="Overlay/PausePanel/VBox"]
+custom_minimum_size = Vector2(220, 50)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 22
+text = "继续游戏"
+
+[node name="QuitButton" type="Button" parent="Overlay/PausePanel/VBox"]
+custom_minimum_size = Vector2(220, 50)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 22
+text = "返回主菜单"
+
+[node name="ResultPanel" type="PanelContainer" parent="Overlay"]
+visible = false
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
@@ -155,12 +147,12 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
 
-[node name="VBox" type="VBoxContainer" parent="Hud/ResultPanel"]
+[node name="VBox" type="VBoxContainer" parent="Overlay/ResultPanel"]
 layout_mode = 2
 theme_override_constants/separation = 20
 alignment = 1
 
-[node name="ResultLabel" type="Label" parent="Hud/ResultPanel/VBox"]
+[node name="ResultLabel" type="Label" parent="Overlay/ResultPanel/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.95, 0.7, 1)
 theme_override_fonts/font = ExtResource("2_font")
@@ -169,10 +161,31 @@ text = "关卡完成！"
 horizontal_alignment = 1
 autowrap_mode = 2
 
-[node name="ResultButton" type="Button" parent="Hud/ResultPanel/VBox"]
+[node name="ResultButton" type="Button" parent="Overlay/ResultPanel/VBox"]
 custom_minimum_size = Vector2(240, 56)
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 24
 text = "返回主菜单"
+
+[node name="AbortLabel" type="Label" parent="Overlay"]
+visible = false
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -48.0
+offset_right = 400.0
+offset_bottom = 48.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(1, 0.78, 0.72, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 24
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 2

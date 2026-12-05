@@ -36,6 +36,11 @@ var is_day_sun: bool = true
 var has_lawn_mower: bool = true
 ## 底图（`res://` 绝对路径；原版 background1~5）
 var background_path: String = ""
+## 地图场景（`res://src/battle/maps/*.tscn`）：一图一个场景，装底图 / 草坪几何 / 场景表现。
+##
+## 为什么不复用一份底图就够：草坪几何按地图不同（前院 5 行 80x100、后院 / 浓雾 6 行 80x85、
+## 屋顶 80x85 + 斜坡），所以每个地图一个 `.tscn`，战斗场景只负责实例化（见 `BattleMap`）。
+var map_scene: String = ""
 ## 背景音乐（`res://` 绝对路径；pak 里只有音效、没有原版曲子时留空）
 var bgm_path: String = ""
 ## 整张底图的染色（月夜屋顶这类没有专属底图的场景用；白 = 不染）
@@ -81,6 +86,9 @@ func needs_flower_pot() -> bool:
 	return is_roof_stage()
 
 
-## 数据是否可用（登记前自检；缺 id / 名字 / 底图都算坏数据）
+## 数据是否可用（登记前自检；缺 id / 名字 / 底图 / 地图场景都算坏数据）
 func is_valid() -> bool:
-	return id != &"" and not display_name.is_empty() and not background_path.is_empty()
+	return id != &"" \
+		and not display_name.is_empty() \
+		and not background_path.is_empty() \
+		and not map_scene.is_empty()

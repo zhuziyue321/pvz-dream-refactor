@@ -3,9 +3,14 @@ extends RefCounted
 ## 本体的六个战斗场景 + `battle_scene` 注册表的登记 / 取用。
 ##
 ## 六个场景就是原版 `BackgroundType` 里会被冒险模式用到的那几套环境
-## （白天前院 / 夜晚前院 / 后院泳池 / 后院浓雾 / 屋顶 / 月夜屋顶）：
-## 它们是**数据**而不是六个 `.tscn` —— 同一套战斗场景按这里的地形 / 昼夜 / 雾装配，
-## 与 Dream「一个场景一个 `.gd` 设置类」等价，只是改成注册表登记（类 Forge 口径）。
+## （白天前院 / 夜晚前院 / 后院泳池 / 后院浓雾 / 屋顶 / 月夜屋顶）。
+##
+## 拆成两半看：
+##   · **数据**（本文件 + `BattleSceneSetting`）：昼夜 / 雾 / 地形 / 掉阳光 / 小推车，
+##     进 `battle_scene` 注册表，关卡只记场景 id；
+##   · **场景**（`src/battle/maps/*.tscn`，一图一个）：底图、草坪几何、泳池 / 雾 / 斜坡
+##     这些表现，由 `BattleSceneSetting.map_scene` 指过去。
+## 与 Dream「一个场景一个 `.gd` 设置类 + 若干 bg 场景」等价，只是改成注册表登记（类 Forge 口径）。
 ##
 ## 登记时机：`CoreBattleContent.register_all()`，由 `ModLoader.prepare_install()` 在
 ## 任何模组 `on_load()` 之前调用 —— 所以模组在自己的关卡里可以直接引用 `pvz:front_day`。
@@ -35,6 +40,15 @@ const BG_FRONT_NIGHT := "res://pak/images/background2.jpg"
 const BG_BACKYARD := "res://pak/images/background3.jpg"
 const BG_FOG := "res://pak/images/background4.jpg"
 const BG_ROOF := "res://pak/images/background5.jpg"
+#endregion
+
+#region 地图场景（`src/battle/maps/`：底图 + 草坪几何，一个场景一张地图）
+const MAP_FRONT_DAY := "res://src/battle/maps/front_day.tscn"
+const MAP_FRONT_NIGHT := "res://src/battle/maps/front_night.tscn"
+const MAP_BACKYARD := "res://src/battle/maps/backyard.tscn"
+const MAP_FOG := "res://src/battle/maps/fog.tscn"
+const MAP_ROOF := "res://src/battle/maps/roof.tscn"
+const MAP_MOON_ROOF := "res://src/battle/maps/moon_roof.tscn"
 #endregion
 
 ## 月夜屋顶没有专属底图（DLC 素材不在仓库），用屋顶底图压暗 + 偏蓝模拟夜色。
@@ -90,17 +104,18 @@ static func register_into(registries: ModRegistries) -> int:
 static func build_all() -> Array[BattleSceneSetting]:
 	return [
 		_make(FRONT_DAY, "前院·白天", BattleSceneSetting.Stage.FRONT,
-			FRONT_ROW_TERRAIN, true, false, true, true, BG_FRONT_DAY),
+			FRONT_ROW_TERRAIN, true, false, true, true, BG_FRONT_DAY, MAP_FRONT_DAY),
 		_make(FRONT_NIGHT, "前院·夜晚", BattleSceneSetting.Stage.FRONT,
-			FRONT_ROW_TERRAIN, false, false, false, true, BG_FRONT_NIGHT),
+			FRONT_ROW_TERRAIN, false, false, false, true, BG_FRONT_NIGHT, MAP_FRONT_NIGHT),
 		_make(BACKYARD, "后院·泳池", BattleSceneSetting.Stage.POOL,
-			POOL_ROW_TERRAIN, true, false, true, true, BG_BACKYARD),
+			POOL_ROW_TERRAIN, true, false, true, true, BG_BACKYARD, MAP_BACKYARD),
 		_make(FOG, "后院·浓雾", BattleSceneSetting.Stage.POOL,
-			POOL_ROW_TERRAIN, false, true, false, true, BG_FOG),
+			POOL_ROW_TERRAIN, false, true, false, true, BG_FOG, MAP_FOG),
 		_make(ROOF, "屋顶·白天", BattleSceneSetting.Stage.ROOF,
-			ROOF_ROW_TERRAIN, true, false, true, false, BG_ROOF),
+			ROOF_ROW_TERRAIN, true, false, true, false, BG_ROOF, MAP_ROOF),
 		_make(MOON_ROOF, "月夜屋顶", BattleSceneSetting.Stage.ROOF,
-			ROOF_ROW_TERRAIN, false, false, false, false, BG_ROOF, MOON_ROOF_TINT),
+			ROOF_ROW_TERRAIN, false, false, false, false, BG_ROOF, MAP_MOON_ROOF,
+			MOON_ROOF_TINT),
 	]
 
 
@@ -115,6 +130,7 @@ static func _make(
 		day_sun: bool,
 		lawn_mower: bool,
 		background: String,
+		map_scene: String,
 		tint: Color = Color.WHITE
 	) -> BattleSceneSetting:
 	var setting := BattleSceneSetting.new()
@@ -127,6 +143,7 @@ static func _make(
 	setting.is_day_sun = day_sun
 	setting.has_lawn_mower = lawn_mower
 	setting.background_path = background
+	setting.map_scene = map_scene
 	## pak 里没有原版曲子（只有 .ogg 音效），BGM 一律留空；换上素材后再填
 	setting.bgm_path = ""
 	setting.color_tint = tint

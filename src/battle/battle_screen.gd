@@ -1,23 +1,27 @@
 extends Control
-## 战斗场景：进关后的表现层宿主。
+## 战斗场景：进关后的装配宿主。
 ##
 ## 职责只有三件（**战斗实体不在这里**）：
-##   1. 按进关参数装配底图（`battle_scene` 表的 `background_path` / `color_tint`）；
-##   2. 给关卡流程提供原子能力（卡槽 / 选卡面板 / 提示 / 结算 / 战斗段执行器），
-##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）；
-##   3. 用 HUD 把阶段 / 波次 / 倒计时摆出来，退出时存续玩快照。
+##   1. 按进关参数的 `scene_id` 实例化**地图场景**（`src/battle/maps/*.tscn`：一图一个场景，
+##      底图 / 草坪几何 / 场景表现都在那边，见 `docs/模块/战斗.md` §2）；
+##   2. 实例化**战斗 HUD**（`src/battle/hud/battle_hud.tscn`，原版那一圈 UI：卡槽 / 铲子 /
+##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；选卡 / 暂停 / 结算这些
+##      全屏面板挂在 `Overlay` 上（原版分别对应 SeedChooserScreen / NewOptionsDialog / AwardScreen）；
+##   3. 给关卡流程提供原子能力（选卡面板 / 提示 / 结算 / 战斗段执行器），
+##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
 ##
-## 植物种植 / 僵尸 / 出怪系统接上后：底图之上加一块「战场层」，订阅
+## 植物 / 僵尸 / 卡片 / 出怪系统接上后：在地图的 `Lawn` 层加战场层，订阅
 ## `BattleFlow.wave_started` 生成僵尸、清场后调 `notify_battle_cleared()`，
-## 种植时调 `_seed_bank.try_use()`；本脚本的流程驱动与 HUD 不用改。
+## 本脚本的地图 / HUD 装配与流程驱动都不用改。
 ##
 ## 进关链路：主菜单冒险过场 → `BattleLauncher.enter(entry)` → 本场景 `_ready()` 里 `take()`。
-## 退出：ESC / 底部返回 → 进行中存续玩快照 → 回主菜单；胜利 / 失败由流程末尾的 `gain` 事件收尾。
+## 退出：ESC / 右上菜单按钮 → 暂停面板 → 返回主菜单（进行中存续玩快照）；
+## 胜利 / 失败由流程末尾的 `gain` 事件收尾。
 
 ## 回主菜单（与 `BattleLauncher.START_MENU_PATH` 同源）
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
-## 出战卡槽栏（`src/battle/card/seed_bank_ui.tscn`）
-const SEED_BANK_UI_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
+## 战斗 HUD 场景（原版 `Board` 上的常驻 UI）
+const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 出错时停留多久再回主菜单（让玩家看到原因）
@@ -28,31 +32,36 @@ const NOTICE_TIME := 2.5
 ## 选卡完成（流程事件 `BattleEventChooseCard` 等这个信号）
 signal choose_card_confirmed
 
-@onready var _background: TextureRect = $Background
-@onready var _hud: Control = $Hud
-@onready var _back_button: Button = $Hud/TopBar/BackButton
-@onready var _title_label: Label = $Hud/TopBar/TitleLabel
-@onready var _wave_label: Label = $Hud/TopBar/WaveLabel
-@onready var _phase_label: Label = $Hud/PhaseLabel
-@onready var _start_panel: PanelContainer = $Hud/StartPanel
-@onready var _start_hint: Label = $Hud/StartPanel/VBox/StartHint
-@onready var _start_button: Button = $Hud/StartPanel/VBox/StartButton
-@onready var _result_panel: PanelContainer = $Hud/ResultPanel
-@onready var _result_label: Label = $Hud/ResultPanel/VBox/ResultLabel
-@onready var _result_button: Button = $Hud/ResultPanel/VBox/ResultButton
+@onready var _map_slot: Control = $MapSlot
+@onready var _hud_slot: Control = $HudSlot
+@onready var _overlay: Control = $Overlay
+@onready var _start_panel: PanelContainer = $Overlay/StartPanel
+@onready var _start_hint: Label = $Overlay/StartPanel/VBox/StartHint
+@onready var _start_button: Button = $Overlay/StartPanel/VBox/StartButton
+@onready var _pause_panel: PanelContainer = $Overlay/PausePanel
+@onready var _resume_button: Button = $Overlay/PausePanel/VBox/ResumeButton
+@onready var _quit_button: Button = $Overlay/PausePanel/VBox/QuitButton
+@onready var _result_panel: PanelContainer = $Overlay/ResultPanel
+@onready var _result_label: Label = $Overlay/ResultPanel/VBox/ResultLabel
+@onready var _result_button: Button = $Overlay/ResultPanel/VBox/ResultButton
+@onready var _abort_label: Label = $Overlay/AbortLabel
 
 ## 进关参数（`AdventureProgress.build_entry()` 的形状）
 var _entry: Dictionary = {}
-## 本关场景设置（地形 / 昼夜 / 底图）
+## 本关场景设置（地形 / 昼夜 / 底图 / 地图场景）
 var _scene_setting: BattleSceneSetting = null
 ## 本关定义（参数 + run_flow + 钩子）
 var _level_def: BattleLevel = null
-## 战斗段执行器（`battle_flow` 表里的流程实例）
+## 本关地图（`src/battle/maps/` 下的那一个场景）
+var _map: BattleMap = null
+## 战斗 HUD（原版那一圈常驻 UI）
+var _hud: BattleHud = null
+## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
+var _manager: BattleManager = null
+## 战斗段执行器（`battle_flow` 表里的流程实例；与 `_manager.get_flow()` 同一个对象）
 var _flow: BattleFlow = null
 ## 出战卡槽的逻辑状态（阳光 / 冷却 / 拿起的是哪张）
 var _seed_bank: SeedBank = null
-## 出战卡槽栏（左上角）
-var _seed_bank_ui: SeedBankWidget = null
 ## 流程驱动器
 var _timeline: BattleTimelineRunner = null
 ## 是否已经开始切场景（防重复退出；流程协程据此自行退出）
@@ -63,27 +72,30 @@ var _level_finished := false
 var _choose_card_done := false
 ## HUD 累计时间
 var _hud_accum := 0.0
-## 阶段提示剩余显示时间（0 = 常驻）
-var _notice_left := 0.0
 ## 续玩快照（进关时读一次；`has_resume_snapshot()` 与开战事件共用）
 var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
 
 
 func _ready() -> void:
-	_back_button.pressed.connect(_return_to_menu)
 	_start_button.pressed.connect(_on_start_pressed)
+	_resume_button.pressed.connect(_close_pause_menu)
+	_quit_button.pressed.connect(_return_to_menu)
 	_result_button.pressed.connect(_return_to_menu)
-	_start_panel.hide()
-	_result_panel.hide()
-	_phase_label.hide()
+	_hide_overlay()
 
 	_entry = BattleLauncher.take()
 	if not _setup_level():
 		return
 	_create_seed_bank()
+	if not _create_hud():
+		return
 	if not _create_flow():
 		return
+	if not _create_manager():
+		return
+	_place_layers()
+	get_viewport().size_changed.connect(_place_layers)
 	_refresh_hud()
 	set_process(true)
 	_run_level_flow()
@@ -96,20 +108,16 @@ func _process(delta: float) -> void:
 	if _hud_accum >= HUD_REFRESH_INTERVAL:
 		_hud_accum = 0.0
 		_refresh_hud()
-	if _notice_left > 0.0:
-		_notice_left -= delta
-		if _notice_left <= 0.0 and _flow.phase == BattleFlow.Phase.BATTLE:
-			_phase_label.hide()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		accept_event()
-		_return_to_menu()
+		_toggle_pause_menu()
 
 
 #region 进关装配
-## 校验进关参数并装配底图；失败时提示并回主菜单
+## 校验进关参数、取场景 / 关卡定义、实例化地图；失败时提示并回主菜单
 func _setup_level() -> bool:
 	if _entry.is_empty():
 		_abort("没有进关参数\n请从主菜单的冒险木牌进入")
@@ -122,50 +130,66 @@ func _setup_level() -> bool:
 	if _level_def == null:
 		_abort("第 %d 关的定义取不到" % int(_entry["level"]))
 		return false
-	_apply_background()
-	_title_label.text = _build_title()
+	return _create_map()
+
+
+## 实例化本关地图场景（一图一个 `.tscn`，底图与草坪几何都在里面）
+func _create_map() -> bool:
+	if _scene_setting.map_scene.is_empty():
+		_abort("场景 %s 没有地图场景" % String(_scene_setting.id))
+		return false
+	var instance := AssetRegistry.instantiate(_scene_setting.map_scene)
+	_map = instance as BattleMap
+	if _map == null:
+		_abort("地图场景建不起来：%s" % _scene_setting.map_scene)
+		if instance != null:
+			instance.free()
+		return false
+	_map_slot.add_child(_map)
+	_map.apply(_scene_setting)
 	return true
 
 
-## 底图：直接铺满视口、按原图比例居中（`background1.jpg` 是原版宽屏素材 1400x600，
-## 在 1066x600 视口里上下各留一条暗边；格子坐标仍按原版 800x600 设计值计）
-func _apply_background() -> void:
-	var texture := AssetRegistry.get_texture(_scene_setting.background_path)
-	if texture == null:
-		Log.error("战斗场景：底图取不到（%s）" % _scene_setting.background_path)
-		return
-	_background.texture = texture
-	_background.self_modulate = _scene_setting.color_tint
-
-
-## 建出战卡槽：本关卡组（解锁进度 / 关卡固定卡组）+ 初始阳光 + 左上角卡槽栏
+## 建出战卡槽：本关卡组（解锁进度 / 关卡固定卡组）+ 初始阳光
 ##
-## 卡槽只做「显示 / 拿起 / 冷却」，种植由草坪层接（届时调 `SeedBank.try_use()`）。
+## 卡槽只做「显示 / 拿起 / 冷却」，种植由地图的 `Lawn` 层接（届时调 `SeedBank.try_use()`）。
 func _create_seed_bank() -> void:
 	var cards := _level_def.get_starting_cards(ModLoader.registries)
 	if cards.is_empty():
-		Log.error("战斗场景：本关没有可用卡片，卡槽不显示")
+		Log.error("战斗场景：本关没有可用卡片，卡槽只占位")
 		return
 	_seed_bank = SeedBank.new()
 	if not _seed_bank.setup(cards, _level_def.starting_sun):
 		_seed_bank = null
 		return
-	var instance := AssetRegistry.instantiate(SEED_BANK_UI_SCENE)
-	_seed_bank_ui = instance as SeedBankWidget
-	if _seed_bank_ui == null:
-		Log.error("战斗场景：卡槽栏场景实例化失败（%s）" % SEED_BANK_UI_SCENE)
-		if instance != null:
-			instance.free()
-		return
-	_hud.add_child(_seed_bank_ui)
-	_seed_bank_ui.setup(_seed_bank)
-	_seed_bank_ui.packet_selected.connect(_on_packet_selected)
-	_seed_bank_ui.packet_deselected.connect(_on_packet_deselected)
-	_seed_bank_ui.packet_rejected.connect(_on_packet_rejected)
-	# 原版卡槽钉在屏幕左上角，不随底图 letterbox 走
-	_seed_bank_ui.position = Vector2.ZERO
 	Log.info("战斗场景：卡槽就绪（%d 张卡 / 初始阳光 %d）"
 		% [cards.size(), _seed_bank.sun])
+
+
+## 建战斗 HUD：卡槽 / 铲子 / 菜单 / 波次进度条 / 大字提示
+func _create_hud() -> bool:
+	var instance := AssetRegistry.instantiate(HUD_SCENE)
+	_hud = instance as BattleHud
+	if _hud == null:
+		Log.error("战斗场景：HUD 场景实例化失败（%s）" % HUD_SCENE)
+		if instance != null:
+			instance.free()
+		return false
+	_hud_slot.add_child(_hud)
+	_hud.setup(_seed_bank)
+	_hud.packet_selected.connect(_on_packet_selected)
+	_hud.packet_deselected.connect(_on_packet_deselected)
+	_hud.packet_rejected.connect(_on_packet_rejected)
+	_hud.menu_pressed.connect(_open_pause_menu)
+	_hud.shovel_toggled.connect(_on_shovel_toggled)
+	return true
+
+
+## 把 HUD 摆到棋盘位置（底图按原图比例居中，800x600 在 1066x600 视口里左沿是 133）
+func _place_layers() -> void:
+	if _map == null or _hud == null:
+		return
+	_hud.place_at(_map.get_battle_origin())
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
@@ -175,10 +199,25 @@ func _create_flow() -> bool:
 		_abort("战斗流程取不到：%s" % String(_entry["flow_id"]))
 		return false
 	_level_def.configure_flow(_flow, _scene_setting, int(_entry.get("round", 1)))
-	_flow.phase_changed.connect(_on_phase_changed)
-	_flow.wave_started.connect(_on_wave_started)
-	_flow.all_waves_spawned.connect(_on_all_waves_spawned)
 	_level_def.on_flow_started(_flow)
+	return true
+
+
+## 建本场战斗的管理器：把已经装配好的流程 / 卡槽 / 地图交给它，事件从它转发
+##
+## 管理器每场一个、挂在战斗场景下（随场景销毁），是战斗状态的唯一出口：
+## 植物 / 僵尸、阳光、波次、胜负都从它的信号走，本脚本只把事件接到 HUD。
+func _create_manager() -> bool:
+	_manager = BattleManager.new()
+	_manager.name = "BattleManager"
+	add_child(_manager)
+	if not _manager.setup(_level_def, _scene_setting, int(_entry.get("round", 1)),
+			ModLoader.registries, _flow, _seed_bank, _map):
+		_abort("战斗管理器初始化失败")
+		return false
+	_manager.phase_changed.connect(_on_phase_changed)
+	_manager.wave_started.connect(_on_wave_started)
+	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
 	return true
 
 
@@ -225,6 +264,7 @@ func begin_choose_card() -> void:
 	await choose_card_confirmed
 	_choose_card_done = true
 	_start_panel.hide()
+	_set_modal(false)
 
 
 ## 本关是否已经失败（结算事件据此跳过胜利收尾）
@@ -238,7 +278,8 @@ func finish_level() -> void:
 		return
 	_level_finished = true
 	_start_panel.hide()
-	_phase_label.hide()
+	if _hud != null:
+		_hud.clear_notice()
 	if _flow.phase == BattleFlow.Phase.WIN:
 		_level_def.on_level_won(_flow)
 		var result := AdventureProgress.complete_level(int(_entry.get("level", 0)), 0)
@@ -268,22 +309,28 @@ func _on_phase_changed(phase: int, _previous: int) -> void:
 			_show_notice("第一波僵尸即将到来", NOTICE_TIME)
 		BattleFlow.Phase.WIN, BattleFlow.Phase.LOSE:
 			_start_panel.hide()
-			_phase_label.hide()
+			if _hud != null:
+				_hud.clear_notice()
 
 
 func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
-	if is_flag:
-		_show_notice("一大波僵尸正在接近！", NOTICE_TIME)
+	if _hud == null:
+		return
+	_hud.set_wave(wave, total)
+	if wave >= total:
+		_hud.show_wave_banner(true)
+	elif is_flag:
+		_hud.show_wave_banner(false)
 	else:
 		_show_notice("第 %d 波 / 共 %d 波" % [wave, total], NOTICE_TIME)
 
 
-## 最后一波已经发完：目前没有僵尸实体，清场信号不会来，先给个说明
+## 最后一波已经发完：清场判定归管理器（场上僵尸清光后判胜）
 func _on_all_waves_spawned() -> void:
-	_show_notice("最后一波已出现\n（战斗实体尚未实现，按 ESC 返回）", 0.0)
+	_show_notice("最后一波已出现\n清光场上僵尸即通关", 0.0)
 
 
-## 拿起一张卡：左上角卡槽已高亮；种植系统接入前只给提示，再点一次放下
+## 拿起一张卡：HUD 卡槽已高亮；种植系统接入前只给提示，再点一次放下
 func _on_packet_selected(index: int, card: CardDef) -> void:
 	if card == null:
 		return
@@ -292,8 +339,8 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 
 
 func _on_packet_deselected() -> void:
-	_phase_label.hide()
-	_notice_left = 0.0
+	if _hud != null:
+		_hud.clear_notice()
 
 
 ## 点了现在不能用的卡：冷却中 / 阳光不足
@@ -301,22 +348,30 @@ func _on_packet_rejected(_index: int, reason: String) -> void:
 	_show_notice(reason, NOTICE_TIME)
 
 
+## 铲子拿起 / 放下：种植与铲除系统都没有接，只给一句说明
+func _on_shovel_toggled(held: bool) -> void:
+	if held:
+		_show_notice("铲子拿起来了\n（铲除系统尚未接入，再点一次放回）", 0.0)
+	else:
+		_show_notice("铲子放回", NOTICE_TIME)
+
+
 func _on_start_pressed() -> void:
 	if _choose_card_done or _leaving:
 		return
 	_start_panel.hide()
+	_set_modal(false)
 	choose_card_confirmed.emit()
 #endregion
 
 
 #region HUD
 func _refresh_hud() -> void:
-	if _flow == null:
+	if _flow == null or _hud == null:
 		return
-	_wave_label.text = "波次 %d / %d" % [_flow.wave, _flow.wave_count]
-	if _flow.phase == BattleFlow.Phase.BATTLE and not _flow.all_waves_are_spawned:
-		_wave_label.text += "    下一波 %d 秒" % int(ceil(_flow.get_countdown()))
-	_title_label.text = _build_title()
+	_hud.set_wave(_flow.wave, _flow.wave_count)
+	_hud.set_progress_visible(_flow.wave_count > 0)
+	_hud.set_title(_build_title())
 
 
 func _build_title() -> String:
@@ -328,11 +383,10 @@ func _build_title() -> String:
 	return text
 
 
-## 常驻（seconds = 0）或限时显示一条阶段提示
+## 一条提示（转给 HUD；HUD 还没建时忽略，避免装配早期报错）
 func _show_notice(text: String, seconds: float = 0.0) -> void:
-	_phase_label.text = text
-	_phase_label.show()
-	_notice_left = seconds
+	if _hud != null:
+		_hud.show_notice(text, seconds)
 
 
 ## 选卡：没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），卡槽已按解锁进度填好
@@ -343,12 +397,14 @@ func _show_start_panel() -> void:
 	else:
 		_start_hint.text = "本关没有可用卡片\n点下方按钮直接进入战斗"
 	_start_panel.show()
+	_set_modal(true)
 	_start_button.grab_focus()
 
 
 func _show_result(text: String) -> void:
 	_result_label.text = text
 	_result_panel.show()
+	_set_modal(true)
 	_result_button.grab_focus()
 
 
@@ -379,6 +435,47 @@ func _unlock_display_name(item_id: String) -> String:
 #endregion
 
 
+#region 暂停面板
+## 遮罩层是否吃点击：有全屏面板打开时必须吃掉，否则会点到下面的地图 / 卡槽
+func _set_modal(active: bool) -> void:
+	_overlay.mouse_filter = (Control.MOUSE_FILTER_STOP if active
+		else Control.MOUSE_FILTER_IGNORE)
+
+
+func _hide_overlay() -> void:
+	_start_panel.hide()
+	_pause_panel.hide()
+	_result_panel.hide()
+	_abort_label.hide()
+	_set_modal(false)
+
+
+func _toggle_pause_menu() -> void:
+	if _leaving or _result_panel.visible:
+		return
+	if _pause_panel.visible:
+		_close_pause_menu()
+	else:
+		_open_pause_menu()
+
+
+## 打开暂停菜单（原版右上角菜单按钮 / ESC 的口子：继续游戏 / 返回主菜单）
+func _open_pause_menu() -> void:
+	if _leaving or _result_panel.visible:
+		return
+	if _hud != null:
+		_hud.clear_shovel()
+	_pause_panel.show()
+	_set_modal(true)
+	_resume_button.grab_focus()
+
+
+func _close_pause_menu() -> void:
+	_pause_panel.hide()
+	_set_modal(_start_panel.visible or _result_panel.visible)
+#endregion
+
+
 #region 退出
 ## 回主菜单：战斗还在进行就存一份续玩快照（原版「退出关卡」的存档点）
 func _return_to_menu() -> void:
@@ -390,6 +487,8 @@ func _return_to_menu() -> void:
 		choose_card_confirmed.emit()
 	if _timeline != null:
 		_timeline.stop()
+	if _manager != null:
+		_manager.shutdown()
 	if _flow != null and _flow.is_running():
 		if AdventureProgress.save_battle_snapshot(_flow):
 			Log.info("战斗场景：已保存续玩快照（第 %d 关 / 波 %d / 阶段 %d）"
@@ -403,9 +502,9 @@ func _abort(message: String) -> void:
 	_leaving = true
 	if _timeline != null:
 		_timeline.stop()
-	_phase_label.text = message
-	_phase_label.show()
-	_back_button.disabled = true
+	_abort_label.text = message
+	_abort_label.show()
+	_set_modal(true)
 	set_process(false)
 	await get_tree().create_timer(ABORT_HOLD_TIME).timeout
 	GlobalUtils.change_scene(START_MENU_SCENE)

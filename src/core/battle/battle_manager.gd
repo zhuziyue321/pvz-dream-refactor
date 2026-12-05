@@ -1,0 +1,451 @@
+class_name BattleManager
+extends Node
+## 一场战斗的管理器：**每进一次关 new 一个**（由 `battle_screen` 建、挂在它下面，退出即随场景销毁）。
+##
+## 它把「这一场战斗」的状态收在一处，表现层与模组只订阅事件、不自己存一份：
+##   · 地图：按场景数据的 `map_scene` 实例化 `BattleMap`（底图 + 草坪几何），
+##     植物 / 僵尸挂在它的 `Lawn` 下（坐标一律用原版 800x600 口径）；
+##   · 战斗段：持有一份 `BattleFlow`（波次 / 倒计时 / 胜负），由宿主把器件接出去；
+##   · 卡槽：持有一份 `SeedBank`（阳光 / 冷却 / 拿起），**每帧在这里推进冷却**；
+##   · 实体：植物按格子、僵尸按行登记，死亡 / 移除后从表里摘掉。
+##
+## 关键事件（推荐订阅这些，而不是去读内部字段）：
+##   `battle_started` / `phase_changed` / `wave_started` / `all_waves_spawned`
+##   `sun_changed` / `plant_placed` / `plant_removed` / `zombie_spawned` / `zombie_died`
+##   `battle_finished`
+##
+## 不做的事：关卡流程编排（`BattleLevel.run_flow()` + `timeline/`）、出怪表、
+## 僵尸移动 / 攻击、HUD。要出怪就调 `spawn_zombie()`，要种植物就调 `place_plant()`；
+## 僵尸进屋调 `notify_house_reached()`；场上僵尸清光由本类自己判（最后一波发完 + 无存活僵尸）。
+##
+## 时序：`BattleFlow.advance()` 仍由 `BattleEventStartBattle` 每帧调（开战那一段的节奏归流程），
+## 本类只推进卡槽冷却与管理实体；`phase_changed` 等信号从流程转发出去。
+
+## 开战（战斗段第一次进入 BATTLE；续玩恢复也算）
+signal battle_started()
+## 战斗段阶段变化（`BattleFlow.Phase`）
+signal phase_changed(phase: int, previous: int)
+## 发一波僵尸：wave 从 1 起，is_flag 表示这一波插旗
+signal wave_started(wave: int, total: int, is_flag: bool)
+## 最后一波已经发完（之后只等清场）
+signal all_waves_spawned()
+## 阳光余额变化
+signal sun_changed(value: int)
+## 一株植物种下
+signal plant_placed(plant: Plant)
+## 一株植物从场上消失（被吃掉 / 铲掉 / 关卡重置）
+signal plant_removed(plant: Plant)
+## 一只僵尸出场
+signal zombie_spawned(zombie: Zombie)
+## 一只僵尸倒下（倒地动画开始，实体可能还没释放）
+signal zombie_died(zombie: Zombie)
+## 本场战斗分出胜负（只发一次；`won = false` 是僵尸进屋）
+signal battle_finished(won: bool)
+
+## 草坪列数（原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
+const PLANT_COLUMNS := 9
+## 僵尸出生点相对棋盘右沿的偏移（原版从屏幕外走进来）
+const ZOMBIE_SPAWN_OFFSET_X := 40.0
+
+## 本关定义（参数 + 流程）
+var level: BattleLevel = null
+## 本关场景设置（地形 / 昼夜 / 底图 / 地图）
+var scene: BattleSceneSetting = null
+## 周目（1 = 首周目）
+var round_index: int = 1
+## 战斗段执行器（波次 / 倒计时 / 胜负）
+var flow: BattleFlow = null
+## 出战卡槽的逻辑状态（阳光 / 冷却 / 拿起）
+var seed_bank: SeedBank = null
+## 本关地图（没登记 `map_scene` 时为 null，只铺底图）
+var map: BattleMap = null
+## 实体父节点（地图的 `Lawn`；没有地图时退回本节点）
+var battlefield: Node = null
+## 注册表集合（建植物 / 僵尸走各自的工厂）
+var registries: ModRegistries = null
+
+## 场上的植物（只记本类创建的，移除后摘掉）
+var _plants: Array[Plant] = []
+## 场上的僵尸
+var _zombies: Array[Zombie] = []
+## 格子占用：`lane * PLANT_COLUMNS + col` → Plant
+var _plant_cells: Dictionary = {}
+## 本场累计出过的僵尸数（清场判定的门槛：从没出过怪就不算「打完」）
+var _spawned_zombies: int = 0
+## `battle_started` 是否已经发过（续玩恢复也会进 BATTLE）
+var _started_emitted := false
+## `battle_finished` 是否已经发过（流程的 WIN / LOSE 只应结算一次）
+var _finished_emitted := false
+## 是否已经收尾（退出关卡后不再推进卡槽 / 出怪 / 种植）
+var _closing := false
+
+
+#region 装配 / 生命周期
+## 配好一场战斗：接管流程 / 卡槽 / 地图；失败返回 false（已打日志）
+##
+## 三个可选参数留给宿主注入已经装配好的那几件（宿主先建好再交接）；
+## 传 null 时本类自己造：流程按 `level.flow_id` 建、卡槽按关卡卡组建、
+## 地图按 [member BattleSceneSetting.map_scene] 实例化（留空 = 没有草坪层）。
+## 无论哪种来源，装配后的引用都归这里，宿主与表现层只通过本类取用。
+func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
+		round: int = 1, regs: ModRegistries = null,
+		flow_instance: BattleFlow = null, seed_bank_instance: SeedBank = null,
+		map_instance: BattleMap = null) -> bool:
+	if level_def == null:
+		Log.error("BattleManager：关卡定义为空，无法建立战斗")
+		return false
+	level = level_def
+	scene = scene_setting
+	round_index = maxi(round, 1)
+	registries = regs
+	_plants.clear()
+	_zombies.clear()
+	_plant_cells.clear()
+	_spawned_zombies = 0
+	_started_emitted = false
+	_finished_emitted = false
+	_closing = false
+	if flow_instance != null:
+		flow = flow_instance
+	else:
+		flow = BattleFlows.create(registries, level.flow_id)
+		if flow == null:
+			Log.error("BattleManager：战斗流程取不到（%s）" % String(level.flow_id))
+			return false
+		level.configure_flow(flow, scene, round_index)
+	_connect_flow()
+	if seed_bank_instance != null:
+		seed_bank = seed_bank_instance
+		seed_bank.sun_changed.connect(_on_sun_changed)
+	else:
+		_create_seed_bank()
+	if map_instance != null:
+		_attach_map(map_instance)
+	else:
+		_create_map()
+	set_process(true)
+	Log.info("战斗管理器：就绪（%s / 场景 %s / 地图 %s）"
+		% [String(level.level_id), String(scene.id) if scene != null else "?",
+		String(scene.map_scene) if scene != null and not scene.map_scene.is_empty() else "无"])
+	return true
+
+
+## 收尾：停止每帧推进（退出关卡 / 切场景前调；节点随后随场景释放）
+func shutdown() -> void:
+	set_process(false)
+	_closing = true
+
+
+## 每帧只推进卡槽冷却（战斗段倒计时归 `BattleEventStartBattle`）
+func _process(delta: float) -> void:
+	if _closing or delta <= 0.0:
+		return
+	if seed_bank != null:
+		seed_bank.advance(delta)
+#endregion
+
+
+#region 取用
+## 战斗段执行器（宿主 `get_battle_flow()` 转发这个）
+func get_flow() -> BattleFlow:
+	return flow
+
+
+## 卡槽逻辑状态（卡槽栏每帧只读它）
+func get_seed_bank() -> SeedBank:
+	return seed_bank
+
+
+## 本关地图；没有登记地图时为 null
+func get_map() -> BattleMap:
+	return map
+
+
+## 有没有地图层（没有时宿主自己铺底图）
+func has_map() -> bool:
+	return map != null
+
+
+## 实体父节点（植物 / 僵尸实际挂的地方）
+func get_battlefield() -> Node:
+	return battlefield if battlefield != null else self
+
+
+## 本关行数（地图优先，退回场景数据的逐行地形）
+func get_row_count() -> int:
+	if map != null:
+		return map.rows
+	if scene != null:
+		return scene.get_rows()
+	return 0
+
+
+## 场上的植物（过滤掉已释放的节点）
+func get_plants() -> Array[Plant]:
+	var out: Array[Plant] = []
+	for plant: Plant in _plants:
+		if is_instance_valid(plant):
+			out.append(plant)
+	return out
+
+
+## 场上的僵尸（过滤掉已释放的节点）
+func get_zombies() -> Array[Zombie]:
+	var out: Array[Zombie] = []
+	for zombie: Zombie in _zombies:
+		if is_instance_valid(zombie):
+			out.append(zombie)
+	return out
+
+
+## 场上还活着的僵尸数
+func get_living_zombie_count() -> int:
+	var count := 0
+	for zombie: Zombie in _zombies:
+		if is_instance_valid(zombie) and zombie.is_alive():
+			count += 1
+	return count
+
+
+## 某一格上的植物（没有返回 null）
+func get_plant_at(lane: int, col: int) -> Plant:
+	var plant: Plant = _plant_cells.get(cell_key(lane, col)) as Plant
+	return plant if is_instance_valid(plant) else null
+
+
+## 格子 key（暴露给外部做同口径索引）
+static func cell_key(lane: int, col: int) -> int:
+	return lane * PLANT_COLUMNS + col
+#endregion
+
+
+#region 阳光
+## 加 / 减阳光（阳光系统捡到阳光时调；负数就是扣）
+func add_sun(amount: int) -> void:
+	if seed_bank != null:
+		seed_bank.add_sun(amount)
+#endregion
+
+
+#region 植物
+## 这一格现在能不能种这张卡：空串 = 能种，否则是给玩家看的原因
+func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
+	if _closing:
+		return "战斗已经结束"
+	if seed_bank == null:
+		return "卡槽不可用"
+	var reason := seed_bank.get_reject_reason(card_index)
+	if not reason.is_empty():
+		return reason
+	if lane < 0 or lane >= get_row_count():
+		return "这里不能种（行号越界）"
+	if col < 0 or col >= PLANT_COLUMNS:
+		return "这里不能种（列号越界）"
+	if get_plant_at(lane, col) != null:
+		return "这一格已经有植物了"
+	var card := seed_bank.get_card(card_index)
+	if card == null:
+		return "卡片数据缺失"
+	var def := PlantRegistry.find(registries, card.plant_id)
+	if def == null:
+		return "这张卡没有对应的植物"
+	if map != null:
+		var in_pool := map.is_pool_row(lane)
+		if in_pool and not def.is_aquatic():
+			return "水面只能种水生植物"
+		if not in_pool and def.is_aquatic():
+			return "水生植物只能种在水里"
+	return ""
+
+
+## 种下一张卡：成功返回植物实体（已入树、已扣阳光、已进冷却），失败返回 null
+##
+## 落位：地图的格子中心；没有地图时保持原点（等草坪层接入）。
+func place_plant(card_index: int, lane: int, col: int) -> Plant:
+	var reason := get_place_reject_reason(card_index, lane, col)
+	if not reason.is_empty():
+		Log.warn("战斗管理器：种植物被拒（%d, %d）：%s" % [lane, col, reason])
+		return null
+	var card := seed_bank.get_card(card_index)
+	if card == null:
+		return null
+	var plant := PlantRegistry.create_plant(registries, card.plant_id)
+	if plant == null:
+		return null
+	if not seed_bank.try_use(card_index):
+		plant.free()
+		return null
+	plant.set_cell(lane, col)
+	if map != null:
+		plant.position = map.get_cell_center(col, lane)
+	get_battlefield().add_child(plant)
+	_plants.append(plant)
+	_plant_cells[cell_key(lane, col)] = plant
+	plant.removed.connect(_on_plant_removed.bind(plant))
+	plant_placed.emit(plant)
+	return plant
+
+
+## 主动拔掉一株植物（铲子 / 关卡机制）；战斗内的死亡走实体自己的 `die()`
+func remove_plant(plant: Plant) -> void:
+	if plant == null or not is_instance_valid(plant):
+		return
+	plant.die()
+#endregion
+
+
+#region 僵尸
+## 放一只僵尸到某一行：成功返回实体（已入树），失败返回 null
+##
+## 出生点在棋盘右沿之外；移动 / 攻击还没接，所以它暂时站着播 walk。
+func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
+	if _closing:
+		return null
+	if lane < 0 or lane >= get_row_count():
+		Log.warn("战斗管理器：僵尸行号越界（%d / 共 %d 行）" % [lane, get_row_count()])
+		return null
+	var zombie := ZombieRegistry.create_zombie(registries, zombie_id)
+	if zombie == null:
+		return null
+	zombie.set_cell(lane)
+	zombie.position = get_zombie_spawn_position(lane)
+	get_battlefield().add_child(zombie)
+	_zombies.append(zombie)
+	_spawned_zombies += 1
+	zombie.died.connect(_on_zombie_died.bind(zombie))
+	zombie.removed.connect(_on_zombie_removed.bind(zombie))
+	zombie_spawned.emit(zombie)
+	return zombie
+
+
+## 僵尸出生点（棋盘右沿之外，按行取高度）
+func get_zombie_spawn_position(lane: int) -> Vector2:
+	var y := 0.0
+	if map != null:
+		y = map.get_cell_center(PLANT_COLUMNS - 1, lane).y
+	return Vector2(BattleMap.BOARD_SIZE.x + ZOMBIE_SPAWN_OFFSET_X, y)
+
+
+## 有僵尸进屋（原版 `ZombiesWon()`）：立即判负
+func notify_house_reached() -> void:
+	if flow != null:
+		flow.notify_house_reached()
+#endregion
+
+
+#region 内部：装配
+## 接管流程后接信号（宿主注入的流程也一样；重复连接由 Godot 去重）
+func _connect_flow() -> void:
+	flow.phase_changed.connect(_on_flow_phase_changed)
+	flow.wave_started.connect(_on_flow_wave_started)
+	flow.all_waves_spawned.connect(_on_flow_all_waves_spawned)
+
+
+func _create_seed_bank() -> void:
+	var cards := level.get_starting_cards(registries)
+	if cards.is_empty():
+		Log.warn("BattleManager：本关没有可用卡片，卡槽为空")
+		return
+	seed_bank = SeedBank.new()
+	if not seed_bank.setup(cards, level.starting_sun):
+		seed_bank = null
+		return
+	seed_bank.sun_changed.connect(_on_sun_changed)
+
+
+func _create_map() -> void:
+	if scene == null or scene.map_scene.is_empty():
+		return
+	var instance := AssetRegistry.instantiate(scene.map_scene)
+	map = instance as BattleMap
+	if map == null:
+		Log.error("BattleManager：地图场景建不起来（%s）" % scene.map_scene)
+		if instance != null:
+			instance.free()
+		return
+	map.name = "Map"
+	add_child(map)
+	map.apply(scene)
+	battlefield = map.lawn
+
+
+## 接管宿主已经摆好的地图（不重复实例化、不改它的父节点）
+func _attach_map(map_instance: BattleMap) -> void:
+	map = map_instance
+	if map == null:
+		return
+	if map.lawn == null:
+		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在管理器下")
+		return
+	battlefield = map.lawn
+#endregion
+
+
+#region 内部：流程事件转发
+func _on_flow_phase_changed(phase: int, previous: int) -> void:
+	phase_changed.emit(phase, previous)
+	if phase == BattleFlow.Phase.BATTLE and not _started_emitted:
+		_started_emitted = true
+		battle_started.emit()
+	if phase == BattleFlow.Phase.WIN:
+		_emit_finished(true)
+	elif phase == BattleFlow.Phase.LOSE:
+		_emit_finished(false)
+
+
+func _on_flow_wave_started(wave: int, total: int, is_flag: bool) -> void:
+	wave_started.emit(wave, total, is_flag)
+	## 订阅方（出怪系统）可能在本信号里同步放僵尸，放完再判一次清场
+	_check_battle_cleared()
+
+
+func _on_flow_all_waves_spawned() -> void:
+	all_waves_spawned.emit()
+	_check_battle_cleared()
+
+
+func _emit_finished(won: bool) -> void:
+	if _finished_emitted:
+		return
+	_finished_emitted = true
+	battle_finished.emit(won)
+#endregion
+
+
+#region 内部：实体事件
+func _on_plant_removed(plant: Plant) -> void:
+	_plants.erase(plant)
+	var key := cell_key(plant.lane, plant.col)
+	if _plant_cells.get(key) == plant:
+		_plant_cells.erase(key)
+	plant_removed.emit(plant)
+
+
+func _on_zombie_died(zombie: Zombie) -> void:
+	zombie_died.emit(zombie)
+
+
+func _on_zombie_removed(zombie: Zombie) -> void:
+	_zombies.erase(zombie)
+	_check_battle_cleared()
+
+
+## 清场判定：最后一波已发完 + 本场确实出过怪 + 场上没有存活僵尸 → 判胜
+##
+## 「出过怪」这个门槛是故意的：出怪系统没接时场上永远没有僵尸，
+## 不能因此把每一关都自动判成通关。
+func _check_battle_cleared() -> void:
+	if flow == null or not flow.is_running():
+		return
+	if not flow.all_waves_are_spawned:
+		return
+	if _spawned_zombies <= 0:
+		return
+	if get_living_zombie_count() > 0:
+		return
+	flow.notify_battle_cleared()
+
+
+func _on_sun_changed(value: int) -> void:
+	sun_changed.emit(value)
+#endregion
