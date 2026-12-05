@@ -1,8 +1,9 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://src/battle/battle_screen.gd" id="1_root"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
 [ext_resource type="PackedScene" path="res://src/menus/start_menu/options_dialog.tscn" id="3_pause"]
+[ext_resource type="Script" path="res://src/battle/sun/sky_sun_spawner.gd" id="4_sun_spawner"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 content_margin_left = 28.0
@@ -42,6 +43,12 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+
+[node name="SunLayer" type="Control" parent="."]
+mouse_filter = 2
+
+[node name="SkySunSpawner" type="Node" parent="SunLayer"]
+script = ExtResource("4_sun_spawner")
 
 [node name="HudSlot" type="Control" parent="."]
 anchor_right = 1.0

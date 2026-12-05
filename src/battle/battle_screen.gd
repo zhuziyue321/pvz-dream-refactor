@@ -11,6 +11,10 @@ extends Control
 ##   3. 给关卡流程提供原子能力（选卡面板 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
 ##
+## 天降阳光也是一个挂在场景里的节点：`SunLayer`（层序在地图之上、HUD 之下，坐标 = 原版
+## 800x600 棋盘坐标）+ `SunLayer/SkySunSpawner`（节拍与生成，见 `docs/模块/阳光.md`）。
+## 本脚本只负责把管理器 / 场景数据 / 阳光层交给它，并在窗口尺寸变化时跟着棋盘重新摆位。
+##
 ## 战斗画面上不挂自造文字：原版只有卡槽数字 / 菜单木牌字 / `APPROACHING` `FinalWave` 图片，
 ## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。
 ##
@@ -45,6 +49,8 @@ const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
 signal choose_card_confirmed
 
 @onready var _map_slot: Control = $MapSlot
+@onready var _sun_layer: Control = $SunLayer
+@onready var _sun_spawner: SkySunSpawner = $SunLayer/SkySunSpawner
 @onready var _hud_slot: Control = $HudSlot
 @onready var _overlay: Control = $Overlay
 @onready var _start_panel: PanelContainer = $Overlay/StartPanel
@@ -119,6 +125,9 @@ func _ready() -> void:
 	if not _create_manager():
 		return
 	_create_spawner()
+	_create_sun_spawner()
+	_create_bullet_collision()
+	_connect_sun_requests()
 	_create_hand()
 	_create_placement_preview()
 	_place_layers()
@@ -239,14 +248,19 @@ func _create_hud() -> bool:
 	return true
 
 
-## 把 HUD 摆到棋盘位置（底图按原图比例居中，800x600 在 1066x600 视口里左沿是 133）
+## 把 HUD / 阳光层摆到棋盘位置（底图按原图比例居中，800x600 在 1066x600 视口里左沿是 133）
 func _place_layers() -> void:
-	if _manager == null or _hud == null:
+	if _manager == null:
 		return
 	var map := _manager.get_map()
 	if map == null:
 		return
-	_hud.place_at(map.get_battle_origin())
+	var origin := map.get_battle_origin()
+	if _sun_layer != null:
+		_sun_layer.position = origin
+		_sun_layer.size = BattleMap.BOARD_SIZE
+	if _hud != null:
+		_hud.place_at(origin)
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
@@ -291,6 +305,44 @@ func _create_spawner() -> void:
 		Log.warn("战斗场景：出怪系统没有就绪，本场不会出僵尸")
 		_spawner.queue_free()
 		_spawner = null
+
+
+## 天降阳光：节点本身在 `battle_screen.tscn` 的 `SunLayer` 下，这里只把这一场的
+## 管理器 / 场景数据 / 阳光层交给它（夜晚关它自己会保持关闭）
+func _create_sun_spawner() -> void:
+	if _sun_spawner == null:
+		Log.warn("战斗场景：场景里没有 SkySunSpawner 节点，本关不掉阳光")
+		return
+	_sun_spawner.setup(_manager, _scene_setting, _sun_layer)
+
+
+## 子弹 × 僵尸的碰撞层（原版 `Projectile::CheckForCollision()`）：每帧在战斗场景里跑一遍
+##
+## 子弹自己只管飞，命中判定收在这一层，见 `BulletCollision` 的说明。
+func _create_bullet_collision() -> void:
+	var collision := BulletCollision.new()
+	collision.name = "BulletCollision"
+	add_child(collision)
+	collision.setup(_manager)
+
+
+## 植物产阳光：植物发事件（位置 / 面值 / 宿主），这里交给阳光生成器落一颗
+##
+## 走事件而不是让植物直接找阳光层：植物不认识 UI 层，阳光层也不认识植物（红线 6）。
+func _connect_sun_requests() -> void:
+	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
+
+
+func _on_sun_spawn_requested(payload: Dictionary) -> void:
+	if _sun_spawner == null:
+		return
+	var raw_position: Variant = payload.get("position", Vector2.ZERO)
+	var at: Vector2 = raw_position if raw_position is Vector2 else Vector2.ZERO
+	_sun_spawner.spawn_from_plant(at, int(payload.get("value", Sun.DEFAULT_VALUE)))
+
+
+func _exit_tree() -> void:
+	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
 
 
 ## 建手持物系统：插在地图之上、HUD 之下（全屏面板又盖在 HUD 上，自然压住它）

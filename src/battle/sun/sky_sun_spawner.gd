@@ -1,0 +1,157 @@
+class_name SkySunSpawner
+extends Node
+## 天降阳光的节拍器：按原版 `Board::UpdateSunSpawning()`（`Lawn/Board.cpp`）的倒计时生成阳光。
+##
+## 挂在战斗场景的 `SunLayer` 下（`battle_screen.tscn`），由宿主在 `BattleManager` 装配完成后
+## 调 `setup()` 注入这一场的管理器与场景数据。它只做三件事：
+##   1. **该不该掉**：场景数据 `is_day_sun == false`（夜晚关）就不掉，原版 `StageIsNight()`；
+##      另外只在 `BattleFlow.Phase.BATTLE` 期间掉（选卡 / 结算阶段不产）；
+##   2. **何时掉**：首颗 `RandRangeInt(425, 700)` tick；之后 `min(950, 425 + n*10) + Rand(275)` tick
+##      （原版 `SUN_COUNTDOWN` / `SUN_COUNTDOWN_RANGE` / `SUN_COUNTDOWN_MAX`，100 tick 每秒）；
+##   3. **掉在哪**：x = `RandRangeInt(100, 649)`，从 y=60 匀速落到 `Rand(250) + 300`；
+##      横向 / 落点 / 计时全照原版 `AddCoin(..., COIN_MOTION_FROM_SKY)`。
+##
+## 生成出来的 `Sun` 挂到 `SunLayer`（原版 800x600 板坐标；`SunLayer` 由宿主摆到棋盘原点），
+## 被收走后调 `BattleManager.add_sun()` 入账 —— 阳光账本仍然只有 `SeedBank` 一份。
+
+## 阳光场景（一颗一颗实例化）
+const SUN_SCENE := "res://src/battle/sun/sun.tscn"
+## 每颗天降阳光的面值（原版 `COIN_SUN` = 25）
+const SUN_VALUE := Sun.DEFAULT_VALUE
+## 横向出生范围（原版 `AddCoin(RandRangeInt(100, 649), 60, ...)`）
+const SPAWN_X_MIN := 100
+const SPAWN_X_MAX := 649
+## 起始 y（原版 `AddCoin` 的 y = 60，COIN_SUN 没有额外偏移）
+const SPAWN_START_Y := 60.0
+## 落地 y 范围（原版 `mGroundY = Rand(250) + 300`）
+const GROUND_Y_MIN := 300
+const GROUND_Y_MAX := 549
+## 原版倒计时常量（tick / 100 每秒）
+const TICKS_PER_SECOND := 100.0
+const FIRST_COUNTDOWN_MIN := 425
+const FIRST_COUNTDOWN_MAX := 700
+const COUNTDOWN_BASE := 425
+const COUNTDOWN_RANGE := 275
+const COUNTDOWN_MAX := 950
+
+## 这一场的管理器（阳光入账 / 阶段都问它）
+var _manager: BattleManager = null
+## 阳光挂哪（战斗场景的 `SunLayer`，坐标 = 原版 800x600 棋盘坐标）
+var _layer: Control = null
+## 本场是否掉阳光
+var _enabled := false
+## 距下一颗还有多少秒
+var _countdown := 0.0
+## 已经掉了几颗（原版 `mNumSunsFallen`，决定下次间隔）
+var _fallen := 0
+## 随机源（横向 / 落点 / 间隔抖动）
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	set_process(false)
+
+
+#region 装配
+## 由战斗场景在管理器就绪后调用；返回是否真的会掉阳光（false 只代表本关不掉，不是错误）
+func setup(manager: BattleManager, scene_setting: BattleSceneSetting,
+		layer: Control) -> bool:
+	_manager = manager
+	_layer = layer
+	_fallen = 0
+	_rng.randomize()
+	if _manager == null or _layer == null:
+		_enabled = false
+		set_process(false)
+		Log.error("天降阳光：管理器或阳光层为空，本关不掉阳光")
+		return false
+	if scene_setting == null or not scene_setting.is_day_sun:
+		_enabled = false
+		set_process(false)
+		Log.info("天降阳光：本关不掉阳光（%s）"
+			% [String(scene_setting.id) if scene_setting != null else "?"])
+		return false
+	_enabled = true
+	_countdown = float(_rng.randi_range(FIRST_COUNTDOWN_MIN, FIRST_COUNTDOWN_MAX)) \
+		/ TICKS_PER_SECOND
+	set_process(true)
+	Log.info("天降阳光：就绪（首颗 %.2f 秒后）" % _countdown)
+	return true
+#endregion
+
+
+func _process(delta: float) -> void:
+	if not _enabled or _manager == null:
+		return
+	var flow := _manager.get_flow()
+	if flow == null or flow.phase != BattleFlow.Phase.BATTLE:
+		return
+	_countdown -= delta
+	if _countdown > 0.0:
+		return
+	_spawn_sun()
+	_countdown = _next_countdown()
+
+
+## 下一颗的间隔（原版：`min(950, 425 + n*10) + Rand(275)` tick）
+func _next_countdown() -> float:
+	var base := mini(COUNTDOWN_MAX, COUNTDOWN_BASE + _fallen * 10)
+	return float(base + _rng.randi_range(0, COUNTDOWN_RANGE - 1)) / TICKS_PER_SECOND
+
+
+## 掉一颗：太阳从场外上方落下，落点在草坪范围内（原版 `COIN_MOTION_FROM_SKY`）
+func _spawn_sun() -> void:
+	_fallen += 1
+	var sun := _create_sun(SUN_VALUE)
+	if sun == null:
+		return
+	## 根节点是 reanim 原点，原版的 60x60 左上角要加 CENTER_OFFSET
+	var x := float(_rng.randi_range(SPAWN_X_MIN, SPAWN_X_MAX)) + Sun.CENTER_OFFSET.x
+	var ground_y := float(_rng.randi_range(GROUND_Y_MIN, GROUND_Y_MAX)) \
+		+ Sun.CENTER_OFFSET.y
+	sun.position = Vector2(x, SPAWN_START_Y + Sun.CENTER_OFFSET.y)
+	_layer.add_child(sun)
+	sun.begin_fall(ground_y)
+
+
+## 植物产阳光（`battle.sun_spawn_requested` 的落地口）：在原位置冒一颗，不做场景昼夜判断
+##
+## 原版 `AddCoin(mX, mY, COIN_SUN, COIN_MOTION_FROM_PLANT)`：位置是 60x60 框左上角，
+## 调用方（植物组件）已经换算成根节点坐标，这里不再加偏移。
+func spawn_from_plant(at: Vector2, value: int) -> Sun:
+	if _manager == null or _layer == null:
+		Log.warn("植物阳光：阳光层或管理器还没接上，这一颗被丢弃")
+		return null
+	var sun := _create_sun(value)
+	if sun == null:
+		return null
+	sun.position = at
+	_layer.add_child(sun)
+	sun.begin_pop()
+	return sun
+
+
+## 造一颗阳光并接上入账口（不入树：位置 / 运动由调用方给）
+func _create_sun(value: int) -> Sun:
+	var instance := AssetRegistry.instantiate(SUN_SCENE)
+	var sun := instance as Sun
+	if sun == null:
+		Log.error("阳光：阳光场景实例化失败（%s）" % SUN_SCENE)
+		if instance != null:
+			instance.free()
+		return null
+	sun.setup(value, _get_collect_target())
+	sun.collected.connect(_on_sun_collected)
+	return sun
+
+
+## 收走后的入账口：账本仍只有 `SeedBank` 一份（本类不存余额）
+func _on_sun_collected(value: int) -> void:
+	if _manager != null:
+		_manager.add_sun(value)
+
+
+## 卡槽目标点：原版 `UpdateCollected()` 的 `aDestX = 15` / `aDestY = 0`（60x60 左上角）
+func _get_collect_target() -> Vector2:
+	return Vector2(15.0, 0.0) + Sun.CENTER_OFFSET
+#endregion
