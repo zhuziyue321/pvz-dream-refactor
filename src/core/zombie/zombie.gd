@@ -152,6 +152,8 @@ var _mowed := false
 var _mow_elapsed := 0.0
 var _mow_start_pos := Vector2.ZERO
 var _mow_start_scale := Vector2.ONE
+## 走路动作的 `_ground` 轨道数据缓存（角色 → `{distance, frames}`；空字典 = 没有这条轨道）
+var _ground_metrics_cache: Dictionary = {}
 
 
 ## 装配：`ZombieDef` → 身份 / 血量（`ZombieDef.body_health`，不含头盔护盾）+ 动画
@@ -266,12 +268,30 @@ func play_walk() -> bool:
 	if state == State.DIE:
 		return false
 	state = State.WALK
-	var role := ZombieDef.ROLE_WALK
-	## 撑杆跳过之前播 `run`（原版 `ZombieInitialize()` 的 `anim_run`）；
-	## 落地后 `_vaulted = true`，`walk` 动画里不再带杆
+	return play_role(get_walk_role(), true, _walk_anim_speed())
+
+
+## 现在走路该播哪个角色：撑杆跳过之前是 `run`（原版 `ZombieInitialize()` 的 `anim_run`），
+## 落地后 `_vaulted = true`，改播不带杆的 `walk`
+func get_walk_role() -> StringName:
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
-		role = ZombieDef.ROLE_RUN
-	return play_role(role, true, _walk_anim_speed())
+		return ZombieDef.ROLE_RUN
+	return ZombieDef.ROLE_WALK
+
+
+## 某个走路角色的 `_ground` 轨道数据：`{distance, frames}`，没有这条轨道时是空字典
+##
+## 原版 `Reanimation::GetTrackVelocity("_ground")` 与 `UpdateAnimSpeed()` 的 ground 分支
+## 读的是同一条轨道：行走速度（`ZombieWalkComponent`）与走路动画帧率（`_walk_anim_speed()`）
+## 必须用同一份数据，脚才踩得住草地。按角色缓存，动画资源是共享的、算一次就够。
+func get_ground_metrics(role: StringName) -> Dictionary:
+	if _ground_metrics_cache.has(role):
+		return _ground_metrics_cache[role]
+	var metrics: Dictionary = {}
+	if animator != null and definition != null:
+		metrics = animator.get_ground_metrics(definition.get_animation_name(role))
+	_ground_metrics_cache[role] = metrics
+	return metrics
 
 
 ## 啃食（循环）：啃植物时切过去；伤害结算由 `ZombieEatComponent` 每 4 tick 结一次
@@ -335,18 +355,22 @@ func get_attack_rect() -> Rect2:
 	return ZombieEatComponent.ATTACK_RECT
 
 
-## 走路动画倍率：原版 `mAnimTicksPerFrame` 决定每秒几帧
+## 走路动画倍率：原版 `Zombie::UpdateAnimSpeed()`
 ##
-## 数据表给了 `ticks_per_frame` 就用它（定速 / 撑杆跳）；没给就走 `PickRandomSpeed()`
-## 的默认分支（`mVelX < 0.3` 走 12，否则 15）。冰冻再砍半。
+## 走路动画带 `_ground` 轨道时（普通 / 旗帜 / 撑杆跳…全部都是），帧率由 `mVelX` 反算
+## （`ZombieWalkComponent.get_anim_rate()`），和行走速度吃同一份轨道数据；没有轨道时才退回
+## `mAnimTicksPerFrame`（数据表给了就用，没给走 `PickRandomSpeed()` 的默认分支：
+## `mVelX < 0.3` 走 12 tick/帧，否则 15）。冰冻再砍半。
 func _walk_anim_speed() -> float:
-	var speed := walk.speed if walk != null else ZombieDef.DEFAULT_WALK_SPEED_MIN
-	var ticks_per_frame := WALK_TICKS_PER_FRAME_SLOW
-	if definition != null and definition.ticks_per_frame > 0:
-		ticks_per_frame = float(definition.ticks_per_frame)
-	elif speed >= 0.3:
-		ticks_per_frame = WALK_TICKS_PER_FRAME_FAST
-	var rate := LOGIC_TICKS_PER_SECOND / ticks_per_frame
+	var rate := walk.get_anim_rate() if walk != null else 0.0
+	if rate <= 0.0:
+		var mvelx := walk.speed if walk != null else ZombieDef.DEFAULT_WALK_SPEED_MIN
+		var ticks_per_frame := WALK_TICKS_PER_FRAME_SLOW
+		if definition != null and definition.ticks_per_frame > 0:
+			ticks_per_frame = float(definition.ticks_per_frame)
+		elif mvelx >= 0.3:
+			ticks_per_frame = WALK_TICKS_PER_FRAME_FAST
+		rate = LOGIC_TICKS_PER_SECOND / ticks_per_frame
 	if is_chilled():
 		rate *= 0.5
 	return rate / REANIM_FPS

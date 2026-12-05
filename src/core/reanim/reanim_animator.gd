@@ -20,6 +20,10 @@ class_name ReanimAnimator
 ## 一次性动画播完（`loop = false` 时才有）；参数是完整动画名
 signal animation_finished(anim_name: StringName)
 
+## 原版 reanim 的「地面轨迹」轨道：`GetTrackVelocity("_ground")` 读它，
+## 场景里对应一个同名的空 `Sprite2D`（R2GA 按 track 名建节点）
+const GROUND_TRACK_PATH := NodePath("_ground:position")
+
 ## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
 var _body: Node2D = null
 ## 场景里全部 `AnimationPlayer`（含 `AnimLib`）
@@ -195,6 +199,36 @@ func get_animation_names() -> Array[StringName]:
 		for anim_name: String in player.get_animation_list():
 			names.append(StringName(anim_name))
 	return names
+
+
+## 某段动画里 `_ground` 轨道的「整段位移 / 关键帧数」：`{distance, frames}`；没有时返回 `{}`
+##
+## 原版 `Reanimation::GetTrackVelocity("_ground")` 按相邻帧的横坐标差算瞬时速度，
+## `Zombie::UpdateAnimSpeed()` 又用整段位移反推动画帧率 —— 走路速度与脚步节奏都要这两个数，
+## 两处必须读同一份（见 `ZombieWalkComponent`）。没有这条轨道（冰车 `drive` 这类不是靠
+## 地面轨迹推进的动作）就当「没有」，调用方退回各自的老口径。
+func get_ground_metrics(anim_name: StringName) -> Dictionary:
+	if anim_name == &"":
+		return {}
+	for player: AnimationPlayer in _players:
+		if not player.has_animation(anim_name):
+			continue
+		var animation := player.get_animation(anim_name)
+		if animation == null:
+			continue
+		var index := animation.find_track(GROUND_TRACK_PATH, Animation.TYPE_VALUE)
+		if index < 0:
+			return {}
+		var keys := animation.track_get_key_count(index)
+		if keys < 2:
+			return {}
+		var first := animation.track_get_key_value(index, 0) as Vector2
+		var last := animation.track_get_key_value(index, keys - 1) as Vector2
+		var distance := last.x - first.x
+		if absf(distance) < 0.001:
+			return {}
+		return {"distance": distance, "frames": keys}
+	return {}
 
 
 ## 朝左/朝右：整株 / 整只镜像（reanim 只画朝右一套）
