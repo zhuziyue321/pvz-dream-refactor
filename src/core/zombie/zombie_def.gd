@@ -20,6 +20,13 @@ const ROLE_EAT := &"eat"
 const ROLE_DIE := &"die"
 const ROLE_RISE := &"rise"
 
+## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
+##
+## 单位是**原版 `mVelX`（px/tick，逻辑 100 tick/s）**，每只僵尸出场时在区间里抽一个；
+## 其余类型（撑杆 0.66~0.68 / 旗帜 0.45 / 冰车 0.6 …）等各自行为移植时在数据表里覆盖。
+const DEFAULT_WALK_SPEED_MIN := 0.23
+const DEFAULT_WALK_SPEED_MAX := 0.37
+
 ## 角色 → 依次尝试的动作后缀
 ##
 ## 特殊种没有通用动作名：舞王 / 蹦极 / 僵王 / 冰车没有 `walk`（`moonwalk` / `bungi_drop` /
@@ -55,6 +62,9 @@ var first_wave: int = 0
 var pick_weight: int = 0
 ## 本体血量（原版 `mBodyHealth`，不含头盔 / 护盾）
 var body_health: int = 0
+## 走路速度下界 / 上界（原版 `mVelX`，px/tick；出场时在这个区间里随机抽）
+var walk_speed_min: float = DEFAULT_WALK_SPEED_MIN
+var walk_speed_max: float = DEFAULT_WALK_SPEED_MAX
 ## 额外标记：`is_boss` / `is_aquatic` / `is_flying`
 var flags: Dictionary = {}
 ## 默认隐藏的部件名前缀（原版 render group HIDDEN）
@@ -75,6 +85,15 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 	def.first_wave = int(data.get("wave", 0))
 	def.pick_weight = int(data.get("weight", 0))
 	def.body_health = int(data.get("health", 0))
+	def.walk_speed_min = float(data.get("speed_min", DEFAULT_WALK_SPEED_MIN))
+	def.walk_speed_max = float(data.get("speed_max", DEFAULT_WALK_SPEED_MAX))
+	if def.walk_speed_min > def.walk_speed_max:
+		## 写反了当数据错误修回来（速度 0 / 负数没有意义，夹到最小值）
+		var swap := def.walk_speed_min
+		def.walk_speed_min = def.walk_speed_max
+		def.walk_speed_max = swap
+	def.walk_speed_min = maxf(def.walk_speed_min, 0.01)
+	def.walk_speed_max = maxf(def.walk_speed_max, def.walk_speed_min)
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
@@ -135,6 +154,8 @@ func get_stats() -> Dictionary:
 		"id": String(id),
 		"name": display_name,
 		"health": body_health,
+		"speed_min": walk_speed_min,
+		"speed_max": walk_speed_max,
 		"value": value,
 		"level": starting_level,
 		"weight": pick_weight,

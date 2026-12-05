@@ -6,6 +6,8 @@ class_name ZombieData
 ##   · 价值 / 起始关 / 起始波 / 权重 —— 原版 `Lawn/Zombie.cpp` 的 `gZombieDefs`；
 ##   · 血量 —— 同文件 `Zombie::ZombieInitialize()`（默认 270，各类型单独覆盖；
 ##     僵王博士按冒险模式 40000 记，非冒险 60000 见原版）；
+##   · 走速 —— 同文件 `Zombie::PickRandomSpeed()` 的 `mVelX` 区间（px/tick，100 tick/s）；
+##     没写的类型用 `ZombieDef` 的兜底区间（普通僵尸 0.23~0.37），等各自行为移植时再补；
 ##   · 动画 —— 桌面的 R2GA 把 `pak/reanim/<名>.reanim` 转成
 ##     `assets/reanim/zombies/<slug>/` 下的场景 + 每个动作一份 `.tres`；
 ##   · `hidden` / `shown` —— 原版 `Zombie::SetupReanimLayers()` 的
@@ -43,6 +45,8 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 4000,
 		"health": 270,
+		"speed_min": 0.23,
+		"speed_max": 0.37,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],

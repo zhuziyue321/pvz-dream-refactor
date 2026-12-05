@@ -323,7 +323,8 @@ func remove_plant(plant: Plant) -> void:
 #region 僵尸
 ## 放一只僵尸到某一行：成功返回实体（已入树），失败返回 null
 ##
-## 出生点在棋盘右沿之外；移动 / 攻击还没接，所以它暂时站着播 walk。
+## 出生点在棋盘右沿之外；之后的行走 / 啃食由僵尸自己的组件推进，
+## 走到棋盘边缘时它会发 `reached_house`，本类据此判负。
 func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
 	if _closing:
 		return null
@@ -342,15 +343,20 @@ func spawn_zombie(zombie_id: StringName, lane: int) -> Zombie:
 	_spawned_zombies += 1
 	zombie.died.connect(_on_zombie_died.bind(zombie))
 	zombie.removed.connect(_on_zombie_removed.bind(zombie))
+	zombie.reached_house.connect(_on_zombie_reached_house)
 	zombie_spawned.emit(zombie)
 	return zombie
 
 
 ## 僵尸出生点（棋盘右沿之外，按行取高度）
+##
+## 高度照原版 `mPosY = GetPosYBasedOnRow(row)`：非屋顶 = 行顶，屋顶 = `GridToPixelY(8, row)`
+## （第 8 列在斜坡之外，等价于「行顶 + 0」）。取末列的 y 对两种场地都对 ——
+## 僵尸 reanim 原点在脚底，拿格子中心会把整只往下压半格、啃食时看着像站在下一行。
 func get_zombie_spawn_position(lane: int) -> Vector2:
 	var y := 0.0
 	if map != null:
-		y = map.get_cell_center(PLANT_COLUMNS - 1, lane).y
+		y = map.grid_to_pixel(BattleMap.COLUMNS - 1, lane).y
 	return Vector2(BattleMap.BOARD_SIZE.x + ZOMBIE_SPAWN_OFFSET_X, y)
 
 
@@ -358,6 +364,11 @@ func get_zombie_spawn_position(lane: int) -> Vector2:
 func notify_house_reached() -> void:
 	if flow != null:
 		flow.notify_house_reached()
+
+
+## 僵尸走到棋盘边缘（原版 `Zombie::CheckForBoardEdge()`）：判负只走这一条路
+func _on_zombie_reached_house() -> void:
+	notify_house_reached()
 #endregion
 
 

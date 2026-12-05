@@ -33,6 +33,19 @@ func setup(def: ZombieDef) -> bool:
 	return true
 
 
+## 追加默认隐藏的部件前缀并立即生效：掉头 / 掉胳膊这类运行时变化用
+##
+## 与 `ZombieDef.hidden_prefixes` 的静态遮罩并存；`shown` 仍然优先
+## （原版 `ReanimShowPrefix(..., RENDER_GROUP_HIDDEN)` 与 `SetupReanimLayers()` 也是两层）。
+func add_hidden_prefixes(prefixes: Array[StringName]) -> void:
+	for prefix: StringName in prefixes:
+		var text := String(prefix)
+		if _hidden_prefixes.has(text):
+			continue
+		_hidden_prefixes.append(text)
+	_apply_mask()
+
+
 func play_idle() -> bool:
 	return play_role(ZombieDef.ROLE_IDLE, true)
 
