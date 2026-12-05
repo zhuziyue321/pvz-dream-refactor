@@ -37,9 +37,14 @@ func setup(host: Zombie, def: ZombieDef) -> void:
 	speed = randf_range(def.walk_speed_min, def.walk_speed_max)
 
 
-## 当前平均速度（px/s，已折算走-停帧）
+## 当前平均速度（px/s，已折算走-停帧；冰冻减半 —— 原版 `mChilledCounter > 0 ? 0.5 : 1.0`）
 func get_speed_per_second() -> float:
-	return speed * TICKS_PER_SECOND * WALK_STEP_RATIO
+	return speed * TICKS_PER_SECOND * WALK_STEP_RATIO * get_chill_factor()
+
+
+## 冰冻倍率（宿主还在才读，避免已释放对象）
+func get_chill_factor() -> float:
+	return _zombie.get_chill_speed_factor() if _zombie != null else 1.0
 
 
 func _process(delta: float) -> void:

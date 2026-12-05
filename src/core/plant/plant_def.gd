@@ -18,6 +18,22 @@ const ROLE_SHOOT := &"shooting"
 const ROLE_SLEEP := &"sleep"
 const ROLE_BLINK := &"blink"
 
+## 行为类型：种下之后这株植物每帧做什么（组件工厂按它挂 `PlantBehaviorComponent`）
+##
+## 只登记**已移植**的行为；表里没写 `behavior` 的植物只是站着（血量 / 被啃 / 铲掉仍生效），
+## 不会因为「没行为」报错 —— 数据表是全植物的，行为是分批补的。
+const BEHAVIOR_NONE := &""
+## 射击：按 `launch_rate` 找同行前方僵尸，开火打 `params.bullet`（豌豆 / 寒冰 / 双发）
+const BEHAVIOR_SHOOTER := &"shooter"
+## 产阳光：按 `launch_rate` 在自己的位置冒一颗 `params.sun_value` 的阳光
+const BEHAVIOR_SUN_PRODUCER := &"sun_producer"
+## 定时炸弹：种下 `params.fuse` 秒后爆炸，伤害 / 半径 / 跨行见 `params`（樱桃炸弹）
+const BEHAVIOR_BOMB := &"bomb"
+## 地雷：埋 `params.arm_time` 秒后起身待发，同行有僵尸踩上来就炸（土豆雷）
+const BEHAVIOR_MINE := &"mine"
+## 吞食：咬死近身僵尸后嚼 `params.chew_time` 秒（大嘴花）
+const BEHAVIOR_CHOMPER := &"chomper"
+
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 
@@ -44,6 +60,10 @@ var sun_cost: int = 0
 var refresh_seconds: float = 0.0
 ## 原版 `PlantSubClass`：`normal` / `shooter`
 var subclass: StringName = &"normal"
+## 行为类型（`BEHAVIOR_*`；空 = 只有血量 / 动画）
+var behavior: StringName = BEHAVIOR_NONE
+## 行为参数（`bullet` / `sun_value` / `damage` / `radius` …；键名由各组件自己认）
+var params: Dictionary = {}
 ## 原版 `mLaunchRate`（射击 / 产阳光间隔，单位 1/100 秒）
 var launch_rate: int = 0
 ## 血量（原版 `mPlantHealth`；数据表没写时按 `DEFAULT_HEALTH`）
@@ -65,6 +85,7 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	def.sun_cost = int(data.get("sun", 0))
 	def.refresh_seconds = float(data.get("refresh", 0.0))
 	def.subclass = StringName(data.get("subclass", "normal"))
+	def.behavior = StringName(data.get("behavior", ""))
 	def.launch_rate = int(data.get("launch_rate", 0))
 	def.health = int(data.get("health", DEFAULT_HEALTH))
 	def.reanim_name = String(data.get("reanim", ""))
@@ -73,7 +94,20 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
+	var raw_params: Variant = data.get("params", {})
+	if raw_params is Dictionary:
+		def.params = (raw_params as Dictionary).duplicate()
 	return def
+
+
+## 有没有行为组件
+func has_behavior() -> bool:
+	return behavior != BEHAVIOR_NONE
+
+
+## 行为参数（没写用 [param fallback]）
+func get_param(key: StringName, fallback: Variant = null) -> Variant:
+	return params.get(key, fallback)
 
 
 ## 这个角色有没有可用动画（走别名表）

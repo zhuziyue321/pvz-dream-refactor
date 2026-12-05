@@ -23,6 +23,14 @@ extends Node2D
 ##   · `bounce` / `collision_spin_min/max`（原版 `CollisionReflect` / `CollisionSpin`）：
 ##     落地反弹系数与落地后的自转（度/秒，同样 ×0.01 转弧度/tick）。
 ##
+## 铺草皮粒子（`SodRoll.xml`）再补四样持续发射器的键（旧调用方不给时行为不变）：
+##   · `spawn_rate` / `spawn_rate_end`：`SpawnRate 200 100` = 每秒 200→100 个，按 0.01 积到每 tick；
+##   · `box_x` / `box_y`：`EmitterBoxX` / `EmitterBoxY`，[min,max] 或
+##     [起点min,起点max,终点min,终点max]，按系统进度插值后随机取点；
+##   · `system_position_x` / `system_position_y`：`SystemPosition` 的 [起点,终点]，
+##     整个系统随铺草皮向前移动；
+##   · `particle_alpha_fade_from`：`ParticleAlpha 1,70 0` 的每颗粒子淡出起点。
+##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
 
@@ -30,8 +38,9 @@ extends Node2D
 const TICK_RATE := 100.0
 ## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要一次性推完整个寿命
 const MAX_TICKS_PER_FRAME := 5
-## 默认画在植物 / 僵尸之上（与 `PlantingEffect.Z_INDEX` 同值）
-const DEFAULT_Z_INDEX := 100
+## 画在所有行实体之上（`RENDER_LAYER_TOP`，与 `PlantingEffect.Z_INDEX` 同值）。
+## 取 4000 是 Dream 的顶层基准：行实体最高 `5 * 50 + 45 = 295`，留足余量。
+const DEFAULT_Z_INDEX := 4000
 
 ## 一颗粒子（原版 `TodParticle` 的字段子集）
 class Particle:
@@ -70,6 +79,10 @@ var _particles: Array[Particle] = []
 var _system_age := -1
 var _alpha := 1.0
 var _accum := 0.0
+## 发射器原点（SystemPosition 在其上加偏移）
+var _origin := Vector2.ZERO
+## SpawnRate 的未取整余量
+var _spawn_accum := 0.0
 
 
 #region 对外入口
@@ -87,6 +100,7 @@ static func spawn(parent: Node, at: Vector2, definition: Dictionary,
 	effect.name = "TodParticle"
 	effect._definition = definition
 	effect._foley = foley
+	effect._origin = at
 	effect.position = at
 	parent.add_child(effect)
 	return effect
@@ -123,8 +137,9 @@ func _setup_particles() -> bool:
 	if _regions.is_empty():
 		Log.error("粒子：帧表为空（%s）" % path)
 		return false
-	## 原版一次「补足到 SpawnMinActive 个」，这批粒子同时出生
-	var count := int(_definition.get("count", 1))
+	## 原版一次「补足到 SpawnMinActive 个」，这批粒子同时出生；
+	## SodRoll.xml 只有 SpawnRate，没有 SpawnMinActive，所以初始批次数为 0
+	var count := int(_definition.get("count", 0))
 	if _definition.has("count_min") or _definition.has("count_max"):
 		count = randi_range(int(_definition.get("count_min", count)),
 				int(_definition.get("count_max", count)))
@@ -149,7 +164,10 @@ func _make_particle() -> Particle:
 	var speed := randf_range(
 		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0))) * 0.01
 	particle.region = _regions[randi() % _regions.size()]
-	particle.offset = direction * radius
+	if _definition.has("box_x") or _definition.has("box_y"):
+		particle.offset = _random_box_offset()
+	else:
+		particle.offset = direction * radius
 	particle.velocity = direction * speed
 	particle.scale_end = randf_range(
 		float(_definition.get("scale_min", 1.0)), float(_definition.get("scale_max", 1.0)))
@@ -159,8 +177,10 @@ func _make_particle() -> Particle:
 			float(_definition.get("scale_start_max", 1.0)))
 	else:
 		particle.scale_start = particle.scale_end
-	particle.duration = maxi(int(_definition.get("duration",
-		_definition.get("system_duration", 1))), 1)
+	var duration_min := float(_definition.get("duration_min",
+		_definition.get("duration", _definition.get("system_duration", 1))))
+	var duration_max := float(_definition.get("duration_max", duration_min))
+	particle.duration = maxi(int(randf_range(duration_min, duration_max)), 1)
 	particle.scale_ramp = maxi(int(_definition.get("scale_ramp_ticks", particle.duration)), 1)
 	particle.scale = particle.scale_start
 	if bool(_definition.get("random_launch_spin", false)):
@@ -199,11 +219,13 @@ func _process(delta: float) -> void:
 func _tick() -> void:
 	_system_age += 1
 	_alpha = _evaluate_alpha()
+	_apply_system_position()
 	var alive: Array[Particle] = []
 	for particle: Particle in _particles:
 		if _advance(particle):
 			alive.append(particle)
 	_particles = alive
+	_spawn_by_rate()
 	if _particles.is_empty():
 		queue_free()
 		return
@@ -260,6 +282,53 @@ func _evaluate_alpha() -> float:
 	if fade_from >= 1.0:
 		return 1.0
 	return 1.0 - (value - fade_from) / (1.0 - fade_from)
+
+
+## 原版 `SystemDuration` 上的归一化进度（0~1）；给发射器轨道共用
+func _system_progress() -> float:
+	var duration := maxi(int(_definition.get("system_duration", 1)), 2)
+	return clampf(float(_system_age) / float(duration - 1), 0.0, 1.0)
+
+
+## 原版 `EmitterBox`：两个值 = 固定区间，四个值 = 起点区间→终点区间，按系统进度插值
+func _random_box_offset() -> Vector2:
+	var t := _system_progress()
+	var box_x: Array = _definition.get("box_x", [0.0, 0.0])
+	var box_y: Array = _definition.get("box_y", [0.0, 0.0])
+	var x_min := lerpf(float(box_x[0]), float(box_x[2]) if box_x.size() > 2 else float(box_x[0]), t)
+	var x_max := lerpf(float(box_x[1]), float(box_x[3]) if box_x.size() > 3 else float(box_x[1]), t)
+	var y_min := lerpf(float(box_y[0]), float(box_y[2]) if box_y.size() > 2 else float(box_y[0]), t)
+	var y_max := lerpf(float(box_y[1]), float(box_y[3]) if box_y.size() > 3 else float(box_y[1]), t)
+	return Vector2(randf_range(x_min, x_max), randf_range(y_min, y_max))
+
+
+## 原版 `SystemPosition` 场：整个发射器随时间平移（铺草皮的泥点跟着草皮卷走）
+func _apply_system_position() -> void:
+	if not _definition.has("system_position_x") and not _definition.has("system_position_y"):
+		return
+	var t := _system_progress()
+	var pos_x: Array = _definition.get("system_position_x", [0.0, 0.0])
+	var pos_y: Array = _definition.get("system_position_y", [0.0, 0.0])
+	position = _origin + Vector2(
+		lerpf(float(pos_x[0]), float(pos_x[1]), t),
+		lerpf(float(pos_y[0]), float(pos_y[1]), t))
+
+
+## 原版 `SpawnRate`：每秒粒子数 ×0.01 积到每 tick；`200 100` 就是 2→1 个/tick
+func _spawn_by_rate() -> void:
+	if not _definition.has("spawn_rate"):
+		return
+	var system_duration := maxi(int(_definition.get("system_duration", 1)), 1)
+	if _system_age >= system_duration:
+		return
+	var rate := lerpf(float(_definition.get("spawn_rate", 0.0)),
+		float(_definition.get("spawn_rate_end", _definition.get("spawn_rate", 0.0))),
+		_system_progress())
+	_spawn_accum += rate * 0.01
+	var count := int(_spawn_accum)
+	_spawn_accum -= float(count)
+	for _i in count:
+		_particles.append(_make_particle())
 #endregion
 
 
@@ -268,9 +337,16 @@ func _evaluate_alpha() -> float:
 func _draw() -> void:
 	if _texture == null:
 		return
-	var color := Color(1.0, 1.0, 1.0,
-		_alpha * float(_definition.get("alpha", 1.0)))
+	var system_alpha := _alpha * float(_definition.get("alpha", 1.0))
+	var particle_fade_from := clampf(
+		float(_definition.get("particle_alpha_fade_from", 1.0)), 0.0, 1.0)
 	for particle: Particle in _particles:
+		var particle_alpha := 1.0
+		if particle_fade_from < 1.0:
+			var life := clampf(float(particle.age) / float(maxi(particle.duration, 1)), 0.0, 1.0)
+			particle_alpha = 1.0 if life <= particle_fade_from else \
+				1.0 - (life - particle_fade_from) / (1.0 - particle_fade_from)
+		var color := Color(1.0, 1.0, 1.0, system_alpha * particle_alpha)
 		draw_set_transform(particle.offset, particle.spin,
 			Vector2(particle.scale, particle.scale))
 		draw_texture_rect_region(_texture,

@@ -33,6 +33,12 @@ var _manual_advance := false
 ## 默认隐藏 / 强制显示的节点名前缀
 var _hidden_prefixes: PackedStringArray = PackedStringArray()
 var _shown_prefixes: PackedStringArray = PackedStringArray()
+## 「这几条动画里亮过的部件都要亮」的并集（节点名 → true）
+##
+## 用途：植物是身体 + 头两个 reanim 叠着播的，R2GA 把 `shooting` 单独导成了一条只亮头的动画，
+## 只播它就会把身体藏掉。战斗动作（射击 / 咬 / 吞）用「动作 + 待机」的可见并集来兜住身体，
+## 见 `Plant.play_shoot()`。
+var _force_visible: Dictionary = {}
 ## 日志前缀（"PlantAnimator" / "ZombieAnimator"）
 var _log_name := "ReanimAnimator"
 
@@ -80,6 +86,25 @@ func setup_scene(scene_path: String, label: String, manual_advance: bool = false
 func set_visibility_mask(hidden: PackedStringArray, shown: PackedStringArray) -> void:
 	_hidden_prefixes = hidden
 	_shown_prefixes = shown
+	_apply_mask()
+
+
+## 设置「可见并集」：这些动画里任意一条亮过的部件都强制显示，其余一律隐藏（传空 = 取消）
+##
+## 必须在手动推进模式（`_setup_scene(..., manual_advance = true)`）下用：`AnimationPlayer` 每帧
+## 都会把 `visible` 轨道写回来，只有推进之后再覆盖才压得住（与僵尸部件遮罩同一套机制）。
+func set_visible_union(anim_names: Array[StringName]) -> void:
+	_force_visible.clear()
+	for anim_name: StringName in anim_names:
+		_collect_visible(anim_name)
+	_apply_mask()
+
+
+## 取消可见并集（回普通「谁在播谁说了算」）
+func clear_visible_union() -> void:
+	if _force_visible.is_empty():
+		return
+	_force_visible.clear()
 	_apply_mask()
 
 
@@ -205,10 +230,43 @@ func _stop_all() -> void:
 
 
 func _apply_mask() -> void:
-	if _hidden_prefixes.is_empty() and _shown_prefixes.is_empty():
+	if _hidden_prefixes.is_empty() and _shown_prefixes.is_empty() and _force_visible.is_empty():
 		return
+	var union_only := not _force_visible.is_empty()
 	for sprite: Sprite2D in _sprites:
-		sprite.visible = _is_visible_by_mask(String(sprite.name))
+		var node_name := String(sprite.name)
+		if union_only:
+			sprite.visible = _force_visible.has(node_name) or _is_forced_shown(node_name)
+			continue
+		sprite.visible = _is_visible_by_mask(node_name)
+
+
+## 把某条动画里「亮着」的部件收进并集（读 `visible` 轨道第 0 帧的值）
+func _collect_visible(anim_name: StringName) -> void:
+	if anim_name == &"":
+		return
+	for player: AnimationPlayer in _players:
+		if not player.has_animation(anim_name):
+			continue
+		var animation := player.get_animation(anim_name)
+		if animation == null:
+			continue
+		for index in animation.get_track_count():
+			if animation.track_get_type(index) != Animation.TYPE_VALUE:
+				continue
+			var path_text := String(animation.track_get_path(index))
+			if not path_text.ends_with(":visible") or animation.track_get_key_count(index) <= 0:
+				continue
+			if bool(animation.track_get_key_value(index, 0)):
+				_force_visible[path_text.trim_suffix(":visible")] = true
+
+
+## 并集模式下仍然要显示的部件（`shown` 前缀压过一切）
+func _is_forced_shown(node_name: String) -> bool:
+	for prefix: String in _shown_prefixes:
+		if node_name.begins_with(prefix):
+			return true
+	return false
 
 
 func _is_visible_by_mask(node_name: String) -> bool:

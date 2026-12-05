@@ -82,8 +82,8 @@ var background_override: String = ""
 var sod_reveal_texture: String = ""
 ## 草皮揭示图在板坐标的落点（原版 `239 - BOARD_OFFSET, 265`）
 var sod_reveal_position: Vector2 = Vector2(19.0, 265.0)
-## 草皮铺开的秒数（原版 `TimeRollSodStart..End`）
-var sod_reveal_seconds: float = 1.0
+## 草皮铺开的秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）
+var sod_reveal_seconds: float = 2.0
 
 ## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
@@ -214,6 +214,11 @@ func run_flow(host: Node) -> void:
 		await choose_card()
 		if _is_cancelled():
 			return
+	else:
+		## 不选卡的关（传送带 / 预选卡）：预览完直接等镜头归位，别留在右侧马路开战
+		await camera_back()
+		if _is_cancelled():
+			return
 	await init_lawn_mover()
 	if _is_cancelled():
 		return
@@ -223,7 +228,7 @@ func run_flow(host: Node) -> void:
 	await gain(complete_loot)
 
 
-## 展示僵尸（原版开场预览；实体未落地时宿主只给一句提示）
+## 展示僵尸（原版开场预览：摆出怪表 + 镜头右移 2 秒）
 func show_zombie(zombie_ids: Array[StringName] = []) -> void:
 	var event := BattleEventShowZombie.new()
 	event.zombie_ids = zombie_ids

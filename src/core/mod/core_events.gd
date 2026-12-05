@@ -67,6 +67,9 @@ const BATTLE_ALL_WAVES_SPAWNED := &"battle.all_waves_spawned"
 const BATTLE_FINISHED := &"battle.finished"
 ## 阳光余额变化：`{value}`
 const BATTLE_SUN_CHANGED := &"battle.sun_changed"
+## 一株植物要冒阳光（向日葵 / 阳光菇）：`{position, value, plant}`
+## `position` 是阳光根节点（reanim 原点）的板坐标，由植物自己算好；战斗场景交给阳光生成器
+const BATTLE_SUN_SPAWN_REQUESTED := &"battle.sun_spawn_requested"
 ## **可取消**：种植前（校验已通过、还没扣费）：`{card_index, lane, col, plant_id, sun_cost, cancelled}`
 const BATTLE_PLANT_PLACING := &"battle.plant_placing"
 ## 一株植物种下：`{plant, card_index, lane, col, plant_id}`

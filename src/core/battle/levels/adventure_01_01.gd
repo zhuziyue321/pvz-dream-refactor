@@ -27,7 +27,8 @@ func _init() -> void:
 	## 原图 jpg 外圈是黑底，按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）
 	sod_reveal_texture = "res://assets/image/background/sod1row.png"
 	sod_reveal_position = Vector2(19.0, 265.0)
-	sod_reveal_seconds = 1.0
+	## 原版 TimeRollSodStart=6000ms / End=8000ms，2 秒铺完
+	sod_reveal_seconds = 2.0
 	## 原版本关通关奖励是向日葵种子包（掉落系统未接，见 `docs/模块/战斗.md` 的裁剪）
 	complete_loot = "sunflower_seed_packet"
 

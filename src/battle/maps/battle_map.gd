@@ -47,6 +47,12 @@ const ROOF_SLOPE_STEP := 20.0
 const ROOF_Y_OFFSET := -10.0
 ## 原版 `HIGH_GROUND_HEIGHT`：坡道格（屋顶第 6~9 列）整格上移 30
 const HIGH_GROUND_HEIGHT := 30.0
+## 原版 `Zombie::GetPosYBasedOnRow()` 在棋盘算出的 y 上再减 30（脚底对齐格子）
+const ZOMBIE_Y_OFFSET := 30.0
+## 僵尸落 y 的屋顶斜坡口径：`Board::GetPosYBasedOnRow()` 用 mPosX + 40 采样，x < 440 时补坡
+const ZOMBIE_SAMPLE_OFFSET_X := 40.0
+const ZOMBIE_SLOPE_X := 440.0
+const ZOMBIE_SLOPE_FACTOR := 0.25
 ## 草坪列数（原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
 const COLUMNS := 9
 
@@ -82,6 +88,8 @@ const TINT_INTRO_TIME := 0.8
 
 ## 本次装配的场景数据（未激活时为 null）
 var setting: BattleSceneSetting = null
+## 本关允许种 / 出怪的行；空 = 全部行（1-1 首周目只有中间一行铺草皮）
+var playable_rows: Array[int] = []
 ## 行数（前院 / 屋顶 5，后院 / 浓雾 6）
 var rows: int = 5
 ## 格子宽（原版固定 80）
@@ -104,6 +112,10 @@ var _origin := Vector2.ZERO
 var _cells: Dictionary = {}
 ## 雾层（只有 `setting.is_fog` 时存在）
 var _fog_overlay: ColorRect = null
+## 1-1 首周目的草皮揭示层（原版 `IMAGE_SOD1ROW` 从左往右铺开）
+var _sod_reveal: Control = null
+## 揭示层前端的草皮卷 + 泥土粒子 + digger 循环音（原版 REANIM_SODROLL 三件套）
+var _sod_roll: SodRollEffect = null
 
 
 func _ready() -> void:
@@ -133,6 +145,73 @@ func activate(scene_setting: BattleSceneSetting) -> bool:
 	_play_intro()
 	activated.emit(setting)
 	return true
+
+
+## 套上**关卡级**的地图变体（1-1 首周目：未铺草皮底图 + 只开中间一行 + 草皮从左往右铺开）
+##
+## 场景数据归 `pvz:front_day`（其它前院关共用），一关独有的地形 / 底图只能由关卡脚本给，
+## 所以在 `activate()` 之后调一次本方法。留空的字段 = 不改，重复调用先清掉旧草皮层。
+func apply_level_variant(level_def: BattleLevel, round_index: int = 1) -> void:
+	if level_def == null:
+		return
+	playable_rows = level_def.get_playable_rows(round_index)
+	_clear_sod_reveal()
+	if _should_use_unsodded(level_def, round_index):
+		var texture := AssetRegistry.get_texture(level_def.background_override)
+		if texture != null and background != null:
+			background.texture = texture
+			background.size = texture.get_size()
+		_build_sod_reveal(level_def)
+	relayout()
+
+
+## 这一行能不能种 / 能不能出怪（空表 = 全部行）
+func can_use_row(row: int) -> bool:
+	return playable_rows.is_empty() or playable_rows.has(row)
+
+
+## 1-1 首周目才换未铺草皮底图：原版 `mLevel == 1 && IsFirstTimeAdventureMode()`
+##（`IsFirstTimeAdventureMode() = 冒险模式 && 尚未通关一轮`，见 `LawnApp.cpp`）
+func _should_use_unsodded(level_def: BattleLevel, round_index: int) -> bool:
+	return level_def.adventure_level == 1 and round_index <= 1 \
+		and not level_def.background_override.is_empty()
+
+
+## 草皮从左往右铺开（原版 `Board::Draw()` 里按 `mSodPosition` 裁 `IMAGE_SOD1ROW`）
+func _build_sod_reveal(level_def: BattleLevel) -> void:
+	if terrain == null or level_def.sod_reveal_texture.is_empty():
+		return
+	var texture := AssetRegistry.get_texture(level_def.sod_reveal_texture)
+	if texture == null:
+		Log.warn("BattleMap：草皮揭示图取不到（%s）" % level_def.sod_reveal_texture)
+		return
+	var clip := Control.new()
+	clip.name = "SodReveal"
+	clip.clip_contents = true
+	clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.position = level_def.sod_reveal_position
+	clip.size = Vector2(0.0, texture.get_height())
+	terrain.add_child(clip)
+	var rect := TextureRect.new()
+	rect.texture = texture
+	rect.stretch_mode = TextureRect.STRETCH_KEEP
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.add_child(rect)
+	_sod_reveal = clip
+	var seconds := maxf(level_def.sod_reveal_seconds, 0.01)
+	var tween := create_tween()
+	tween.tween_property(clip, "size:x", texture.get_width(), seconds)
+	## 原版同一时刻起卷 / 撒泥 / 响 digger（CutScene.cpp 的 TimeRollSodStart）
+	_sod_roll = SodRollEffect.spawn(terrain, seconds)
+
+
+func _clear_sod_reveal() -> void:
+	if _sod_reveal != null and is_instance_valid(_sod_reveal):
+		_sod_reveal.queue_free()
+	_sod_reveal = null
+	if _sod_roll != null and is_instance_valid(_sod_roll):
+		_sod_roll.queue_free()
+	_sod_roll = null
 
 
 ## 是否已经套过场景数据
@@ -401,12 +480,25 @@ func grid_to_pixel(grid_col: int, grid_row: int) -> Vector2:
 	return Vector2(x, y)
 
 
+## 僵尸脚底 y（原版 `Zombie::GetPosYBasedOnRow()` = `Board::GetPosYBasedOnRow(mPosX + 40, row) - 30`）
+##
+## 非屋顶 = 行顶 - 30；屋顶用末列 y（已含 -10），并按 `mPosX + 40 < 440` 补斜坡。
+## 僵尸往左走时 y 要跟着变，出生点算一次后别写死。
+func get_zombie_y(pos_x: float, row: int) -> float:
+	var y := grid_to_pixel(COLUMNS - 1, row).y - ZOMBIE_Y_OFFSET
+	if roof_slope:
+		var sample_x := pos_x + ZOMBIE_SAMPLE_OFFSET_X
+		if sample_x < ZOMBIE_SLOPE_X:
+			y += (ZOMBIE_SLOPE_X - sample_x) * ZOMBIE_SLOPE_FACTOR
+	return y
+
+
 ## 整格矩形（种植 / 命中判定用）
 func get_cell_rect(grid_col: int, grid_row: int) -> Rect2:
 	return Rect2(grid_to_pixel(grid_col, grid_row), Vector2(cell_width, cell_height))
 
 
-## 这一格的「格子中心」（僵尸出生点这类只需要行 / 列中心的地方用）
+## 这一格的「格子中心」（只需要几何中心的地方用；僵尸落行用 `get_zombie_y()`）
 func get_cell_center(grid_col: int, grid_row: int) -> Vector2:
 	var cell := get_cell_rect(grid_col, grid_row)
 	return cell.position + cell.size * 0.5

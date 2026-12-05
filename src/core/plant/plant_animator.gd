@@ -26,7 +26,8 @@ func setup(def: PlantDef) -> bool:
 	if def.scene_path == "":
 		Log.error("PlantAnimator：植物 %s 没有动画场景路径" % String(def.id))
 		return false
-	if not _setup_scene(def.scene_path, "PlantAnimator"):
+	## 手动推进：战斗动作要靠「可见并集」把身体一起画出来（见 `Plant.play_shoot()`）
+	if not _setup_scene(def.scene_path, "PlantAnimator", true):
 		return false
 	definition = def
 	return true

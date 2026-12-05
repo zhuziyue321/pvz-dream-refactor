@@ -42,6 +42,33 @@ func play_sfx_with_pool(stream: AudioStream, volume_db: float = 0.0) -> void:
 	player.stream = stream
 	player.volume_db = volume_db + _volume_db(sfx_volume)
 	player.play()
+	_emit_sound_played(player, stream)
+
+
+## 循环播一段音效（原版 `PlayFoley()` 里带循环标记的那些），返回播放器句柄，
+## 调用方用 `stop_sfx_looped()` 停。独立播放器，不占一次性音效的 8 路池。
+func play_sfx_looped(stream: AudioStream) -> AudioStreamPlayer:
+	if stream == null:
+		return null
+	var player := AudioStreamPlayer.new()
+	player.bus = &"Master"
+	player.stream = stream
+	player.volume_db = _volume_db(sfx_volume)
+	add_child(player)
+	player.play()
+	_emit_sound_played(player, stream)
+	return player
+
+
+## 停掉 `play_sfx_looped()` 的句柄；重复停 / 已释放的句柄都安全
+func stop_sfx_looped(player: AudioStreamPlayer) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	player.stop()
+	player.queue_free()
+
+
+func _emit_sound_played(player: AudioStreamPlayer, stream: AudioStream) -> void:
 	## 模组要换音源 / 做静音策略时才需要这条；没人听就别构造 payload
 	if CoreEvents.has_listeners(CoreEvents.SOUND_PLAYED):
 		CoreEvents.emit(CoreEvents.SOUND_PLAYED, {
