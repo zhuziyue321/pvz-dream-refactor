@@ -49,8 +49,8 @@
 [ext_resource type="Texture2D" uid="uid://d3u1ir3ecoj2h" path="res://pak/images/SelectorScreen_LevelNumbers.png" id="47_levelnum"]
 [ext_resource type="Texture2D" uid="uid://bcckyxdfjnw42" path="res://pak/images/reloaded/mainmenu/SelectorScreen_WoodSign2.png" id="48_woodsign2"]
 [ext_resource type="Texture2D" uid="uid://brrqitg1ybucc" path="res://pak/images/reloaded/mainmenu/SelectorScreen_WoodSign2_press.png" id="49_woodsign2_press"]
-[ext_resource type="Texture2D" path="res://pak/images/Achievements_pedestal.png" id="50_pedestal"]
-[ext_resource type="Texture2D" path="res://pak/images/Achievements_pedestal_press.png" id="51_pedestal_press"]
+[ext_resource type="Texture2D" uid="uid://v63g6rmsx13s" path="res://pak/images/Achievements_pedestal.png" id="50_pedestal"]
+[ext_resource type="Texture2D" uid="uid://bmrxralsg1eue" path="res://pak/images/Achievements_pedestal_press.png" id="51_pedestal_press"]
 
 [node name="StartMenu" type="Control" unique_id=1267181265]
 layout_mode = 3
@@ -166,9 +166,9 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -853.0
+offset_left = -1066.0
 offset_top = -350.0
-offset_right = -133.0
+offset_right = -346.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 2
@@ -185,15 +185,16 @@ grow_vertical = 0
 mouse_filter = 2
 texture = ExtResource("6_bg_left")
 
-[node name="AchievementsButton" type="TextureButton" parent="BG_Left"]
+[node name="AchievementsButton" type="TextureButton" parent="BG_Left" unique_id=1881720797]
+layout_mode = 0
 offset_left = 20.0
 offset_top = 480.0
 offset_right = 159.0
 offset_bottom = 645.0
 mouse_default_cursor_shape = 2
 texture_normal = ExtResource("50_pedestal")
-texture_hover = ExtResource("51_pedestal_press")
 texture_pressed = ExtResource("51_pedestal_press")
+texture_hover = ExtResource("51_pedestal_press")
 
 [node name="BG_Right" type="TextureRect" parent="." unique_id=219405079]
 layout_mode = 1
@@ -244,23 +245,23 @@ mouse_filter = 2
 
 [node name="FirstNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=776455518]
 position = Vector2(6, 8)
-centered = false
 texture = ExtResource("47_levelnum")
+centered = false
 hframes = 10
 frame = 1
 
 [node name="SecondNumber" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=1041349270]
 position = Vector2(29, 11)
-centered = false
 texture = ExtResource("47_levelnum")
+centered = false
 hframes = 10
 frame = 1
 
 [node name="SecondNumberLow" type="Sprite2D" parent="BG_Right/Menu/Button1/LevelText" unique_id=327804652]
 visible = false
 position = Vector2(38, 12)
-centered = false
 texture = ExtResource("47_levelnum")
+centered = false
 hframes = 10
 
 [node name="Button2" type="TextureButton" parent="BG_Right/Menu" unique_id=978795268]
@@ -587,7 +588,6 @@ offset_left = -2.0
 offset_top = 88.0
 offset_right = 298.0
 offset_bottom = 112.0
-mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.960784, 0.784314, 1)
 theme_override_fonts/font = ExtResource("44_font")
 theme_override_font_sizes/font_size = 18
