@@ -117,9 +117,13 @@ var _unlock_phase := UnlockPhase.OFF
 var _unlock_time := 0.0
 ## 鼠标当前悬停的关卡下标
 var _hovered_index := -1
-## 锁图标 / 开锁图标（每帧取太啰嗦，进页时取一次）
+## 锁图标 / 开锁图标 / 窗框两张态（每帧取太啰嗦，进页时取一次）
 var _lock_texture: Texture2D
 var _lock_open_texture: Texture2D
+var _frame_normal_texture: Texture2D
+var _frame_hover_texture: Texture2D
+## 返回键文字（原版 `mTextDownOffsetX/Y = 1`：按下时文字挪 1px）
+var _back_label: Label
 ## 悬停提示框（原版 ToolTipWidget：米黄底 + 黑边 + 黑字）
 var _tooltip: Panel
 var _tooltip_label: Label
@@ -130,6 +134,9 @@ func _ready() -> void:
 	_title.text = String(ChallengeDefs.PAGE_TITLE.get(_page, ""))
 	_lock_texture = AssetRegistry.get_texture(LOCK_PATH)
 	_lock_open_texture = AssetRegistry.get_texture(LOCK_OPEN_PATH)
+	_frame_normal_texture = AssetRegistry.get_texture(CARD_FRAME_PATH)
+	_frame_hover_texture = AssetRegistry.get_texture(CARD_FRAME_HOVER_PATH)
+	_back_label = $Stage/BackButton/Label
 	_wire_back_button()
 	_build_tooltip()
 	_build_cards()
@@ -153,6 +160,14 @@ func _wire_back_button() -> void:
 	_back_button.pressed.connect(_on_back_pressed)
 	## 原版 `ChallengeScreen::ButtonPress` 对返回键与卡片都播 `SOUND_BUTTONCLICK`（按下时，不是松开）
 	_back_button.button_down.connect(_play_sfx.bind(SFX_BUTTONCLICK))
+	_back_button.button_down.connect(_set_back_label_offset.bind(Vector2(1.0, 1.0)))
+	_back_button.button_up.connect(_set_back_label_offset.bind(Vector2.ZERO))
+	_back_button.mouse_exited.connect(_set_back_label_offset.bind(Vector2.ZERO))
+
+
+## 返回键文字的原版按下位移（`mTextDownOffsetX/Y = 1`）
+func _set_back_label_offset(offset: Vector2) -> void:
+	_back_label.position = offset
 
 
 func _build_tooltip() -> void:
@@ -222,9 +237,9 @@ func _make_card(index: int, entry: Dictionary) -> Control:
 
 	var frame := TextureButton.new()
 	frame.name = "Frame"
-	frame.texture_normal = AssetRegistry.get_texture(CARD_FRAME_PATH)
-	frame.texture_hover = AssetRegistry.get_texture(CARD_FRAME_HOVER_PATH)
-	frame.texture_pressed = AssetRegistry.get_texture(CARD_FRAME_HOVER_PATH)
+	frame.texture_normal = _frame_normal_texture
+	frame.texture_hover = _frame_hover_texture
+	frame.texture_pressed = _frame_hover_texture
 	frame.position = FRAME_OFFSET
 	frame.size = FRAME_SIZE
 	frame.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -467,6 +482,9 @@ func _render_card(index: int) -> void:
 	var unlocking := index == _unlock_index and _unlock_phase != UnlockPhase.OFF
 	var shaking := unlocking and _unlock_phase == UnlockPhase.SHAKE
 
+	## 原版高亮条件是 `mIsOver && 下标 != mUnlockChallengeIndex`：正在解锁的卡不亮窗框
+	frame.texture_hover = _frame_normal_texture if unlocking else _frame_hover_texture
+
 	## 缩略图：锁住 / 抖动时压成原版 Color(92,92,92)，开锁动画开头的 0.25 s 里亮回原色
 	thumb.modulate = Color.WHITE
 	if needed > 0 or shaking:
@@ -598,9 +616,10 @@ func _on_card_hover(index: int, entered: bool) -> void:
 	if card == null:
 		return
 	var name_label: Label = card.get_meta("name_label")
-	var shaking := index == _unlock_index and _unlock_phase == UnlockPhase.SHAKE
+	## 原版高亮 / 变红的条件都带「不是正在解锁的那张」
+	var unlocking := index == _unlock_index and _unlock_phase != UnlockPhase.OFF
 	name_label.add_theme_color_override("font_color",
-		NAME_HOVER_COLOR if entered and not shaking else NAME_COLOR)
+		NAME_HOVER_COLOR if entered and not unlocking else NAME_COLOR)
 	if entered:
 		_hovered_index = index
 		## 原版只给「还差 1 个奖杯」的卡片挂提示（`UpdateToolTip` 的 AccomplishmentsNeeded <= 1）
