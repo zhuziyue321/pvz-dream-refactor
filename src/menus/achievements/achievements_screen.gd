@@ -19,6 +19,10 @@ extends Control
 ## 墙位置钳在 [-14900, -1]（原版 `2 * 600 + 50 - mHeight`），重开场景自然从第一屏开始。
 ##
 ## **达成判定未移植**：一律按未达成画；`PlayerProfile.earned_achievements` 里有位的会亮。
+##
+## **临时审计开关**：`AUDIT_ONLY_BASIC_ART = true` 时整页只留「顶部底图 + 1 块 `hole_tile` + 收尾图」
+## 三张图（联动画 / 成就条目 / 右下角石头与按钮全部不画），墙高缩到 675，用来单独核对扩图。
+## 恢复整面墙把开关改 `false` 即可，别的常量不用动。
 
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
 
@@ -48,6 +52,11 @@ const WALL_HEIGHT := TILE_HEIGHT + TILE_HEIGHT + 15700.0
 ## 收尾图距墙底的距离（原版 `mHeight - 图高 - 650`）
 const CHINA_BOTTOM_MARGIN := 650.0
 
+## 临时：只铺顶部底图 + 若干块瓷砖 + 收尾图，核对扩图用；正式版改回 false
+const AUDIT_ONLY_BASIC_ART := true
+## 审计模式下铺几块 `hole_tile`
+const AUDIT_TILE_COUNT := 1
+
 ## 六张联动游戏画在墙上的固定高度
 const BANNERS: Array = [
 	{"path": "res://pak/images/acheesements_bookworm.png", "y": 1125.0},
@@ -69,9 +78,12 @@ const SCROLL_MAX_Y := 2.0 * VIEW_HEIGHT + 50.0 - WALL_HEIGHT
 @onready var _wall: Control = $Stage/Wall
 @onready var _back_highlight: TextureRect = $Stage/Wall/BackHighlight
 @onready var _back_button: BaseButton = $Stage/Wall/BackButton
+@onready var _more_rock: TextureRect = $Stage/MoreRock
 @onready var _more_button: TextureButton = $Stage/MoreButton
 
 var _font: Font = null
+## 实际墙高：整面墙 = 16150，审计模式下只有三张图 = 675
+var _wall_height := WALL_HEIGHT
 ## Label 行距 = 字体行高 + line_spacing；补差值把行距拉回原版的 12
 var _desc_line_spacing := 0
 ## 墙体的滚动脉冲（原版 mScrollValue）
@@ -99,24 +111,37 @@ func _ready() -> void:
 	_build_wall()
 	_wire_controls()
 	_refresh_more_button()
+	if AUDIT_ONLY_BASIC_ART:
+		## 审计模式：右下角石头 / 按钮本身也是图，一并藏掉
+		_more_rock.visible = false
+		_more_button.visible = false
 	Log.info("成就墙：%d 条成就（达成判定未移植）" % AchievementsDefs.ENTRIES.size())
 
 
 #region 铺墙
 ## 底图 + 70 块瓷砖 + 六张联动画 + 收尾图 + 全部成就条目
+##
+## `AUDIT_ONLY_BASIC_ART` 打开时只铺底图 + `AUDIT_TILE_COUNT` 块瓷砖 + 收尾图，别的都不建。
 func _build_wall() -> void:
-	_wall.size = Vector2(VIEW_WIDTH, WALL_HEIGHT)
+	_wall_height = TILE_HEIGHT * (2.0 + float(AUDIT_TILE_COUNT)) if AUDIT_ONLY_BASIC_ART else WALL_HEIGHT
+	_wall.size = Vector2(VIEW_WIDTH, _wall_height)
 	_add_wall_texture(WALL_BG_PATH, Vector2.ZERO)
-	for i in TILE_COUNT:
-		_add_wall_texture(WALL_TILE_PATH, Vector2(0.0, TILE_HEIGHT * float(i + 1)))
-	for banner: Dictionary in BANNERS:
-		_add_wall_texture(String(banner["path"]), Vector2(0.0, float(banner["y"])))
-	_add_wall_texture(WALL_CHINA_PATH,
-		Vector2(0.0, WALL_HEIGHT - TILE_HEIGHT - CHINA_BOTTOM_MARGIN))
+	if AUDIT_ONLY_BASIC_ART:
+		for i in AUDIT_TILE_COUNT:
+			_add_wall_texture(WALL_TILE_PATH, Vector2(0.0, TILE_HEIGHT * float(i + 1)))
+		_add_wall_texture(WALL_CHINA_PATH,
+			Vector2(0.0, TILE_HEIGHT * float(AUDIT_TILE_COUNT + 1)))
+	else:
+		for i in TILE_COUNT:
+			_add_wall_texture(WALL_TILE_PATH, Vector2(0.0, TILE_HEIGHT * float(i + 1)))
+		for banner: Dictionary in BANNERS:
+			_add_wall_texture(String(banner["path"]), Vector2(0.0, float(banner["y"])))
+		_add_wall_texture(WALL_CHINA_PATH,
+			Vector2(0.0, WALL_HEIGHT - TILE_HEIGHT - CHINA_BOTTOM_MARGIN))
 
-	var icons := AssetRegistry.get_texture(ICONS_PATH)
-	for index in AchievementsDefs.ENTRIES.size():
-		_add_entry(index, icons)
+		var icons := AssetRegistry.get_texture(ICONS_PATH)
+		for index in AchievementsDefs.ENTRIES.size():
+			_add_entry(index, icons)
 
 	## 返回按钮 / 高亮在 .tscn 里先建好，补完内容后再送回最上层，别被底图盖住
 	_wall.move_child(_back_highlight, -1)
@@ -261,8 +286,15 @@ func _process(delta: float) -> void:
 
 
 func _apply_scroll(new_y: float) -> void:
-	_wall.position.y = clampf(new_y, SCROLL_MAX_Y, SCROLL_TOP_LIMIT)
+	var limits := _scroll_limits()
+	_wall.position.y = clampf(new_y, limits.x, limits.y)
 	_refresh_more_button()
+
+
+## 滚动范围（x = 下限、y = 上限）：墙比屏幕矮（审计模式 675）时只允许露全，别翻出黑底
+func _scroll_limits() -> Vector2:
+	var lowest := maxf(SCROLL_MAX_Y, minf(VIEW_HEIGHT - _wall_height, 0.0))
+	return Vector2(lowest, minf(SCROLL_TOP_LIMIT, 0.0))
 
 
 func _start_scroll(direction: float) -> void:
