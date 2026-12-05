@@ -82,10 +82,11 @@ var _manager: BattleManager = null
 var _camera: BattleCamera = null
 ## 当前视口尺寸（画布坐标，1066x600）
 var _view_size := Vector2(1066.0, 600.0)
-## 横向映射：原版 x → 本作 x
-var _origin_x := 0.0
+## 本作镜头右移后可见画面左沿（棋盘坐标），即原版 380 映射到的位置
+var _view_left := 0.0
+## 横向缩放：视口宽 / 原版 800
 var _scale_x := 1.0
-## 纵向映射：原版 y → 本作 y（保持 1:1，除非视口高度变了）
+## 纵向缩放：视口高 / 原版 600（keep_height 下恒为 1）
 var _scale_y := 1.0
 
 var _rng := RandomNumberGenerator.new()
@@ -299,17 +300,16 @@ func _place(zombie_id: StringName, grid_x: int, grid_y: int) -> void:
 ##
 ## x 按「本作可见左沿 + (原版 x - 380) * 视口宽 / 800」铺开；y 按视口高 / 600 缩放。
 func _project(original: Vector2) -> Vector2:
-	return Vector2(_origin_x + (original.x - ORIGINAL_VIEW_LEFT) * _scale_x,
+	return Vector2(_view_left + (original.x - ORIGINAL_VIEW_LEFT) * _scale_x,
 		original.y * _scale_y)
 
 
 ## 算映射：原版镜头停靠点看到的画面 → 本作镜头停靠点看到的画面
 func _compute_layout() -> void:
-	var view_left := 0.0
+	_view_left = 0.0
 	if _camera != null:
-		view_left = _camera.get_look_zombie_position().x \
+		_view_left = _camera.get_look_zombie_position().x \
 			- _manager.get_map().get_battle_origin().x
-	_origin_x = view_left
 	_scale_x = _view_size.x / ORIGINAL_VIEW_WIDTH
 	_scale_y = _view_size.y / BattleMap.BOARD_SIZE.y if BattleMap.BOARD_SIZE.y > 0.0 else 1.0
 
