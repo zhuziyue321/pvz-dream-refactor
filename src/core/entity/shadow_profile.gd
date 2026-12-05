@@ -3,9 +3,10 @@ extends RefCounted
 ## 一个角色的影子参数（原版 `Plant::DrawShadow()` / `Zombie::DrawShadow()` 的产物）。
 ##
 ## 三条口径都照原版：
-##   · 贴图固定 `pak/images/plantshadow.png`（白天）/ `plantshadow2.png`（夜晚），86x36 中心锚点；
-##   · `offset` 是**相对角色场景原点（reanim 原点）**的屏幕像素，和原版 DrawShadow 里的
-##     `aShadowOffsetX / aShadowOffsetY` 同一套 800x600 坐标；
+##   · 贴图固定 `pak/images/plantshadow.png`（白天）/ `plantshadow2.png`（夜晚），86x36，
+##     **左上角锚点**（原版 `TodDrawImageCelCenterScaledF` 名不副实，见 `ShadowSprite`）；
+##   · `offset` 就是原版 DrawShadow 里的 `aShadowOffsetX / aShadowOffsetY`（贴图左上角，
+##     相对角色场景原点 / reanim 原点的 800x600 坐标）；
 ##   · `scale_factor` = 原版 `aScale`（植物 0.5 / 1.3 / 1.4、僵尸 0.6 / 1.5 这些例外）。
 ##
 ## 资料出处：`../stabledecompile-master/Lawn/Plant.cpp` 的 `Plant::DrawShadow`（约 4645 行）、

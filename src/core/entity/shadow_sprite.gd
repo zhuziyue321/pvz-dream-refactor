@@ -2,22 +2,31 @@ class_name ShadowSprite
 extends Sprite2D
 ## 角色脚下的一块影子（原版 `Plant::DrawShadow()` / `Zombie::DrawShadow()` 画出来的那张图）。
 ##
-## 固定用原版两张图：白天 `plantshadow.png`、夜晚 `plantshadow2.png`（86x36，中心锚点，
-## 原版 `TodDrawImageCelCenterScaledF` 也是按中心摆放）。位置 / 缩放来自 `ShadowProfile`。
+## 固定用原版两张图：白天 `plantshadow.png`、夜晚 `plantshadow2.png`，都是 86x36。
+##
+## 锚点：原版 `TodDrawImageCelCenterScaledF()` 把 cel 的**中心**放在
+## `(theOffsetX + aShadowOffsetX + celW/2, theOffsetY + aShadowOffsetY + celH/2)`
+## （`scale == 1` 走 `DrawImageF()` 时左上角正好落在 offset 上，缩放时也绕中心走，
+## 两种分支的中心一致）。所以 `ShadowProfile.offset` 按原版当**左上角**给，
+## 绘制时把贴图中心摆到 `offset + (43, 18)`，不能直接把 offset 当中心 —— 会整体偏左 43、偏上 18。
 ##
 ## 为什么挂在角色根节点下、排在动画播放器前面：原版是「先画影子再画身体」，
 ## 同层同 z 的兄弟节点按子节点顺序绘制，先加的就是后面那层。
 ##
 ## 朝向翻转：原版僵尸往回走时影子偏移另有手调值（`IsWalkingBackwards()` 分支），
-## 这里统一按「镜像」近似 —— 身体镜像时偏移 x 取反，贴图本身左右对称，不用翻。
+## 这里统一按「镜像」近似 —— 身体镜像时中心 x 取反 + 水平翻转，贴图本身左右对称。
 
+## 影子贴图尺寸（`plantshadow.png` / `plantshadow2.png`）
+const TEXTURE_SIZE := Vector2(86.0, 36.0)
 ## 白天影子（原版 `IMAGE_PLANTSHADOW`）
 const DAY_TEXTURE := "res://pak/images/plantshadow.png"
 ## 夜晚影子（原版 `IMAGE_PLANTSHADOW2`）
 const NIGHT_TEXTURE := "res://pak/images/plantshadow2.png"
 
-## 未镜像时的本地偏移
-var _offset := Vector2.ZERO
+## 影子中心（已含贴图半尺寸；未镜像）
+var _center := Vector2.ZERO
+## 影子缩放（原版 `aScale`）
+var _scale_factor := 1.0
 ## 身体是否镜像（`facing` 与原画朝向相反）
 var _mirrored := false
 ## 是否夜晚场景
@@ -29,13 +38,15 @@ func apply(profile: ShadowProfile) -> void:
 	if profile == null:
 		return
 	visible = profile.visible
-	_offset = profile.offset
-	scale = Vector2(profile.scale_factor, profile.scale_factor)
+	## 原版按中心摆、按中心缩放
+	centered = true
+	_center = profile.offset + TEXTURE_SIZE * 0.5
+	_scale_factor = profile.scale_factor
 	_apply_position()
 	_apply_texture()
 
 
-## 身体镜像时把偏移 x 取反（影子不跟着 Body 的 scale 翻）
+## 身体镜像时把影子镜像到另一边（影子不跟着 Body 的 scale 翻）
 func set_mirrored(mirrored: bool) -> void:
 	_mirrored = mirrored
 	_apply_position()
@@ -48,7 +59,12 @@ func set_night(night: bool) -> void:
 
 
 func _apply_position() -> void:
-	position = Vector2(-_offset.x if _mirrored else _offset.x, _offset.y)
+	if _mirrored:
+		scale = Vector2(-_scale_factor, _scale_factor)
+		position = Vector2(-_center.x, _center.y)
+		return
+	scale = Vector2(_scale_factor, _scale_factor)
+	position = _center
 
 
 func _apply_texture() -> void:
