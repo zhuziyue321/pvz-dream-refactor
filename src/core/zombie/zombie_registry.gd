@@ -74,6 +74,23 @@ static func create_animator(registries: ModRegistries, zombie_id: Variant) -> Zo
 	return animator
 
 
+## 建一只**能上场的僵尸实体**（`Zombie`：血量 + 走路 / 啃食 / 倒地 + 落位），仍不入树
+##
+## 与 `create_animator()` 的分工：只是看外观 / 部件遮罩用前者；要参与战斗（有血量、
+## 会死亡、能切状态）用本方法。失败返回 null（未登记 / 定义坏 / 动画建不起来，已打日志）。
+static func create_zombie(registries: ModRegistries, zombie_id: Variant) -> Zombie:
+	var def := find(registries, zombie_id)
+	if def == null:
+		Log.error("ZombieRegistry：没有登记僵尸 %s" % String(zombie_id))
+		return null
+	var zombie := Zombie.new()
+	zombie.name = "Zombie"
+	if not zombie.setup(def):
+		zombie.free()
+		return null
+	return zombie
+
+
 ## 数据表里的僵尸总数（不依赖注册表，用于日志 / 自检）
 static func get_data_count() -> int:
 	return ZombieData.ZOMBIES.size()

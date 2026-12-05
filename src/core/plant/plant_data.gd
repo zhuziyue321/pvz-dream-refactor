@@ -61,6 +61,7 @@ const PLANTS: Array[Dictionary] = [
 		"reanim": "Wallnut",
 		"scene": "res://assets/reanim/plants/wall_nut/Wallnut.tscn",
 		"animations": [&"idle", &"face", &"blink_twitch", &"blink_twice", &"blink_thrice"],
+		"health": 4000,
 		"flags": {},
 	},
 	{
@@ -301,6 +302,7 @@ const PLANTS: Array[Dictionary] = [
 		"reanim": "Tallnut",
 		"scene": "res://assets/reanim/plants/tall_nut/Tallnut.tscn",
 		"animations": [&"idle", &"blink_twice", &"blink_thrice"],
+		"health": 8000,
 		"flags": {},
 	},
 	{
@@ -385,6 +387,7 @@ const PLANTS: Array[Dictionary] = [
 		"reanim": "Pumpkin",
 		"scene": "res://assets/reanim/plants/pumpkin/Pumpkin.tscn",
 		"animations": [&"idle"],
+		"health": 4000,
 		"flags": {},
 	},
 	{
@@ -457,6 +460,7 @@ const PLANTS: Array[Dictionary] = [
 		"reanim": "Garlic",
 		"scene": "res://assets/reanim/plants/garlic/Garlic.tscn",
 		"animations": [&"blink", &"idle", &"face"],
+		"health": 400,
 		"flags": {},
 	},
 	{
@@ -577,6 +581,7 @@ const PLANTS: Array[Dictionary] = [
 		"reanim": "SpikeRock",
 		"scene": "res://assets/reanim/plants/spike_rock/SpikeRock.tscn",
 		"animations": [&"blink", &"idle", &"attack", &"face", &"eye_leftbrow", &"eye_rightbrow"],
+		"health": 450,
 		"flags": {},
 	},
 	{

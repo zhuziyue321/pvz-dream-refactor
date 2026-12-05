@@ -18,6 +18,9 @@ const ROLE_SHOOT := &"shooting"
 const ROLE_SLEEP := &"sleep"
 const ROLE_BLINK := &"blink"
 
+## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
+const DEFAULT_HEALTH := 300
+
 ## 角色 → 依次尝试的动作后缀。原版不同植物的「同一件事」叫法不一样（`shoot` / `shooting` /
 ## `shootinghigh`），这里收口成一张表，调用方只写角色名。
 const ANIM_ALIASES := {
@@ -43,6 +46,8 @@ var refresh_seconds: float = 0.0
 var subclass: StringName = &"normal"
 ## 原版 `mLaunchRate`（射击 / 产阳光间隔，单位 1/100 秒）
 var launch_rate: int = 0
+## 血量（原版 `mPlantHealth`；数据表没写时按 `DEFAULT_HEALTH`）
+var health: int = DEFAULT_HEALTH
 ## reanim 名（`PeaShooterSingle`），动画命名前缀
 var reanim_name: String = ""
 ## 由 R2GA 生成、可直接实例化的动画场景
@@ -61,6 +66,7 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	def.refresh_seconds = float(data.get("refresh", 0.0))
 	def.subclass = StringName(data.get("subclass", "normal"))
 	def.launch_rate = int(data.get("launch_rate", 0))
+	def.health = int(data.get("health", DEFAULT_HEALTH))
 	def.reanim_name = String(data.get("reanim", ""))
 	def.scene_path = String(data.get("scene", ""))
 	def.animations.assign(data.get("animations", []))

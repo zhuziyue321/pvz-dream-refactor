@@ -76,6 +76,23 @@ static func create_animator(registries: ModRegistries, plant_id: Variant) -> Pla
 	return animator
 
 
+## 建一株**能上场的植物实体**（`Plant`：血量 + 动画 + 落位），仍不入树
+##
+## 与 `create_animator()` 的分工：只是看外观 / 动画预览用前者；要参与战斗（有血量、
+## 会死亡、能落格子）用本方法。失败返回 null（未登记 / 定义坏 / 动画建不起来，已打日志）。
+static func create_plant(registries: ModRegistries, plant_id: Variant) -> Plant:
+	var def := find(registries, plant_id)
+	if def == null:
+		Log.error("PlantRegistry：没有登记植物 %s" % String(plant_id))
+		return null
+	var plant := Plant.new()
+	plant.name = "Plant"
+	if not plant.setup(def):
+		plant.free()
+		return null
+	return plant
+
+
 ## 数据表里的植物总数（不依赖注册表，用于日志 / 自检）
 static func get_data_count() -> int:
 	return PlantData.PLANTS.size()
