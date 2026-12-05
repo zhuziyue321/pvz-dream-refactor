@@ -1006,12 +1006,15 @@ func play_ready_set_plant() -> void:
 	await get_tree().create_timer(0.4).timeout
 
 
-## 相机归位：收掉预览僵尸，再 2 秒移回初始左上角；已在原点就直接返回
+## 相机归位：先 2 秒移回初始左上角，镜头停稳后再收掉预览僵尸；已在原点就直接返回
+##
+## 顺序照原版 `CutScene::Update()`：`RemoveCutsceneZombies()` 排在整段过场结束
+## （`TimePanLeftEnd` 之后的草皮 / 推车 / 准备演出都播完）才调，镜头左移期间预览僵尸一直站在
+## 街上跟着画面走。先清再移会让玩家在右侧画面里看着整排僵尸凭空消失。
 func play_camera_back() -> void:
+	if not _leaving and _camera != null:
+		await _camera.move_back_ori()
 	_clear_zombie_preview()
-	if _leaving or _camera == null:
-		return
-	await _camera.move_back_ori()
 
 
 ## 铺草皮（1-1 首周目）：草皮从左往右滚开，2 秒铺完（草皮卷 / 泥点 / digger 音由地图起）
