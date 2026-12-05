@@ -10,8 +10,8 @@
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="8_font"]
 
 [node name="PvzStoneButton" type="BaseButton"]
-custom_minimum_size = Vector2(117, 46)
-offset_right = 117.0
+custom_minimum_size = Vector2(163, 46)
+offset_right = 163.0
 offset_bottom = 46.0
 focus_mode = 0
 mouse_default_cursor_shape = 2

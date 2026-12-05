@@ -28,11 +28,11 @@ var _mode: Mode = Mode.CREATE
 var _old_name := ""
 
 @onready var _title: Label = $Panel/Title
-@onready var _prompt: Label = $Panel/Form/Prompt
-@onready var _name_edit: LineEdit = $Panel/Form/NameEdit
-@onready var _error: Label = $Panel/Form/Error
-@onready var _ok: PvzStoneButton = $Panel/Form/Buttons/Ok
-@onready var _cancel: PvzStoneButton = $Panel/Form/Buttons/Cancel
+@onready var _prompt: Label = $Panel/Prompt
+@onready var _name_edit: LineEdit = $Panel/NameEdit
+@onready var _error: Label = $Panel/Error
+@onready var _ok: PvzStoneButton = $Panel/Ok
+@onready var _cancel: PvzStoneButton = $Panel/Cancel
 
 
 func _ready() -> void:
@@ -57,8 +57,17 @@ func open_create() -> void:
 	_error.visible = false
 	_name_edit.text = ""
 	## 没有当前用户时不允许取消（原版会再弹「请输入名字」，这里直接不给退路）
-	_cancel.visible = UserManager.get_current_profile() != null
+	var has_current := UserManager.get_current_profile() != null
+	_cancel.visible = has_current
+	_layout_buttons(not has_current)
 	_name_edit.call_deferred("grab_focus")
+
+
+## 原版 `LawnDialog` 的按钮摆法：两个按钮时左 31 / 右 207、宽 163；只剩「好」时居中
+func _layout_buttons(single: bool) -> void:
+	var width := _ok.custom_minimum_size.x
+	_ok.offset_left = 125.0 if single else 31.0
+	_ok.offset_right = _ok.offset_left + width
 
 
 func open_rename(user_name: String) -> void:
@@ -70,6 +79,7 @@ func open_rename(user_name: String) -> void:
 	_error.visible = false
 	_name_edit.text = user_name
 	_cancel.visible = true
+	_layout_buttons(false)
 	_name_edit.grab_focus()
 	_name_edit.caret_column = user_name.length()
 #endregion

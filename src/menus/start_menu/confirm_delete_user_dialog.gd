@@ -18,9 +18,9 @@ const SFX_BLEEP := "res://pak/sounds/bleep.ogg"
 
 var _user_name := ""
 
-@onready var _prompt: Label = $Panel/Confirm/Prompt
-@onready var _yes: PvzStoneButton = $Panel/Confirm/Buttons/Yes
-@onready var _no: PvzStoneButton = $Panel/Confirm/Buttons/No
+@onready var _prompt: Label = $Panel/Prompt
+@onready var _yes: PvzStoneButton = $Panel/Yes
+@onready var _no: PvzStoneButton = $Panel/No
 
 
 func _ready() -> void:
@@ -35,7 +35,8 @@ func _ready() -> void:
 func open(user_name: String) -> void:
 	_user_name = user_name
 	visible = true
-	_prompt.text = "确定要删除用户 \"" + user_name + "\" 吗？\n该操作无法撤销！"
+	## 原版 `DoConfirmDeleteUserDialog`：This will permanently remove '%s' from the player roster!
+	_prompt.text = "这会把「" + user_name + "」从玩家名册里永久删除！"
 
 
 func _input(event: InputEvent) -> void:
