@@ -11,7 +11,7 @@
 | 引擎 / 语言 | Godot 4.7 / GDScript（版本口径以 `project.godot` 的 `config/features` 为准） |
 | 参照仓库 | 原版参照 `../stabledecompile-master`（表现基准）；Godot 实现参照 `../Dream`；`../PVZ-Godot-Dream_20261005_v1.3.0` 只用来取可能的 16:9 资源 |
 | 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 生命周期钩子 / 带命名空间的注册表 / 依赖排序均已落地） |
-| 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗）、用户系统（多用户 / 切换 / 新建 / 改名 / 删除 / 基础档）、战斗地基（场景表 / 流程表 / 冒险存档）、植物注册表 + 全植物动画（R2GA 转换，见 `docs/模块/植物.md`）、僵尸注册表 + 全僵尸动画（含部件遮罩，见 `docs/模块/僵尸.md`）、战斗实体基类（`Entity` + 血量组件，`Plant` / `Zombie` 继承，见 `docs/模块/实体.md`） |
+| 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗）、用户系统（多用户 / 切换 / 新建 / 改名 / 删除 / 基础档）、战斗地基（场景表 / 流程表 / 冒险存档）、植物注册表 + 全植物动画（R2GA 转换，见 `docs/模块/植物.md`）、僵尸注册表 + 全僵尸动画（含部件遮罩，见 `docs/模块/僵尸.md`）、战斗实体基类（`Entity` + 血量组件，`Plant` / `Zombie` 继承，见 `docs/模块/实体.md`）、出战卡槽（卡片表 / 卡槽栏 / 阳光 / 冷却，见 `docs/模块/卡槽.md`） |
 | autoload | `Log` `GlobalUtils` `SoundManager` `DisplaySettings` `KeyBindings` `UserManager` `ModLoader` `SettingsPanel` |
 | 顶层排布 | `src/`（代码 + 场景）、`pak/`（原版素材）、`assets/`（自制素材）、`test/`（门禁）、`docs/` |
 | 主场景 | `res://src/menus/title_screen/title_screen.tscn` → `res://src/menus/start_menu/start_menu.tscn` |

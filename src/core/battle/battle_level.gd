@@ -39,6 +39,8 @@ const DEFAULT_FIRST_WAVE_DELAY := 18.0
 const SECOND_ROUND_MIN_WAVES := 20
 ## 二周目其余关卡加多少波（原版 `mNumWaves + 10`）
 const SECOND_ROUND_EXTRA_WAVES := 10
+## 每个大关几小关（原版 `LEVELS_PER_AREA`）
+const LEVELS_PER_AREA := 10
 
 ## 注册表 key（`pvz:adventure_01_01`；由 `BattleLevels.create()` 填）
 var level_id: StringName = &""
@@ -63,6 +65,12 @@ var is_final_boss: bool = false
 var complete_loot: String = ""
 ## 能不能选卡（原版传送带 / 预选卡填满的关卡不能选；`false` 时 `run_flow()` 整步跳过选卡）
 var can_choose_cards: bool = true
+## 开局阳光（原版 `Board::mSunMoney`，多数冒险关 50；特殊关在脚本里覆盖）
+var starting_sun: int = 50
+## 本关卡槽格数（原版初始 6，买过卡槽扩充后 7~10；上限见 `SeedBankWidget`）
+var card_slot_count: int = 6
+## 本关固定卡组（`card` 表 id）；留空 = 按冒险解锁进度自动取前 N 张
+var starting_cards: Array[StringName] = []
 
 ## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
@@ -80,6 +88,47 @@ func get_wave_count(round_index: int = 1) -> int:
 ## 首波延迟（秒）；1-2 这类特殊关在子类覆写
 func get_first_wave_delay(_round_index: int = 1) -> float:
 	return first_wave_delay
+
+
+#region 卡槽（出战卡组）
+## 本关已经解锁的植物数（原版 `LawnApp::GetSeedsAvailable()` 的口径）
+##
+## 原版从关卡号推：每大关 8 种，1-5 / 1-10 这两小关的奖励不是新植物；
+## 1-1 只有豌豆射手（`GetAwardSeedForLevel(1) = 1`），1-2 再加向日葵。
+## 非冒险模式（`adventure_level <= 0`）视为全部植物可用。
+func get_unlocked_plant_count() -> int:
+	var total := CardRegistry.get_data_count()
+	if adventure_level <= 0:
+		return total
+	var level := maxi(adventure_level, 1)
+	var area := floori(float(level - 1) / float(LEVELS_PER_AREA)) + 1
+	var sub := (level - 1) % LEVELS_PER_AREA + 1
+	var count := (area - 1) * 8 + sub
+	if sub >= 10:
+		count -= 2
+	elif sub >= 5:
+		count -= 1
+	return clampi(count, 1, total)
+
+
+## 本关的卡槽卡组：`starting_cards` 优先，否则取解锁进度前 [member card_slot_count] 张
+##
+## 没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），所以直接按解锁顺序填满卡槽；
+## 关卡脚本要固定卡组就写 `starting_cards = [&"pvz:peashooter", ...]`。
+func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
+	var cards: Array[CardDef] = []
+	if not starting_cards.is_empty():
+		for card_id: StringName in starting_cards:
+			var card := CardRegistry.find(registries, card_id)
+			if card == null:
+				Log.error("BattleLevel(%s)：卡组里的 %s 没有登记，已跳过"
+					% [String(level_id), String(card_id)])
+				continue
+			cards.append(card)
+		return cards
+	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
+		clampi(card_slot_count, 1, 10))
+#endregion
 
 
 #region 关卡流程（run_flow + 一步一个事件）

@@ -3,19 +3,21 @@ extends Control
 ##
 ## 职责只有三件（**战斗实体不在这里**）：
 ##   1. 按进关参数装配底图（`battle_scene` 表的 `background_path` / `color_tint`）；
-##   2. 给关卡流程提供原子能力（选卡面板 / 提示 / 结算 / 战斗段执行器），
+##   2. 给关卡流程提供原子能力（卡槽 / 选卡面板 / 提示 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）；
 ##   3. 用 HUD 把阶段 / 波次 / 倒计时摆出来，退出时存续玩快照。
 ##
-## 植物 / 僵尸 / 卡片 / 出怪系统接上后：底图之上加一块「战场层」，订阅
+## 植物种植 / 僵尸 / 出怪系统接上后：底图之上加一块「战场层」，订阅
 ## `BattleFlow.wave_started` 生成僵尸、清场后调 `notify_battle_cleared()`，
-## 本脚本的流程驱动与 HUD 不用改。
+## 种植时调 `_seed_bank.try_use()`；本脚本的流程驱动与 HUD 不用改。
 ##
 ## 进关链路：主菜单冒险过场 → `BattleLauncher.enter(entry)` → 本场景 `_ready()` 里 `take()`。
-## 退出：ESC / 左上返回 → 进行中存续玩快照 → 回主菜单；胜利 / 失败由流程末尾的 `gain` 事件收尾。
+## 退出：ESC / 底部返回 → 进行中存续玩快照 → 回主菜单；胜利 / 失败由流程末尾的 `gain` 事件收尾。
 
 ## 回主菜单（与 `BattleLauncher.START_MENU_PATH` 同源）
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
+## 出战卡槽栏（`src/battle/card/seed_bank_ui.tscn`）
+const SEED_BANK_UI_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 出错时停留多久再回主菜单（让玩家看到原因）
@@ -27,6 +29,7 @@ const NOTICE_TIME := 2.5
 signal choose_card_confirmed
 
 @onready var _background: TextureRect = $Background
+@onready var _hud: Control = $Hud
 @onready var _back_button: Button = $Hud/TopBar/BackButton
 @onready var _title_label: Label = $Hud/TopBar/TitleLabel
 @onready var _wave_label: Label = $Hud/TopBar/WaveLabel
@@ -46,6 +49,10 @@ var _scene_setting: BattleSceneSetting = null
 var _level_def: BattleLevel = null
 ## 战斗段执行器（`battle_flow` 表里的流程实例）
 var _flow: BattleFlow = null
+## 出战卡槽的逻辑状态（阳光 / 冷却 / 拿起的是哪张）
+var _seed_bank: SeedBank = null
+## 出战卡槽栏（左上角）
+var _seed_bank_ui: SeedBankWidget = null
 ## 流程驱动器
 var _timeline: BattleTimelineRunner = null
 ## 是否已经开始切场景（防重复退出；流程协程据此自行退出）
@@ -74,6 +81,7 @@ func _ready() -> void:
 	_entry = BattleLauncher.take()
 	if not _setup_level():
 		return
+	_create_seed_bank()
 	if not _create_flow():
 		return
 	_refresh_hud()
@@ -119,8 +127,8 @@ func _setup_level() -> bool:
 	return true
 
 
-## 底图：直接铺满视口、按原图比例居中（原版 800x600 底图在 1066 宽下左右各留 133 的暗边，
-## 等有 16:9 扩图或相机层再满幅；格子坐标一律按原版 800x600 计）
+## 底图：直接铺满视口、按原图比例居中（`background1.jpg` 是原版宽屏素材 1400x600，
+## 在 1066x600 视口里上下各留一条暗边；格子坐标仍按原版 800x600 设计值计）
 func _apply_background() -> void:
 	var texture := AssetRegistry.get_texture(_scene_setting.background_path)
 	if texture == null:
@@ -128,6 +136,36 @@ func _apply_background() -> void:
 		return
 	_background.texture = texture
 	_background.self_modulate = _scene_setting.color_tint
+
+
+## 建出战卡槽：本关卡组（解锁进度 / 关卡固定卡组）+ 初始阳光 + 左上角卡槽栏
+##
+## 卡槽只做「显示 / 拿起 / 冷却」，种植由草坪层接（届时调 `SeedBank.try_use()`）。
+func _create_seed_bank() -> void:
+	var cards := _level_def.get_starting_cards(ModLoader.registries)
+	if cards.is_empty():
+		Log.error("战斗场景：本关没有可用卡片，卡槽不显示")
+		return
+	_seed_bank = SeedBank.new()
+	if not _seed_bank.setup(cards, _level_def.starting_sun):
+		_seed_bank = null
+		return
+	var instance := AssetRegistry.instantiate(SEED_BANK_UI_SCENE)
+	_seed_bank_ui = instance as SeedBankWidget
+	if _seed_bank_ui == null:
+		Log.error("战斗场景：卡槽栏场景实例化失败（%s）" % SEED_BANK_UI_SCENE)
+		if instance != null:
+			instance.free()
+		return
+	_hud.add_child(_seed_bank_ui)
+	_seed_bank_ui.setup(_seed_bank)
+	_seed_bank_ui.packet_selected.connect(_on_packet_selected)
+	_seed_bank_ui.packet_deselected.connect(_on_packet_deselected)
+	_seed_bank_ui.packet_rejected.connect(_on_packet_rejected)
+	# 原版卡槽钉在屏幕左上角，不随底图 letterbox 走
+	_seed_bank_ui.position = Vector2.ZERO
+	Log.info("战斗场景：卡槽就绪（%d 张卡 / 初始阳光 %d）"
+		% [cards.size(), _seed_bank.sun])
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
@@ -245,6 +283,24 @@ func _on_all_waves_spawned() -> void:
 	_show_notice("最后一波已出现\n（战斗实体尚未实现，按 ESC 返回）", 0.0)
 
 
+## 拿起一张卡：左上角卡槽已高亮；种植系统接入前只给提示，再点一次放下
+func _on_packet_selected(index: int, card: CardDef) -> void:
+	if card == null:
+		return
+	_show_notice(("已拿起：%s（%d 阳光）\n再点一次放下 · 种植系统尚未接入"
+		% [card.display_name, card.sun_cost]), 0.0)
+
+
+func _on_packet_deselected() -> void:
+	_phase_label.hide()
+	_notice_left = 0.0
+
+
+## 点了现在不能用的卡：冷却中 / 阳光不足
+func _on_packet_rejected(_index: int, reason: String) -> void:
+	_show_notice(reason, NOTICE_TIME)
+
+
 func _on_start_pressed() -> void:
 	if _choose_card_done or _leaving:
 		return
@@ -279,9 +335,13 @@ func _show_notice(text: String, seconds: float = 0.0) -> void:
 	_notice_left = seconds
 
 
-## 没有卡片系统：入场结束先停在这里，让玩家点「开始战斗」（模拟原版选卡完成）
+## 选卡：没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），卡槽已按解锁进度填好
 func _show_start_panel() -> void:
-	_start_hint.text = "卡片系统尚未实现\n点下方按钮直接进入战斗"
+	if _seed_bank != null:
+		_start_hint.text = ("本关卡组已就绪（%d 张卡 / 初始阳光 %d）\n点下方按钮进入战斗"
+			% [_seed_bank.get_count(), _seed_bank.sun])
+	else:
+		_start_hint.text = "本关没有可用卡片\n点下方按钮直接进入战斗"
 	_start_panel.show()
 	_start_button.grab_focus()
 
