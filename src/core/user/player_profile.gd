@@ -31,6 +31,11 @@ var finished_adventure := 0
 var has_unlocked_minigames := false
 var has_unlocked_puzzle_mode := false
 var has_unlocked_survival_mode := false
+## 选关界面的通关记录：`{ "关卡下标": 最高记录 }`，键存字符串（JSON 的键只能是字符串）。
+## 原版是 `mChallengeRecords[NUM_GAME_MODES]`，>=1 表示通关过；生存 / 无尽模式里存的是最高波数。
+var challenge_records: Dictionary = {}
+## 成就墙的达成标记：下标 = 原版 `AchievementId`，长度不足时按未达成算
+var earned_achievements: Array = []
 
 
 ## 序列化成用户档的 JSON 对象（字段名就是落盘字段名）
@@ -44,6 +49,8 @@ func to_dict() -> Dictionary:
 		"has_unlocked_minigames": has_unlocked_minigames,
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
 		"has_unlocked_survival_mode": has_unlocked_survival_mode,
+		"challenge_records": challenge_records.duplicate(),
+		"earned_achievements": earned_achievements.duplicate(),
 	}
 
 
@@ -58,12 +65,63 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.has_unlocked_minigames = bool(data.get("has_unlocked_minigames", false))
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
 	profile.has_unlocked_survival_mode = bool(data.get("has_unlocked_survival_mode", false))
+	profile.challenge_records = _read_records(data.get("challenge_records", {}))
+	profile.earned_achievements = _read_achievements(data.get("earned_achievements", []))
 	return profile
 
 
 ## 加金币（原版 `AddCoins`：夹在 0~99999）
 func add_coins(amount: int) -> void:
 	coins = clampi(coins + amount, 0, MAX_COINS)
+
+
+## 某个选关记录的当前值（没有记录 = 0 = 没通关过）
+func get_challenge_record(challenge_index: int) -> int:
+	return maxi(int(challenge_records.get(str(challenge_index), 0)), 0)
+
+
+## 写一条选关记录（只在破纪录时写；调用方负责落盘）
+func set_challenge_record(challenge_index: int, record: int) -> void:
+	if record <= get_challenge_record(challenge_index):
+		return
+	challenge_records[str(challenge_index)] = record
+
+
+## 某个成就是否已达成
+func has_achievement(index: int) -> bool:
+	if index < 0 or index >= earned_achievements.size():
+		return false
+	return bool(earned_achievements[index])
+
+
+## 记一个成就（幂等）
+func give_achievement(index: int) -> void:
+	while earned_achievements.size() <= index:
+		earned_achievements.append(false)
+	earned_achievements[index] = true
+
+
+## 存档里的记录表 → 只保留「键能转成整数、值 >= 0」的项，脏数据直接丢
+static func _read_records(raw: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if not raw is Dictionary:
+		return result
+	for key: Variant in (raw as Dictionary).keys():
+		var text := str(key)
+		if not text.is_valid_int():
+			continue
+		result[str(int(text))] = maxi(int((raw as Dictionary)[key]), 0)
+	return result
+
+
+## 存档里的成就表 → bool 数组（非 bool 项按未达成算）
+static func _read_achievements(raw: Variant) -> Array:
+	var result: Array = []
+	if not raw is Array:
+		return result
+	for item: Variant in (raw as Array):
+		result.append(bool(item))
+	return result
 
 
 #region 主菜单需要的派生状态

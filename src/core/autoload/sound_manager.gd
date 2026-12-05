@@ -1,10 +1,22 @@
 extends Node
-## 音效播放（autoload: SoundManager）
+## 音效播放 + 音量（autoload: SoundManager）
 ##
 ## 精简移植自 Dream 的 `src/core/autoload/sound_manager.gd`：
 ## 首批只保留标题画面需要的「多路音效池」；音乐 / 音量分类随音频模块移植再补。
+##
+## 音量：原版选项页（`NewOptionsDialog`）有音乐 / 音效两条滑条，这里先落两条
+## **0~1 的线性增益**，音效在播放时折算成 dB。音乐音量目前只存不生效 ——
+## `pak/sounds` 里的主菜单曲是 `.mo3`，Godot 播不了（见 `docs/备忘.md`）。
+## 两条都写 `user://settings.cfg` 的 `[audio]` 段，与快捷键同一个文件。
 
 const POOL_SIZE := 8
+const SAVE_PATH := "user://settings.cfg"
+const SECTION := "audio"
+
+## 音乐音量（0~1 线性）
+var music_volume := 0.65
+## 音效音量（0~1 线性；1 = 不衰减）
+var sfx_volume := 1.0
 
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
@@ -16,6 +28,7 @@ func _ready() -> void:
 		player.bus = &"Master"
 		add_child(player)
 		_players.append(player)
+	_read_audio()
 
 
 ## 用轮转的播放器播一段音效（同一帧连播多个时不会互相截断）
@@ -25,5 +38,51 @@ func play_sfx_with_pool(stream: AudioStream, volume_db: float = 0.0) -> void:
 	var player := _players[_next]
 	_next = (_next + 1) % _players.size()
 	player.stream = stream
-	player.volume_db = volume_db
+	player.volume_db = volume_db + _volume_db(sfx_volume)
 	player.play()
+
+
+#region 音量
+func get_music_volume() -> float:
+	return music_volume
+
+
+func set_music_volume(value: float) -> void:
+	music_volume = clampf(value, 0.0, 1.0)
+	_save_audio()
+
+
+func get_sfx_volume() -> float:
+	return sfx_volume
+
+
+func set_sfx_volume(value: float) -> void:
+	sfx_volume = clampf(value, 0.0, 1.0)
+	_save_audio()
+
+
+## 线性增益 → dB；0 走静音而不是 -inf
+func _volume_db(linear: float) -> float:
+	if linear <= 0.0001:
+		return -80.0
+	return linear_to_db(linear)
+
+
+func _save_audio() -> void:
+	var cfg := ConfigFile.new()
+	## 先读回原有内容（同文件里还有 KeyBindings 的 [keybindings] 段）
+	cfg.load(SAVE_PATH)
+	cfg.set_value(SECTION, "music", music_volume)
+	cfg.set_value(SECTION, "sfx", sfx_volume)
+	var err := cfg.save(SAVE_PATH)
+	if err != OK:
+		Log.warn("SoundManager：写入 %s 失败(%d)" % [SAVE_PATH, err])
+
+
+func _read_audio() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK or not cfg.has_section(SECTION):
+		return
+	music_volume = clampf(float(cfg.get_value(SECTION, "music", music_volume)), 0.0, 1.0)
+	sfx_volume = clampf(float(cfg.get_value(SECTION, "sfx", sfx_volume)), 0.0, 1.0)
+#endregion
