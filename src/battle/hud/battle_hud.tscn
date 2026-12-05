@@ -107,12 +107,13 @@ mouse_filter = 2
 texture = ExtResource("9_btn_right")
 
 [node name="Label" type="Label" parent="Board/MenuButton"]
+offset_top = -4.0
 offset_right = 117.0
-offset_bottom = 46.0
+offset_bottom = 42.0
 mouse_filter = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0.06, 0.25, 0.07, 1)
-theme_override_constants/outline_size = 4
+theme_override_colors/font_color = Color(0.62, 1, 0.5, 1)
+theme_override_colors/font_outline_color = Color(0.06, 0.14, 0.03, 1)
+theme_override_constants/outline_size = 1
 theme_override_fonts/font = ExtResource("12_font")
 theme_override_font_sizes/font_size = 18
 text = "菜单"

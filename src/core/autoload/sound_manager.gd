@@ -23,6 +23,8 @@ var _next := 0
 
 
 func _ready() -> void:
+	## 战斗暂停（`get_tree().paused`）时按钮音效、音乐照常播 —— 原版暂停菜单的音效不跟着停
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	for _i in POOL_SIZE:
 		var player := AudioStreamPlayer.new()
 		player.bus = &"Master"

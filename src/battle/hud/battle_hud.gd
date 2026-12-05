@@ -60,6 +60,10 @@ const MENU_DOWN_TEXTURES: Array[String] = [
 const MENU_SEGMENT_WIDTHS: Array[float] = [36.0, 46.0, 35.0]
 ## 按下时图与字整体右移 / 下移 1 像素（原版 `DrawStoneButton()` 的 `aImageX++` / `aFontX++`）
 const MENU_PRESS_OFFSET := Vector2(1.0, 1.0)
+## 木牌文字色：原版 `FONT_DWARVENTODCRAFT18GREENINSET`（绿字 + 深绿内嵌边），
+## 悬停换 `...18BRIGHTGREENINSET`；这里与 `PvzStoneButton` 的石按钮取同一组色
+const MENU_TEXT_COLOR := Color(0.62, 1.0, 0.5, 1.0)
+const MENU_TEXT_HOVER := Color(0.82, 1.0, 0.62, 1.0)
 
 ## 铲子底板位置（`GetShovelButtonRect()` 的 x；y 跟卡槽的 0）
 const SHOVEL_BANK_X := 456.0
@@ -140,6 +144,8 @@ func _ready() -> void:
 	_menu_click.pressed.connect(_on_menu_pressed)
 	_menu_click.button_down.connect(_set_menu_down.bind(true))
 	_menu_click.button_up.connect(_set_menu_down.bind(false))
+	_menu_click.mouse_entered.connect(_set_menu_hover.bind(true))
+	_menu_click.mouse_exited.connect(_on_menu_mouse_exited)
 	_shovel_click.pressed.connect(_on_shovel_clicked)
 	## 木牌按下态要整体挪 1 像素，先记下原位
 	_menu_base_positions.clear()
@@ -343,6 +349,18 @@ func _sync_shovel_visual() -> void:
 
 func _on_menu_pressed() -> void:
 	menu_pressed.emit()
+
+
+## 悬停换亮绿字；拖出按钮时同时复位按下态
+## （原版 `GameButton::IsButtonDown()` 要求 `mIsDown && mIsOver`，移出就回到抬起外观）
+func _on_menu_mouse_exited() -> void:
+	_set_menu_hover(false)
+	_set_menu_down(false)
+
+
+func _set_menu_hover(hover: bool) -> void:
+	_menu_label.add_theme_color_override("font_color",
+		MENU_TEXT_HOVER if hover else MENU_TEXT_COLOR)
 
 
 ## 木牌按下 / 抬起换图，并把图与字整体挪 1 像素（原版 `DrawStoneButton()`）

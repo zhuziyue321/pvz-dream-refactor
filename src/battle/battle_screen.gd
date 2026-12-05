@@ -22,6 +22,8 @@ extends Control
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
 ## 战斗 HUD 场景（原版 `Board` 上的常驻 UI）
 const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
+## 图鉴场景（战斗暂停菜单里当覆盖层叠，原版是 `AlmanacDialog` 模态子对话框）
+const ALMANAC_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 「一大群僵尸即将来袭」提前多久出现（秒）：原版旗帜波前 750 tick
@@ -44,9 +46,7 @@ signal choose_card_confirmed
 @onready var _start_panel: PanelContainer = $Overlay/StartPanel
 @onready var _start_hint: Label = $Overlay/StartPanel/VBox/StartHint
 @onready var _start_button: Button = $Overlay/StartPanel/VBox/StartButton
-@onready var _pause_panel: PanelContainer = $Overlay/PausePanel
-@onready var _resume_button: Button = $Overlay/PausePanel/VBox/ResumeButton
-@onready var _quit_button: Button = $Overlay/PausePanel/VBox/QuitButton
+@onready var _pause_dialog: OptionsDialog = $Overlay/PauseDialog
 @onready var _result_panel: PanelContainer = $Overlay/ResultPanel
 @onready var _result_label: Label = $Overlay/ResultPanel/VBox/ResultLabel
 @onready var _result_button: Button = $Overlay/ResultPanel/VBox/ResultButton
@@ -85,13 +85,19 @@ var _huge_wave_warned_for := 0
 ## 续玩快照（进关时读一次；`has_resume_snapshot()` 与开战事件共用）
 var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
+## 暂停菜单里打开的图鉴覆盖层（原版 `AlmanacDialog` 的模态子对话框）
+var _almanac: Control = null
 
 
 func _ready() -> void:
 	_start_button.pressed.connect(_on_start_pressed)
-	_resume_button.pressed.connect(_close_pause_menu)
-	_quit_button.pressed.connect(_return_to_menu)
 	_result_button.pressed.connect(_return_to_menu)
+	## 暂停菜单＝原版 `NewOptionsDialog`（战斗中那一支：图鉴 / 重开 / 主菜单 / 返回游戏）
+	_pause_dialog.setup_in_game()
+	_pause_dialog.closed.connect(_on_pause_closed)
+	_pause_dialog.almanac_requested.connect(_open_almanac)
+	_pause_dialog.restart_requested.connect(_restart_level)
+	_pause_dialog.main_menu_requested.connect(_return_to_menu)
 	_hide_overlay()
 
 	_entry = BattleLauncher.take()
@@ -573,7 +579,7 @@ func _set_modal(active: bool) -> void:
 
 func _hide_overlay() -> void:
 	_start_panel.hide()
-	_pause_panel.hide()
+	_pause_dialog.visible = false
 	_result_panel.hide()
 	_abort_label.hide()
 	_set_modal(false)
@@ -582,26 +588,56 @@ func _hide_overlay() -> void:
 func _toggle_pause_menu() -> void:
 	if _leaving or _result_panel.visible:
 		return
-	if _pause_panel.visible:
+	if _pause_dialog.visible:
 		_close_pause_menu()
 	else:
 		_open_pause_menu()
 
 
-## 打开暂停菜单（原版右上角菜单按钮 / ESC 的口子：继续游戏 / 返回主菜单）
+## 打开暂停菜单（原版 ESC / 右上菜单按钮 → `LawnApp::DoNewOptions(false)`）：
+## 面板是 `NewOptionsDialog` 的战斗分支；原版 Board 也停，所以整棵树暂停
 func _open_pause_menu() -> void:
-	if _leaving or _result_panel.visible:
+	if _leaving or _result_panel.visible or _pause_dialog.visible:
 		return
 	if _hud != null:
 		_hud.clear_shovel()
-	_pause_panel.show()
-	_set_modal(true)
-	_resume_button.grab_focus()
+	_pause_dialog.open()
+	get_tree().paused = true
 
 
 func _close_pause_menu() -> void:
-	_pause_panel.hide()
-	_set_modal(_start_panel.visible or _result_panel.visible)
+	_pause_dialog.close()
+
+
+## 暂停面板关闭（「返回游戏」/ `Esc`）：解除树暂停
+func _on_pause_closed() -> void:
+	get_tree().paused = false
+
+
+## 暂停菜单的「查看图鉴」：原版是模态子对话框，这里把图鉴场景当覆盖层叠在暂停菜单上
+func _open_almanac() -> void:
+	if _almanac != null or _leaving:
+		return
+	var instance := AssetRegistry.instantiate(ALMANAC_SCENE)
+	_almanac = instance as Control
+	if _almanac == null:
+		Log.error("战斗场景：图鉴场景实例化失败（%s）" % ALMANAC_SCENE)
+		if instance != null:
+			instance.free()
+		return
+	_almanac.set("overlay_mode", true)
+	## 暂停中也要能点：跟着暂停菜单一起 ALWAYS
+	_almanac.process_mode = Node.PROCESS_MODE_ALWAYS
+	_almanac.tree_exited.connect(_on_almanac_closed)
+	_pause_dialog.visible = false
+	_overlay.add_child(_almanac)
+
+
+func _on_almanac_closed() -> void:
+	_almanac = null
+	if _leaving or _result_panel.visible:
+		return
+	_pause_dialog.visible = true
 #endregion
 
 
@@ -610,6 +646,7 @@ func _close_pause_menu() -> void:
 func _return_to_menu() -> void:
 	if _leaving:
 		return
+	_release_pause()
 	_leaving = true
 	## 流程可能还挂在选卡事件上：先放行，让协程醒来自行退出（否则会永远等下去）
 	if not _choose_card_done:
@@ -625,9 +662,40 @@ func _return_to_menu() -> void:
 	BattleLauncher.leave_to_start_menu()
 
 
+## 暂停菜单的「重新开始关卡」（原版 `BOARDRESULT_RESTART` + `PreNewGame`）：
+## 从头打同一关，不写续玩快照
+func _restart_level() -> void:
+	if _leaving:
+		return
+	_release_pause()
+	_leaving = true
+	if not _choose_card_done:
+		choose_card_confirmed.emit()
+	if _timeline != null:
+		_timeline.stop()
+	if _manager != null:
+		_manager.shutdown()
+	AdventureProgress.clear_battle_snapshot()
+	var entry := _entry.duplicate(true)
+	Log.info("战斗场景：重新开始第 %d 关" % int(entry.get("level", 0)))
+	if not BattleLauncher.enter(entry):
+		_abort("重新开始关卡失败：进关参数无效")
+
+
+## 离开战斗前把暂停状态收干净（切场景 / 重开时不能带着 `paused` 走）
+func _release_pause() -> void:
+	get_tree().paused = false
+	if _pause_dialog != null:
+		_pause_dialog.visible = false
+	if _almanac != null and is_instance_valid(_almanac):
+		_almanac.queue_free()
+	_almanac = null
+
+
 ## 进关参数 / 资源有问题：提示一下再回主菜单，不留死在战斗场景里
 func _abort(message: String) -> void:
 	Log.error("战斗场景：%s" % message.replace("\n", " "))
+	_release_pause()
 	_leaving = true
 	if _timeline != null:
 		_timeline.stop()

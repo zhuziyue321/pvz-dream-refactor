@@ -2,12 +2,12 @@ extends Control
 class_name OptionsDialog
 ## 选项面板（原版 `NewOptionsDialog`，实现见 `Lawn/Widget/NewOptionsDialog.cpp`）
 ##
-## 只在**主菜单**里用（原版 `theFromGameSelector = true` 那一支），所以：
-##   · 没有「重新开始关卡」（没关卡可重开）
-##   · 没有「查看图鉴」（主菜单里原版就把它藏了）
-##   · 底部大按钮是「好的」而不是「返回游戏」
-##   · 「主菜单」那一格原版在没通关冒险时也是隐藏的 —— 这里一律隐藏，
-##     因为制作人员（`CreditScreen`）还没移植
+## 两种模式，对应原版构造参数 `theFromGameSelector`：
+##   · **主菜单**（默认，`true`）：没有「重新开始关卡」/「查看图鉴」，
+##     底部大按钮是「好的」；「主菜单」那一格原版在没通关冒险时也隐藏 ——
+##     这里一律隐藏，因为制作人员（`CreditScreen`）还没移植。
+##   · **战斗中**（`setup_in_game()`，`false`）：多出「查看图鉴 / 重新开始关卡 / 主菜单」三格，
+##     底部大按钮是「返回游戏」；三格只发信号，动作由宿主（`battle_screen`）执行。
 ##
 ## 尺寸 / 坐标照 C++：面板 423x498（`options_menuback_.png`），滑条 `(199,116)` /
 ## `(199,143)`，勾选框 `(283,175)` / `(284,206)`，菜单按钮列 `(107,241/284/327)`，
@@ -16,56 +16,131 @@ class_name OptionsDialog
 ## 音量落 `SoundManager`（写 `user://settings.cfg` 的 `[audio]`），
 ## 全屏 / 垂直同步直接改 `DisplayServer`（与 Dream 一样不落盘，靠引擎默认值）。
 
+## 面板关闭（「好的」/「返回游戏」/`Esc`）
+signal closed
+## 战斗中点了「查看图鉴」（宿主把图鉴当覆盖层叠上来）
+signal almanac_requested
+## 战斗中点了「重新开始关卡」
+signal restart_requested
+## 战斗中点了「主菜单」
+signal main_menu_requested
+
 const SFX_GRAVEBUTTON := "res://pak/sounds/gravebutton.ogg"
 const SFX_BUTTONCLICK := "res://pak/sounds/buttonclick.ogg"
+## 三格菜单按钮的落点（原版 `Resize()`，主菜单 / 战斗共用）
+const MENU_BUTTON_Y: Array[float] = [241.0, 284.0, 327.0]
+
+## 主菜单模式下的控件位置（原版 +5/+10/+15/+20 之后的值）
+const MENU_MODE_SLIDER_Y: Array[float] = [121.0, 153.0]
+const MENU_MODE_CHECK_Y: Array[float] = [190.0, 226.0]
+const MENU_MODE_LABEL_Y: Array[float] = [118.0, 150.0, 192.0, 224.0]
+## 战斗模式下的控件位置（偏移全部归零，即原版 `theFromGameSelector = false`）
+const GAME_MODE_SLIDER_Y: Array[float] = [116.0, 143.0]
+const GAME_MODE_CHECK_Y: Array[float] = [175.0, 206.0]
+const GAME_MODE_LABEL_Y: Array[float] = [113.0, 140.0, 177.0, 204.0]
 
 @onready var _music_slider: HSlider = $Panel/MusicSlider
 @onready var _sfx_slider: HSlider = $Panel/SfxSlider
 @onready var _vsync_check: TextureButton = $Panel/VsyncCheck
 @onready var _fullscreen_check: TextureButton = $Panel/FullscreenCheck
 @onready var _back_button: TextureButton = $Panel/BackButton
-@onready var _almanac_button: BaseButton = $Panel/AlmanacButton
-@onready var _restart_button: BaseButton = $Panel/RestartButton
-@onready var _main_menu_button: BaseButton = $Panel/MainMenuButton
+@onready var _back_label: Label = $Panel/BackButton/Label
+@onready var _almanac_button: PvzStoneButton = $Panel/AlmanacButton
+@onready var _restart_button: PvzStoneButton = $Panel/RestartButton
+@onready var _main_menu_button: PvzStoneButton = $Panel/MainMenuButton
+@onready var _labels: Array[Label] = [
+	$Panel/MusicLabel, $Panel/SfxLabel, $Panel/VsyncLabel, $Panel/FullscreenLabel,
+]
+
+## 是否战斗中打开（原版 `theFromGameSelector = false`）
+var _in_game := false
 
 
 func _ready() -> void:
-	_music_slider.value = SoundManager.get_music_volume()
-	_sfx_slider.value = SoundManager.get_sfx_volume()
-	_vsync_check.button_pressed = DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-	_fullscreen_check.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	_refresh_values()
+	_connect_controls()
+	_apply_mode()
+	visible = false
+	Log.info("选项面板：已就绪")
 
+
+## 切成战斗中模式（必须在 `_ready()` 之前或 `_ready()` 之后都能生效）
+func setup_in_game() -> void:
+	_in_game = true
+	if is_node_ready():
+		_apply_mode()
+
+
+func _connect_controls() -> void:
 	_music_slider.value_changed.connect(_on_music_changed)
 	_sfx_slider.value_changed.connect(_on_sfx_changed)
 	_sfx_slider.drag_ended.connect(_on_sfx_drag_ended)
 	_vsync_check.toggled.connect(_on_vsync_toggled)
 	_fullscreen_check.toggled.connect(_on_fullscreen_toggled)
 	_back_button.pressed.connect(_on_back_pressed)
-
-	## 主菜单模式下这三格原版都不可用
-	for button: BaseButton in [_almanac_button, _restart_button, _main_menu_button]:
-		button.visible = false
-
-	visible = false
-	Log.info("选项面板：已就绪")
+	_almanac_button.pressed.connect(_on_almanac_pressed)
+	_restart_button.pressed.connect(_on_restart_pressed)
+	_main_menu_button.pressed.connect(_on_main_menu_pressed)
 
 
+## 每次打开都重新读当前音量 / 显示状态（原版每次 `new` 一份对话框，值总是最新的）
+func _refresh_values() -> void:
+	if _music_slider == null:
+		return
+	_music_slider.set_value_no_signal(SoundManager.get_music_volume())
+	_sfx_slider.set_value_no_signal(SoundManager.get_sfx_volume())
+	_vsync_check.set_pressed_no_signal(
+		DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED)
+	_fullscreen_check.set_pressed_no_signal(
+		DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+## 按模式摆控件 / 开关三格菜单按钮、换底部按钮文字（原版 `Resize()` + 构造里的分支）
+func _apply_mode() -> void:
+	var slider_y := GAME_MODE_SLIDER_Y if _in_game else MENU_MODE_SLIDER_Y
+	var check_y := GAME_MODE_CHECK_Y if _in_game else MENU_MODE_CHECK_Y
+	var label_y := GAME_MODE_LABEL_Y if _in_game else MENU_MODE_LABEL_Y
+	_music_slider.position.y = slider_y[0]
+	_sfx_slider.position.y = slider_y[1]
+	_vsync_check.position.y = check_y[0]
+	_fullscreen_check.position.y = check_y[1]
+	for i in _labels.size():
+		_labels[i].position.y = label_y[i]
+	_almanac_button.position.y = MENU_BUTTON_Y[0]
+	_restart_button.position.y = MENU_BUTTON_Y[1]
+	_main_menu_button.position.y = MENU_BUTTON_Y[2]
+	if _in_game:
+		_back_label.text = "返回游戏"
+		_main_menu_button.label_text = "主菜单"
+		for button: BaseButton in [_almanac_button, _restart_button, _main_menu_button]:
+			button.visible = true
+	else:
+		_back_label.text = "好的"
+		for button: BaseButton in [_almanac_button, _restart_button, _main_menu_button]:
+			button.visible = false
+
+
+## 原版 `NewOptionsDialog::KeyDown()`：SPACE / RETURN / ESC 都等于按「返回游戏 / 好的」
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event.is_action_pressed("ui_cancel"):
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("ui_accept"):
 		close()
 		get_viewport().set_input_as_handled()
 
 
 #region 开关
 func open() -> void:
+	_refresh_values()
 	visible = true
 	_music_slider.grab_focus()
 
 
 func close() -> void:
+	if not visible:
+		return
 	visible = false
+	closed.emit()
 #endregion
 
 
@@ -99,6 +174,22 @@ func _on_fullscreen_toggled(pressed: bool) -> void:
 func _on_back_pressed() -> void:
 	_play_sfx(SFX_GRAVEBUTTON)
 	close()
+
+
+## 三格菜单按钮（只有战斗中模式可见）：原版直接动作，这里只发信号，由宿主执行
+func _on_almanac_pressed() -> void:
+	_play_sfx(SFX_GRAVEBUTTON)
+	almanac_requested.emit()
+
+
+func _on_restart_pressed() -> void:
+	_play_sfx(SFX_GRAVEBUTTON)
+	restart_requested.emit()
+
+
+func _on_main_menu_pressed() -> void:
+	_play_sfx(SFX_GRAVEBUTTON)
+	main_menu_requested.emit()
 
 
 func _play_sfx(path: String) -> void:

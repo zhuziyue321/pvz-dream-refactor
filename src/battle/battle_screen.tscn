@@ -1,7 +1,8 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://src/battle/battle_screen.gd" id="1_root"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
+[ext_resource type="PackedScene" path="res://src/menus/start_menu/options_dialog.tscn" id="3_pause"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 content_margin_left = 28.0
@@ -90,48 +91,9 @@ theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 24
 text = "开始战斗"
 
-[node name="PausePanel" type="PanelContainer" parent="Overlay"]
+[node name="PauseDialog" parent="Overlay" instance=ExtResource("3_pause")]
 visible = false
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -116.0
-offset_right = 200.0
-offset_bottom = 116.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
-
-[node name="VBox" type="VBoxContainer" parent="Overlay/PausePanel"]
-layout_mode = 2
-theme_override_constants/separation = 16
-alignment = 1
-
-[node name="PauseTitle" type="Label" parent="Overlay/PausePanel/VBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.95, 0.7, 1)
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 24
-text = "游戏暂停"
-horizontal_alignment = 1
-
-[node name="ResumeButton" type="Button" parent="Overlay/PausePanel/VBox"]
-custom_minimum_size = Vector2(220, 50)
-layout_mode = 2
-size_flags_horizontal = 4
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 22
-text = "继续游戏"
-
-[node name="QuitButton" type="Button" parent="Overlay/PausePanel/VBox"]
-custom_minimum_size = Vector2(220, 50)
-layout_mode = 2
-size_flags_horizontal = 4
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 22
-text = "返回主菜单"
+process_mode = 3
 
 [node name="ResultPanel" type="PanelContainer" parent="Overlay"]
 visible = false

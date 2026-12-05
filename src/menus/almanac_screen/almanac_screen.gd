@@ -30,6 +30,14 @@ const SFX_BLEEP := "res://pak/sounds/bleep.ogg"
 
 ## 是否在看僵尸页（原版 `mPage == ALMANAC_PAGE_ZOMBIE`）
 var _zombie_page := false
+## 覆盖层模式：由战斗暂停菜单实例化时置 true，关闭只销毁自己、不切场景
+## （原版图鉴是模态子对话框，关掉回到暂停菜单；独立进图鉴才回主菜单）
+var overlay_mode := false
+
+
+## 由宿主在 `add_child()` 前调用（战斗暂停菜单里的「查看图鉴」）
+func set_overlay_mode(value: bool) -> void:
+	overlay_mode = value
 
 
 func _ready() -> void:
@@ -41,6 +49,13 @@ func _ready() -> void:
 		button.mouse_entered.connect(_play_sfx.bind(SFX_BLEEP))
 	_show_page(false)
 	Log.info("图鉴：框架界面（植物 / 僵尸数据未移植）")
+
+
+## 覆盖层模式下 `Esc` 也能收起来（回到下面的暂停菜单）
+func _unhandled_input(event: InputEvent) -> void:
+	if overlay_mode and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_close_pressed()
 
 
 func _show_page(zombie: bool) -> void:
@@ -56,6 +71,9 @@ func _on_index_pressed() -> void:
 
 func _on_close_pressed() -> void:
 	_play_sfx(SFX_GRAVEBUTTON)
+	if overlay_mode:
+		queue_free()
+		return
 	GlobalUtils.change_scene(START_MENU_SCENE)
 
 
