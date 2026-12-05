@@ -42,7 +42,7 @@ class_name TitleScreen
 ##   模组一帧装一个（`ModLoader.install_step()`），段内比例按「本次装了几个」算 ——
 ##   条和「还有多少没装」是同一件事，不会出现「条都走完了还在装模组」。
 ##
-## ★ 表现基准是 `../re-plants-vs-zombies-main/Lawn/Widget/TitleScreen.cpp`（原版行为），
+## ★ 表现基准是 `../stabledecompile-master/Lawn/Widget/TitleScreen.cpp`（原版行为），
 ##   Dream 只作实现参考。原版的 PopCap logo 段按需求**不实现**（首帧黑屏后直接进标题）。
 ##   保留原版的**速度模型**：条宽不是「进度 × 总宽」，而是按 `mBarVel` 每 tick 累加，
 ##   由「EASE_IN(进度) 对应宽度 − 当前宽度」做加速度修正，再夹在 [minVel, maxVel]

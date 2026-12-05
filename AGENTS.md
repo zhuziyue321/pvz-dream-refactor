@@ -9,7 +9,7 @@
 | -- | -- |
 | 项目 | 从 `../Dream` 移植的 Godot 版《植物大战僵尸》同人基座 |
 | 引擎 / 语言 | Godot 4.7 / GDScript（版本口径以 `project.godot` 的 `config/features` 为准） |
-| 定位 | 表现对齐原版 C++ 实现 `../re-plants-vs-zombies-main`；`../Dream` 只作 GDScript 参考 |
+| 定位 | 表现对齐原版 C++ 实现 `../stabledecompile-master`；`../Dream` 只作 GDScript 参考 |
 | 主要变更 | 模组机制改为**类 Minecraft Forge** 架构（事件总线 / 生命周期钩子 / 带命名空间的注册表 / 依赖排序均已落地） |
 | 已移植 | 加载界面（标题画面 + 草皮加载条 + 资源预热 + 模组安装阶段）、主菜单（选关屏界面层：入场动画 / 模式木牌 / 提示弹窗）、用户系统（多用户 / 切换 / 新建 / 改名 / 删除 / 基础档） |
 | autoload | `Log` `GlobalUtils` `SoundManager` `KeyBindings` `ModLoader` `SettingsPanel` |
@@ -26,7 +26,7 @@
 6. 数据驱动 + 组件化：角色 = base 场景 + 组件，状态在组件、宿主只转发不复制。
 7. 一关专属机制留在关卡脚本，复用 ≥2~3 关才上浮。
 8. 交付前跑编译门禁：`powershell -ExecutionPolicy Bypass -File test/check_scripts.ps1`，`result=PASS` 即算过。
-9. 表现以 `../re-plants-vs-zombies-main` 为准，差异写进注释或 `docs/备忘.md`。
+9. 表现以 `../stabledecompile-master` 为准，差异写进注释或 `docs/备忘.md`。
 
 > 完整表述、例外与落位见 `docs/规范.md`；这里不重复。
 
@@ -42,7 +42,7 @@
 ## 4. 改代码四步
 
 1. **读规则**：`docs/规范.md`；涉及模组 / 加载流程先看 `docs/架构.md`。
-2. **写代码**：需要原版机制细节时对照 `../Dream` 与 `../re-plants-vs-zombies-main`；新资源走 `AssetRegistry`。
+2. **写代码**：需要原版机制细节时对照 `../Dream` 与 `../stabledecompile-master`；新资源走 `AssetRegistry`。
 3. **门禁**：`test/check_scripts.ps1` → `result=PASS`。
 4. **记录**：有决策 / 裁剪 / 踩坑就加一行到 `docs/备忘.md`（不写也不打回）。
 
