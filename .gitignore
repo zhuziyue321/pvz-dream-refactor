@@ -1,3 +1,6 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# 临时探针产物（test/tmp_*.gd / 日志 / uid）
+test/tmp_*
