@@ -36,6 +36,9 @@ var has_unlocked_survival_mode := false
 var challenge_records: Dictionary = {}
 ## 成就墙的达成标记：下标 = 原版 `AchievementId`，长度不足时按未达成算
 var earned_achievements: Array = []
+## 创造模式（调试用，原版没有这个开关）：打开后所有解锁判断直接放行，用来跳进度测内容。
+## 只影响派生判断，不改 `level / completed / *_records` 这些真实进度，关掉即回到原样。
+var creator_mode := false
 
 
 ## 序列化成用户档的 JSON 对象（字段名就是落盘字段名）
@@ -51,6 +54,7 @@ func to_dict() -> Dictionary:
 		"has_unlocked_survival_mode": has_unlocked_survival_mode,
 		"challenge_records": challenge_records.duplicate(),
 		"earned_achievements": earned_achievements.duplicate(),
+		"creator_mode": creator_mode,
 	}
 
 
@@ -67,6 +71,7 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.has_unlocked_survival_mode = bool(data.get("has_unlocked_survival_mode", false))
 	profile.challenge_records = _read_records(data.get("challenge_records", {}))
 	profile.earned_achievements = _read_achievements(data.get("earned_achievements", []))
+	profile.creator_mode = bool(data.get("creator_mode", false))
 	return profile
 
 
@@ -87,8 +92,10 @@ func set_challenge_record(challenge_index: int, record: int) -> void:
 	challenge_records[str(challenge_index)] = record
 
 
-## 某个成就是否已达成
+## 某个成就是否已达成（创造模式下全部算达成）
 func has_achievement(index: int) -> bool:
+	if creator_mode:
+		return true
 	if index < 0 or index >= earned_achievements.size():
 		return false
 	return bool(earned_achievements[index])
@@ -125,9 +132,11 @@ static func _read_achievements(raw: Variant) -> Array:
 
 
 #region 主菜单需要的派生状态
+## 以下判断都多一条 `creator_mode`：创造模式（调试页开关）一开，全部入口视为已解锁。
+## 只是放行判断，不改真实存档字段。
 ## 是否已经开打冒险模式：原版 `mShowStartButton = mLevel >= 2`（通关过 1-1）
 func is_adventure_started() -> bool:
-	return finished_adventure > 0 or level >= 2
+	return creator_mode or finished_adventure > 0 or level >= 2
 
 
 ## 当前该打的冒险关卡在木牌上的大关号（1-1 -> 1，5-10 -> 5）
@@ -142,25 +151,25 @@ func get_adventure_sub_level() -> int:
 
 ## 通关冒险模式后三个模式全开（原版 `GameSelector::SyncProfile` 的 `HasFinishedAdventure()` 分支）
 func is_minigames_unlocked() -> bool:
-	return finished_adventure > 0 or has_unlocked_minigames
+	return creator_mode or finished_adventure > 0 or has_unlocked_minigames
 
 
 func is_puzzle_mode_unlocked() -> bool:
-	return finished_adventure > 0 or has_unlocked_puzzle_mode
+	return creator_mode or finished_adventure > 0 or has_unlocked_puzzle_mode
 
 
 func is_survival_mode_unlocked() -> bool:
-	return finished_adventure > 0 or has_unlocked_survival_mode
+	return creator_mode or finished_adventure > 0 or has_unlocked_survival_mode
 
 
 func is_almanac_unlocked() -> bool:
-	return finished_adventure > 0 or level >= ALMANAC_UNLOCK_LEVEL
+	return creator_mode or finished_adventure > 0 or level >= ALMANAC_UNLOCK_LEVEL
 
 
 func is_shop_unlocked() -> bool:
-	return finished_adventure > 0 or level >= SHOP_UNLOCK_LEVEL
+	return creator_mode or finished_adventure > 0 or level >= SHOP_UNLOCK_LEVEL
 
 
 func is_garden_unlocked() -> bool:
-	return finished_adventure > 0 or level >= GARDEN_UNLOCK_LEVEL
+	return creator_mode or finished_adventure > 0 or level >= GARDEN_UNLOCK_LEVEL
 #endregion

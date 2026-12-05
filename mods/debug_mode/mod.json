@@ -4,6 +4,6 @@
 	"version": "0.1.0",
 	"entry": "main.gd",
 	"author": "PVZ-Dream-Refactor",
-	"description": "在设置面板注册「调试」页（当前留空，后续放调试开关）。",
+	"description": "在设置面板注册「调试」页：创造模式开关，打开后解锁全部内容（仅用于调试）。",
 	"enabled": true
 }

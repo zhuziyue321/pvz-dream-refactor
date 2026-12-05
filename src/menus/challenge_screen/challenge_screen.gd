@@ -214,11 +214,13 @@ func _style_label(label: Label, font_size: int, color: Color) -> void:
 #region 解锁 / 奖杯
 ## 这一关还差几个奖杯才开（原版 `ChallengeScreen::AccomplishmentsNeeded` / `MoreTrophiesNeeded`）
 ##
-## 记录表里 >= 1 就算通关；没有作弊键，所以没有任何「全开」分支。
+## 记录表里 >= 1 就算通关；唯一的「全开」分支是调试页的创造模式（放行判断，不改记录）。
 func _trophies_needed(index: int) -> int:
 	var profile := UserManager.get_current_profile()
 	if profile == null:
 		return 1
+	if profile.creator_mode:
+		return 0
 	var entry: Dictionary = ChallengeDefs.ENTRIES[index]
 	var row := int(entry["row"])
 	var col := int(entry["col"])

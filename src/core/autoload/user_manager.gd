@@ -82,6 +82,12 @@ func get_profile(user_name: String) -> PlayerProfile:
 	return _profiles[index] if index >= 0 else null
 
 
+## 档内字段被原地改写（如调试页的创造模式开关）后调它：复用 `current_user_changed`
+## 让主菜单等界面按新档重刷。当前用户不变，只是通知「数据变了」。
+func notify_profile_changed() -> void:
+	current_user_changed.emit(_current_name)
+
+
 ## 当前用户的存档目录；没有用户时返回空串。后续关卡存档写这里，不要直接拼用户名
 ## （用户名只用于显示，目录名用 id，改名不会挪目录）。
 func get_current_user_dir() -> String:
