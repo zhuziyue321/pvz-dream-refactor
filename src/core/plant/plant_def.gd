@@ -1,0 +1,116 @@
+extends RefCounted
+class_name PlantDef
+## 一株植物的静态定义：`plant` 注册表里登记的值。
+##
+## 只放**数据**，不放行为：播种 / 攻击 / 血量都归未来的植物组件，这里只回答
+## 「这株植物叫什么、多少阳光、冷却多久、动画在哪个场景里、有哪些动作」。
+##
+## 动画部分由 R2GA（`PVZ_reanim2godot_animation`）从 `pak/reanim/<名>.reanim` 转换而来：
+##   · 场景：`assets/reanim/plants/<plant_id>/<Reanim>.tscn`（每个部件一个 `Sprite2D`，
+##     每个动作一个 `AnimationPlayer`，节点名 `Anim_<Reanim>_<动作>`）；
+##   · 动作：`animations` 存的是**动作后缀**（`idle` / `shooting` / …），
+##     完整动画名 = `<reanim>_<后缀>`，取它走 `get_animation_name()`；
+##   · 场景里另有 R2GA 生成的 `ALL_ANIMS`（整条时间轴）兜底动作，一般不要用。
+
+## 常用动作角色（不在这张别名表里的角色按同名后缀直接找）
+const ROLE_IDLE := &"idle"
+const ROLE_SHOOT := &"shooting"
+const ROLE_SLEEP := &"sleep"
+const ROLE_BLINK := &"blink"
+
+## 角色 → 依次尝试的动作后缀。原版不同植物的「同一件事」叫法不一样（`shoot` / `shooting` /
+## `shootinghigh`），这里收口成一张表，调用方只写角色名。
+const ANIM_ALIASES := {
+	## `full_idle` 优先：豌豆系（单发 / 寒冰 / 双发）的 `anim_idle` 只画茎叶，头和身体合在一起的
+	## 完整待机是 `anim_full_idle`（原版靠「身体 + 头部两个 reanim 叠着播」实现，R2GA 把两段
+	## 分别导成了 `idle` / `head_idle` / `full_idle`）。没有 `full_idle` 的植物退回 `idle`。
+	&"idle": [&"full_idle", &"idle", &"bigidle", &"idle_only", &"idle_noflower", &"head_idle"],
+	&"shoot": [&"shooting", &"shoot", &"shootinghigh", &"shooting1", &"shooting2", &"shooting3", &"attack"],
+	&"sleep": [&"sleep", &"bigsleep"],
+	&"blink": [&"blink", &"blink1", &"blink2", &"blink3"],
+	&"aquarium_idle": [&"idle_aquarium"],
+}
+
+## 带命名空间的植物 id（`pvz:peashooter`）
+var id: StringName = &""
+## 界面显示名（中文）
+var display_name: String = ""
+## 种子包阳光消耗（原版 `mSeedCost`）
+var sun_cost: int = 0
+## 冷却时间，**秒**（原版 `mRefreshTime` 是 1/100 秒，登记时已换算）
+var refresh_seconds: float = 0.0
+## 原版 `PlantSubClass`：`normal` / `shooter`
+var subclass: StringName = &"normal"
+## 原版 `mLaunchRate`（射击 / 产阳光间隔，单位 1/100 秒）
+var launch_rate: int = 0
+## reanim 名（`PeaShooterSingle`），动画命名前缀
+var reanim_name: String = ""
+## 由 R2GA 生成、可直接实例化的动画场景
+var scene_path: String = ""
+## 可用的动作后缀（`idle` / `shooting` / …），顺序 = R2GA 生成顺序
+var animations: Array[StringName] = []
+## 额外标记（`is_mushroom` / `is_aquatic`）
+var flags: Dictionary = {}
+
+
+static func from_dict(data: Dictionary) -> PlantDef:
+	var def := PlantDef.new()
+	def.id = StringName(data.get("id", ""))
+	def.display_name = String(data.get("name", ""))
+	def.sun_cost = int(data.get("sun", 0))
+	def.refresh_seconds = float(data.get("refresh", 0.0))
+	def.subclass = StringName(data.get("subclass", "normal"))
+	def.launch_rate = int(data.get("launch_rate", 0))
+	def.reanim_name = String(data.get("reanim", ""))
+	def.scene_path = String(data.get("scene", ""))
+	def.animations.assign(data.get("animations", []))
+	var raw_flags: Variant = data.get("flags", {})
+	if raw_flags is Dictionary:
+		def.flags = (raw_flags as Dictionary).duplicate()
+	return def
+
+
+## 这个角色有没有可用动画（走别名表）
+func has_animation(role: StringName) -> bool:
+	return get_animation_name(role) != &""
+
+
+## 角色 → 完整动画名（`<reanim>_<后缀>`）；没有时返回空 `StringName`
+##
+## 别名表里没有的角色按同名后缀直接找，所以 `&"explode"` / `&"bite"` 这类
+## 单株植物专属动作也能直接点名播。
+func get_animation_name(role: StringName) -> StringName:
+	if animations.is_empty():
+		return &""
+	var candidates: Array = ANIM_ALIASES.get(role, [role])
+	for suffix: StringName in candidates:
+		if animations.has(suffix):
+			return StringName(reanim_name + "_" + String(suffix))
+	return &""
+
+
+## 全部可用动作的完整动画名（给调试面板 / 动画预览用）
+func get_animation_full_names() -> Array[StringName]:
+	var names: Array[StringName] = []
+	for suffix: StringName in animations:
+		names.append(StringName(reanim_name + "_" + String(suffix)))
+	return names
+
+
+func is_mushroom() -> bool:
+	return bool(flags.get(&"is_mushroom", false))
+
+
+func is_aquatic() -> bool:
+	return bool(flags.get(&"is_aquatic", false))
+
+
+func get_stats() -> Dictionary:
+	return {
+		"id": String(id),
+		"name": display_name,
+		"sun": sun_cost,
+		"refresh": refresh_seconds,
+		"subclass": String(subclass),
+		"animations": animations.size(),
+	}
