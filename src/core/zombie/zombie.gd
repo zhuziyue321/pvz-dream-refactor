@@ -104,6 +104,11 @@ enum State {
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
+## 这只出自第几波（原版 `mFromWave`；1 起，0 = 非波次生成 / 未知）
+##
+## 原版拿它算「本波还剩多少血」（`Board::TotalZombiesHealthInWave()`），
+## 波次提前发波的判据读这个数（见 `BattleFlow._apply_wave_skip()`）。
+var from_wave: int = 0
 ## 当前行为状态
 var state: State = State.WALK
 ## 行走组件（速度 / 进屋）

@@ -127,6 +127,8 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 			return false
 		level.configure_flow(flow, scene, round_index)
 	_connect_flow()
+	## 波长逻辑（提前发波）要问「本波还剩多少血」——原版 `Board::TotalZombiesHealthInWave()`
+	flow.set_wave_health_provider(Callable(self, &"get_wave_health"))
 	if seed_bank_instance != null:
 		seed_bank = seed_bank_instance
 		_connect_seed_bank()
@@ -235,6 +237,28 @@ func get_living_zombie_count() -> int:
 		if is_instance_valid(zombie) and zombie.is_alive():
 			count += 1
 	return count
+
+
+## 某一波（1 起）现在还剩多少血（原版 `Board::TotalZombiesHealthInWave()`）
+##
+## 口径：本体 + 头盔 + 护盾 ×0.2（原版对铁网门这类护盾打折）+ 飞行血（本作还没接飞行血，
+## 恒为 0）；排除已倒地 / 已死、蹦极（空降的掉下来就算「不在这一波里」）与伴舞小鬼这类
+## 「跟着别人出来的」（原版按 `mRelatedZombieID` 排除，本作还没有附属关系）。
+## `BattleFlow` 每 tick 拿它判「清得快就提前发下一波」。
+func get_wave_health(wave_number: int) -> int:
+	if wave_number <= 0:
+		return 0
+	var total := 0
+	for zombie: Zombie in _zombies:
+		if not is_instance_valid(zombie):
+			continue
+		if zombie.from_wave != wave_number or not zombie.is_alive():
+			continue
+		if zombie.id == &"pvz:bungee":
+			continue
+		total += zombie.get_health() + zombie.get_helmet_health() \
+			+ int(float(zombie.get_shield_health()) * 0.2)
+	return total
 
 
 ## 某一格上的植物（没有返回 null）
@@ -376,8 +400,11 @@ func remove_plant(plant: Plant) -> void:
 ##
 ## 出生点在棋盘右沿之外（原版 `mPosX = 780 + Rand(40)`）：一波同帧生成时靠
 ## [param extra_offset_x] 再整体往场外挪（旗帜波 +40），本类自己叠 0~40 的随机错开。
+## [param wave_number] 是这只属于第几波（1 起，写进 `Zombie.from_wave`）：波次提前发波的
+## 「本波还剩多少血」按它统计，非波次生成（关卡固定登场）可以留 0。
 ## 之后的行走 / 啃食由僵尸自己的组件推进，走到棋盘边缘时它会发 `reached_house`，本类据此判负。
-func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0) -> Zombie:
+func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0,
+		wave_number: int = 0) -> Zombie:
 	if _closing:
 		return null
 	if lane < 0 or lane >= get_row_count():
@@ -388,6 +415,7 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0)
 		return null
 	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
 	zombie.set_shadow_night(is_night_stage())
+	zombie.from_wave = maxi(wave_number, 0)
 	zombie.set_cell(lane)
 	var offset := _spawn_rng.randf_range(0.0, ZOMBIE_SPAWN_RANDOM_OFFSET) + extra_offset_x
 	zombie.position = get_zombie_spawn_position(lane) + Vector2(offset, 0.0)

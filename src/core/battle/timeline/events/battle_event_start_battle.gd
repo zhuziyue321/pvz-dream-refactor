@@ -38,4 +38,7 @@ func run(host: Node) -> void:
 			return
 		if host.has_method("is_flow_cancelled") and bool(host.is_flow_cancelled()):
 			return
+		## 暂停面板打开时整棵树暂停（原版 `Board::Update()` 也停），波长 / 大波预告都该冻住
+		if host.get_tree().paused:
+			continue
 		flow.advance(host.get_process_delta_time())

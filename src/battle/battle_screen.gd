@@ -42,10 +42,13 @@ const ALMANAC_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
 const CHOOSER_SCENE := "res://src/battle/card/seed_chooser_screen.tscn"
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
-## 「一大群僵尸即将来袭」提前多久出现（秒）：原版旗帜波前 750 tick
-const HUGE_WAVE_WARNING_TIME := 7.5
 ## 出错时停留多久再回主菜单（让玩家看到原因）
 const ABORT_HOLD_TIME := 2.0
+## 波次音效（原版 `SOUND_AWOOGA` / `SOUND_SIREN` / `SOUND_HUGE_WAVE` / `SOUND_FINALWAVE`）
+const SFX_AWOOGA := "res://pak/sounds/awooga.ogg"
+const SFX_SIREN := "res://pak/sounds/siren.ogg"
+const SFX_HUGE_WAVE := "res://pak/sounds/hugewave.ogg"
+const SFX_FINAL_WAVE := "res://pak/sounds/finalwave.ogg"
 ## 手持植物卡时，跟手预览相对鼠标的偏移（照原版 `CursorObject`）
 ##
 ## 原版 `CursorObject::Update()` 把光标框摆在鼠标 `(-25, -35)`，`Draw()` 里植物再落在框内
@@ -112,8 +115,6 @@ var _leaving := false
 var _level_finished := false
 ## HUD 累计时间
 var _hud_accum := 0.0
-## 「一大群僵尸即将来袭」已经为第几波播过（同一波只播一次；0 = 还没播）
-var _huge_wave_warned_for := 0
 ## 续玩快照（进关时读一次；`has_resume_snapshot()` 与开战事件共用）
 var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
@@ -330,12 +331,20 @@ func _place_layers() -> void:
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
+##
+## 波次的「什么时候发生什么」全在 `BattleFlow` 里（原版 `Board::UpdateZombieSpawning()`），
+## 本脚本只把它的提示信号接到 HUD / 音效上：大波预告、首波 / 旗帜波警报、最后一波大字与音效。
 func _create_flow() -> bool:
 	_flow = BattleFlows.create(ModLoader.registries, _entry["flow_id"])
 	if _flow == null:
 		_abort("战斗流程取不到：%s" % String(_entry["flow_id"]))
 		return false
 	_level_def.configure_flow(_flow, _scene_setting, int(_entry.get("round", 1)))
+	_flow.huge_wave_incoming.connect(_on_huge_wave_incoming)
+	_flow.huge_wave_sound.connect(_on_huge_wave_sound)
+	_flow.next_wave_coming.connect(_on_next_wave_coming)
+	_flow.final_wave_incoming.connect(_on_final_wave_incoming)
+	_flow.final_wave_sound.connect(_on_final_wave_sound)
 	_level_def.on_flow_started(_flow)
 	return true
 
@@ -692,17 +701,47 @@ func _on_battle_started() -> void:
 		set_operation_allowed(true)
 
 
-## 发波：先更新进度条与「最后一波」大字图片，再让关卡脚本跑本关的波次钩子。
+## 发波：更新进度条，再让关卡脚本跑本关的波次钩子。
 ##
+## 「最后一波」大字不在这里出 —— 原版是发波前 5 tick 由 `Board::NextWaveComing()` 插的，
+## 走 `BattleFlow.final_wave_incoming`（见 `_on_final_wave_incoming()`）。
 ## 出怪由 `ZombieSpawner` 订阅同一个信号放（它的连接排在本方法之后），
 ## 所以关卡钩子里做的调整对**这一波**已经生效。
 func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 	if _hud != null:
 		_hud.set_wave(wave, total)
-		if wave >= total:
-			_hud.show_final_wave()
 	if _level_def != null and _flow != null:
 		_level_def.on_wave_started(_flow, wave, is_flag)
+
+
+## 一大群僵尸即将来袭（原版 `mHugeWaveCountDown = 750` → 显示 7.5 秒）
+func _on_huge_wave_incoming(_wave: int) -> void:
+	if _hud != null:
+		_hud.show_huge_wave_warning()
+
+
+## 大波警报音（原版大波倒计时 725 tick 处）
+func _on_huge_wave_sound() -> void:
+	_play_sfx(SFX_HUGE_WAVE)
+
+
+## 一波即将到来（原版 `Board::NextWaveComing()`）：首波 AWOOGA、旗帜波 SIREN
+func _on_next_wave_coming(wave: int, is_flag: bool) -> void:
+	if wave <= 1:
+		_play_sfx(SFX_AWOOGA)
+	elif is_flag:
+		_play_sfx(SFX_SIREN)
+
+
+## 最后一波大字（原版 `REANIM_FINAL_WAVE`，发波前 5 tick 就出）
+func _on_final_wave_incoming() -> void:
+	if _hud != null:
+		_hud.show_final_wave()
+
+
+## 最后一波音效（原版大字出现后 60 tick）
+func _on_final_wave_sound() -> void:
+	_play_sfx(SFX_FINAL_WAVE)
 
 
 ## 最后一波已经发完：清场判定归管理器（场上僵尸清光后判胜）
@@ -862,22 +901,13 @@ func _refresh_hud() -> void:
 	_hud.set_wave(_flow.wave, _flow.wave_count)
 	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
 	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
-	_maybe_warn_huge_wave()
 
 
-## 旗帜波之前 7.5 秒播「一大群僵尸即将来袭」（原版 `mHugeWaveCountDown = 750`，一关只播一次）
-func _maybe_warn_huge_wave() -> void:
-	if _flow.phase != BattleFlow.Phase.BATTLE:
-		return
-	var next_wave := _flow.wave + 1
-	if next_wave > _flow.wave_count or _huge_wave_warned_for == next_wave:
-		return
-	if not _flow.is_flag_wave(next_wave):
-		return
-	if _flow.get_countdown() > HUGE_WAVE_WARNING_TIME:
-		return
-	_huge_wave_warned_for = next_wave
-	_hud.show_huge_wave_warning(HUGE_WAVE_WARNING_TIME)
+## 播一条音效（走 `AssetRegistry` 缓存 + 音效池）
+func _play_sfx(path: String) -> void:
+	var stream := AssetRegistry.get_audio(path)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
 
 
 func _show_result(text: String) -> void:

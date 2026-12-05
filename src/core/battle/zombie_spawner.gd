@@ -91,6 +91,9 @@ func get_wave_zombies() -> Array[Zombie]:
 
 
 ## 手工放一波（关卡脚本做「固定登场」时可以直接调；`is_flag` 只影响入场偏移）
+##
+## [param wave_number] 同时写进 `Zombie.from_wave`：波次提前发波按它统计「本波还剩多少血」，
+## 关卡脚本补放的僵尸也该记在当波，否则会拖住下一波的提前触发。
 func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 		is_flag: bool = false) -> Array[Zombie]:
 	_wave_zombies.clear()
@@ -100,7 +103,7 @@ func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 	for zombie_id: StringName in zombie_ids:
 		var lane := _pick_lane(zombie_id, wave_number)
 		var actual := _resolve_type(zombie_id, lane)
-		var zombie := manager.spawn_zombie(actual, lane, extra)
+		var zombie := manager.spawn_zombie(actual, lane, extra, wave_number)
 		if zombie != null:
 			_wave_zombies.append(zombie)
 	Log.info("出怪系统：第 %d 波放出 %d/%d 只（%s）"
