@@ -78,6 +78,12 @@ const LOCKED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 ## 原版在 `GameSelector::Draw` 里画 `mPlayerInfo->mName + '!'`；有用户时一律读当前用户。
 const PLACEHOLDER_PLAYER_NAME := "玩家"
 
+## 木牌名字的落点，口径照抄 `GameSelector::Draw`：
+##   `aOffsetMatrix.Translate(170.5f - (int)(aStringWidth * 0.5f), 102.5f)`
+## 即相对 woodsign1 贴图左上角，水平中心 170.5、文字**基线** 102.5。
+const PLAYER_NAME_CENTER_X := 170.5
+const PLAYER_NAME_BASELINE_Y := 102.5
+
 ## 用户面板场景（列表页；新建 / 删除确认两页由它自己按兄弟节点挂出来）
 const USER_DIALOG_SCENE := "res://src/menus/start_menu/user_dialog.tscn"
 ## 二级界面（原版 `GameSelector::ButtonDepress` 各个分支的目标）
@@ -217,9 +223,28 @@ func _apply_player_state() -> void:
 	var profile := UserManager.get_current_profile()
 
 	_player_name_label.text = (profile.name if profile != null else PLACEHOLDER_PLAYER_NAME) + "!"
+	_layout_player_name()
 	_apply_adventure_state(profile)
 	_apply_mode_lock_state()
 	_apply_item_lock_state(profile)
+
+
+## 木牌名字按原版基线定位（`GameSelector::Draw` 的 170.5 / 102.5）。
+## 原版是按字符串实测宽度居中后直接画在基线上，Label 没有「基线对齐」，所以这里
+## 用同一套度量把绘制矩形反推出来：左端 = 中心 - 宽度/2，上端 = 基线 - ascent，
+## 竖直 TOP 对齐下 Label 的基线正好落在框顶 + ascent。
+func _layout_player_name() -> void:
+	var font := _player_name_label.get_theme_font("font")
+	if font == null:
+		return
+	var font_size := _player_name_label.get_theme_font_size("font_size")
+	var text := _player_name_label.text
+	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var ascent := font.get_ascent(font_size)
+	_player_name_label.size = Vector2(text_width, ascent + font.get_descent(font_size))
+	_player_name_label.position = Vector2(
+		PLAYER_NAME_CENTER_X - text_width * 0.5,
+		PLAYER_NAME_BASELINE_Y - ascent)
 
 
 ## 冒险木牌：没开打用 Start Adventure（不显示关卡号）；开打后换成 Adventure 木牌并填本周目关卡号。
