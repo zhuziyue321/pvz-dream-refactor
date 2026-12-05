@@ -64,41 +64,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="StartPanel" type="PanelContainer" parent="Overlay"]
-visible = false
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -260.0
-offset_top = -86.0
-offset_right = 260.0
-offset_bottom = 86.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
-
-[node name="VBox" type="VBoxContainer" parent="Overlay/StartPanel"]
-layout_mode = 2
-theme_override_constants/separation = 18
-alignment = 1
-
-[node name="StartHint" type="Label" parent="Overlay/StartPanel/VBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.88, 0.93, 0.82, 1)
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 20
-text = "卡槽已就绪"
-horizontal_alignment = 1
-
-[node name="StartButton" type="Button" parent="Overlay/StartPanel/VBox"]
-custom_minimum_size = Vector2(240, 56)
-layout_mode = 2
-size_flags_horizontal = 4
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 24
-text = "开始战斗"
-
 [node name="PauseDialog" parent="Overlay" instance=ExtResource("3_pause")]
 visible = false
 process_mode = 3

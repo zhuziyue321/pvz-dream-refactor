@@ -230,7 +230,7 @@ func show_zombie(zombie_ids: Array[StringName] = []) -> void:
 	await _run_event(event, "展示僵尸")
 
 
-## 选卡：等玩家点「开始战斗」；不能选卡的关卡由 `can_choose_cards` 整步跳过
+## 选卡：宿主按已填好的卡槽直接放行；不能选卡的关卡由 `can_choose_cards` 整步跳过
 func choose_card() -> void:
 	await _run_event(BattleEventChooseCard.new(), "选卡")
 

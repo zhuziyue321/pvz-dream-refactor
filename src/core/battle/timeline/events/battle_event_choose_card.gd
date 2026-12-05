@@ -1,6 +1,6 @@
 class_name BattleEventChooseCard
 extends BattleTimelineEvent
-## 选卡：等玩家点「开始战斗」。
+## 选卡：`SeedChooserScreen` 未移植，宿主直接放行、不弹自造面板。
 ##
 ## 与 Dream 一样，能不能选卡不在这里判：不能选卡的关卡（传送带 / 预选卡填满）
 ## 由关卡参数 `BattleLevel.can_choose_cards = false` 在 `run_flow()` 里整步跳过。

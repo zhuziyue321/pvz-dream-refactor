@@ -6,9 +6,9 @@ extends Control
 ##      装配交给 `BattleManager` —— 它调地图自己的 `BattleMap.activate()`
 ##      （见 `docs/模块/战斗.md` §2）；
 ##   2. 实例化**战斗 HUD**（`src/battle/hud/battle_hud.tscn`，原版那一圈 UI：卡槽 / 铲子 /
-##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；选卡 / 暂停 / 结算这些
-##      全屏面板挂在 `Overlay` 上（原版分别对应 SeedChooserScreen / NewOptionsDialog / AwardScreen）；
-##   3. 给关卡流程提供原子能力（选卡面板 / 结算 / 战斗段执行器），
+##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；暂停 / 结算这些
+##      全屏面板挂在 `Overlay` 上（原版分别对应 NewOptionsDialog / AwardScreen）；
+##   3. 给关卡流程提供原子能力（选卡自动放行 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
 ##
 ## 天降阳光也是一个挂在场景里的节点：`SunLayer`（层序在地图之上、HUD 之下，坐标 = 原版
@@ -63,17 +63,11 @@ const READY_CARD_SECONDS := 0.6
 const ZOMBIE_PREVIEW_COUNT := 3
 const ZOMBIE_PREVIEW_X := [650.0, 700.0, 745.0]
 
-## 选卡完成（流程事件 `BattleEventChooseCard` 等这个信号）
-signal choose_card_confirmed
-
 @onready var _map_slot: Control = $MapSlot
 @onready var _sun_layer: Control = $SunLayer
 @onready var _sun_spawner: SkySunSpawner = $SunLayer/SkySunSpawner
 @onready var _hud_slot: Control = $HudSlot
 @onready var _overlay: Control = $Overlay
-@onready var _start_panel: PanelContainer = $Overlay/StartPanel
-@onready var _start_hint: Label = $Overlay/StartPanel/VBox/StartHint
-@onready var _start_button: Button = $Overlay/StartPanel/VBox/StartButton
 @onready var _pause_dialog: OptionsDialog = $Overlay/PauseDialog
 @onready var _result_panel: PanelContainer = $Overlay/ResultPanel
 @onready var _result_label: Label = $Overlay/ResultPanel/VBox/ResultLabel
@@ -108,8 +102,6 @@ var _timeline: BattleTimelineRunner = null
 var _leaving := false
 ## 是否已经结算过（`gain` 与驱动器兜底都调 `finish_level()`，这里保证只结算一次）
 var _level_finished := false
-## 选卡是否已完成（避免重复等 / 退出时重复发信号）
-var _choose_card_done := false
 ## HUD 累计时间
 var _hud_accum := 0.0
 ## 「一大群僵尸即将来袭」已经为第几波播过（同一波只播一次；0 = 还没播）
@@ -138,7 +130,6 @@ var _arrow_sun: Sun = null
 
 
 func _ready() -> void:
-	_start_button.pressed.connect(_on_start_pressed)
 	_result_button.pressed.connect(_return_to_menu)
 	## 暂停菜单＝原版 `NewOptionsDialog`（战斗中那一支：图鉴 / 重开 / 主菜单 / 返回游戏）
 	_pause_dialog.setup_in_game()
@@ -215,7 +206,7 @@ func _input(event: InputEvent) -> void:
 
 
 ## 空格 / 回车只在**正式开打**后当暂停键
-## （选卡面板的「开始战斗」还等着回车 / 空格确认；原版开场过场里这两个键归过场）
+## （开场过场 / 选卡自动放行期间，这两个键不弹暂停；原版过场里也归过场）
 func _can_pause_by_accept() -> bool:
 	return _flow != null and _flow.phase == BattleFlow.Phase.BATTLE
 
@@ -331,7 +322,6 @@ func _create_manager() -> bool:
 			ModLoader.registries, _flow, _seed_bank, _map):
 		_abort("战斗管理器初始化失败")
 		return false
-	_manager.phase_changed.connect(_on_phase_changed)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
 	return true
@@ -496,15 +486,13 @@ func _clear_zombie_preview() -> void:
 	_preview_zombies.clear()
 
 
-## 选卡：显示面板并等玩家点「开始战斗」；退出关卡时由 `_return_to_menu()` 放行
+## 选卡：原版 `SeedChooserScreen` 未移植，卡槽已按解锁进度填好，直接放行流程
 func begin_choose_card() -> void:
-	if _choose_card_done or _leaving:
+	if _leaving:
 		return
-	_show_start_panel()
-	await choose_card_confirmed
-	_choose_card_done = true
-	_start_panel.hide()
-	_set_modal(false)
+	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {})
+	## 保留一帧的事件边界，避免后续演出与展示僵尸挤在同一帧
+	await get_tree().process_frame
 
 
 ## 本关是否已经失败（结算事件据此跳过胜利收尾）
@@ -517,7 +505,6 @@ func finish_level() -> void:
 	if _level_finished or _flow == null:
 		return
 	_level_finished = true
-	_start_panel.hide()
 	var won := _flow.phase == BattleFlow.Phase.WIN
 	var result: Dictionary = {}
 	if won:
@@ -551,12 +538,6 @@ func _ensure_resume_snapshot() -> void:
 
 
 #region 流程回调
-func _on_phase_changed(phase: int, _previous: int) -> void:
-	match phase:
-		BattleFlow.Phase.BATTLE, BattleFlow.Phase.WIN, BattleFlow.Phase.LOSE:
-			_start_panel.hide()
-
-
 ## 发波：先更新进度条与「最后一波」大字图片，再让关卡脚本跑本关的波次钩子。
 ##
 ## 出怪由 `ZombieSpawner` 订阅同一个信号放（它的连接排在本方法之后），
@@ -629,13 +610,6 @@ func _on_shovel_toggled(held: bool) -> void:
 			_hand.clear()
 
 
-func _on_start_pressed() -> void:
-	if _choose_card_done or _leaving:
-		return
-	_start_panel.hide()
-	_set_modal(false)
-	CoreEvents.emit(CoreEvents.CARD_CHOOSE_CONFIRMED, {})
-	choose_card_confirmed.emit()
 #endregion
 
 
@@ -749,18 +723,6 @@ func _maybe_warn_huge_wave() -> void:
 		return
 	_huge_wave_warned_for = next_wave
 	_hud.show_huge_wave_warning(HUGE_WAVE_WARNING_TIME)
-
-
-## 选卡：没有选卡界面（见 `docs/模块/卡槽.md` 的裁剪），卡槽已按解锁进度填好
-func _show_start_panel() -> void:
-	if _seed_bank != null:
-		_start_hint.text = ("本关卡组已就绪（%d 张卡 / 初始阳光 %d）\n点下方按钮进入战斗"
-			% [_seed_bank.get_count(), _seed_bank.sun])
-	else:
-		_start_hint.text = "本关没有可用卡片\n点下方按钮直接进入战斗"
-	_start_panel.show()
-	_set_modal(true)
-	_start_button.grab_focus()
 
 
 func _show_result(text: String) -> void:
@@ -973,7 +935,6 @@ func _set_modal(active: bool) -> void:
 
 
 func _hide_overlay() -> void:
-	_start_panel.hide()
 	_pause_dialog.visible = false
 	_result_panel.hide()
 	_abort_label.hide()
@@ -1045,9 +1006,6 @@ func _return_to_menu() -> void:
 		return
 	_release_pause()
 	_leaving = true
-	## 流程可能还挂在选卡事件上：先放行，让协程醒来自行退出（否则会永远等下去）
-	if not _choose_card_done:
-		choose_card_confirmed.emit()
 	if _timeline != null:
 		_timeline.stop()
 	if _manager != null:
@@ -1072,8 +1030,6 @@ func _restart_level() -> void:
 		return
 	_release_pause()
 	_leaving = true
-	if not _choose_card_done:
-		choose_card_confirmed.emit()
 	if _timeline != null:
 		_timeline.stop()
 	if _manager != null:

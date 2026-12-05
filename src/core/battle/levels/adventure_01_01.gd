@@ -51,7 +51,7 @@ func run_flow(host: Node) -> void:
 	await show_zombie(zombie_list)
 	if _is_cancelled():
 		return
-	## 选卡；当前工程卡槽按解锁进度自动填好，只等玩家点「开始战斗」
+	## 选卡；当前工程卡槽按解锁进度自动填好，流程自动放行
 	await choose_card()
 	if _is_cancelled():
 		return
