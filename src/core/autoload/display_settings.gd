@@ -11,9 +11,10 @@ class_name DisplaySettingsClass
 ##   · 视口高度恒为 600 —— 全项目坐标按 1066x600 写死（`title_screen` / `start_menu` 的
 ##     `Stage` 就是固定 1066x600 的居中画布），所以「屏幕比例」只等于「改视口宽度」；
 ##   · 可选范围 4:3 ~ 16:9：4:3 = 800x600（对齐原版），16:9 = 1066x600（项目基准）；
-##   · **不留黑边**：`content_scale_aspect = EXPAND`（视口铺满窗口、只保证不小于所选比例），
-##     窗口化时再把窗口本身改成所选比例（`_fit_window_to_ratio()`），两者合起来 = 画面铺满窗口；
-##   · 全屏 / 最大化时改不了窗口，就靠 `EXPAND` 铺满屏幕 —— 视口取屏幕比例，固定 1066 宽的
+##   · **尽量不留黑边**：窗口化时先把窗口本身改成所选比例（`_fit_window_to_ratio()`），
+##     改得动就 `EXPAND` 铺满（无黑边）；改不动（编辑器内嵌运行时窗口归编辑器管）才退回
+##     `KEEP` 补边，好让比例至少看得见 —— 三分支见 `apply()`；
+##   · 全屏 / 最大化时窗口不能改，靠 `EXPAND` 铺满屏幕 —— 视口取屏幕比例，固定 1066 宽的
 ##     `Stage` 由它自己的逻辑左右对称裁掉或留出背景（这是改比例之前就有的行为）。
 ##
 ## 存档：`user://settings.cfg` 的 `[display]` 段（与 `[audio]` / `[keybindings]` 同一个文件）。
@@ -95,7 +96,12 @@ func reset_ratio() -> void:
 	apply()
 
 
-## 把当前比例写给引擎：视口尺寸 + 铺满窗口（不补黑边）
+## 把当前比例写给引擎：视口尺寸 + 窗口尺寸 + 拉伸方式
+##
+## 分三种情况：
+##   1. 窗口化且窗口尺寸改得动 → 窗口跟着比例变，`EXPAND` 铺满，**不留黑边**；
+##   2. 窗口化但改不动（编辑器内嵌运行时窗口归编辑器管）→ `KEEP` 补边，至少让比例看得见；
+##   3. 全屏 / 最大化 → 窗口不能改，`EXPAND` 铺满屏幕（不留黑边）。
 ##
 ## `content_scale_mode` 一起写：`project.godot` 若被改成别的模式，这里仍能生效。
 func apply() -> void:
@@ -103,22 +109,24 @@ func apply() -> void:
 	if window == null:
 		return
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
-	## EXPAND 而不是 KEEP：KEEP 会在窗口比例不符时补黑边，EXPAND 是「铺满、只保证不小于基准」
-	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	window.content_scale_size = get_viewport_size()
-	_fit_window_to_ratio()
+	var resized := _fit_window_to_ratio()
+	var locked := window.mode == Window.MODE_WINDOWED and not resized
+	window.content_scale_aspect = (Window.CONTENT_SCALE_ASPECT_KEEP if locked
+		else Window.CONTENT_SCALE_ASPECT_EXPAND)
 
 
 ## 窗口化时把窗口本身改成所选比例（视口就正好等于比例尺寸，画面铺满、没有黑边）
 ##
-## 全屏 / 最大化 / 拿不到屏幕可用区（headless）时不动窗口：那几种情况交给 `EXPAND` 铺满。
-func _fit_window_to_ratio() -> void:
+## 返回窗口现在是否已经是目标比例：全屏 / 最大化 / 拿不到屏幕可用区（headless）/
+## 编辑器内嵌（赋值被忽略）都返回 false，由 `apply()` 决定是补边还是铺满。
+func _fit_window_to_ratio() -> bool:
 	var window := get_window()
 	if window == null or window.mode != Window.MODE_WINDOWED:
-		return
+		return false
 	var usable := DisplayServer.screen_get_usable_rect(window.current_screen)
 	if usable.size.x <= 0 or usable.size.y <= 0:
-		return
+		return false
 	var target := get_viewport_size()
 	## 沿用当前窗口高度（默认 600 → 4:3 就是 800x600），再夹进屏幕可用区
 	var max_height := maxi(usable.size.y - SCREEN_MARGIN, MIN_WINDOW_HEIGHT)
@@ -127,9 +135,11 @@ func _fit_window_to_ratio() -> void:
 	if width > usable.size.x:
 		width = usable.size.x
 		height = roundi(float(width) * float(target.y) / float(target.x))
-	if window.size == Vector2i(width, height):
-		return
-	window.size = Vector2i(width, height)
+	var size := Vector2i(width, height)
+	if window.size != size:
+		window.size = size
+	## 编辑器内嵌运行时窗口尺寸由编辑器接管，赋值会被忽略 —— 读回来对不上就是改不动
+	return window.size == size
 #endregion
 
 

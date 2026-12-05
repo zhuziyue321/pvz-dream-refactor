@@ -139,10 +139,11 @@ func _build_pages() -> void:
 func _build_display_page(page: SettingsPage) -> void:
 	page.add_hint(("屏幕比例决定游戏画面（视口）的宽高比。视口高度固定 %d，改比例就是改宽度："
 		+ "4:3 对应原版 800 × 600，16:9 是项目基准的 1066 × 600。\n"
-		+ "窗口化时窗口会跟着改成这个比例（画面铺满、不留黑边）；全屏时铺满屏幕。"
+		+ "窗口化时窗口会跟着改成这个比例（画面铺满、不留黑边）；"
+		+ "全屏或编辑器内嵌运行时窗口尺寸改不动，会补边显示所选比例。"
 		+ "改动立即生效并写入 %s。")
 		% [DisplaySettings.BASE_HEIGHT, DisplaySettings.SAVE_PATH])
-	var section := page.add_section("屏幕比例")
+	var section := page.add_section("画面")
 	var row := SettingsRow.new()
 	row.setup("屏幕比例")
 	_display_option = UiStyle.make_option_button(DisplaySettings.get_options())
@@ -152,6 +153,7 @@ func _build_display_page(page: SettingsPage) -> void:
 	section.add_content(row)
 
 	_display_info = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
+	_display_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	page.add_node(_display_info)
 	_update_display_info()
 
@@ -288,6 +290,8 @@ func _update_layout() -> void:
 	_body.size = panel
 	_tabs.position = Vector2(panel.x - TAB_OVERLAP, 0.0)
 	_tabs.size = Vector2(TAB_WIDTH, panel.y)
+	## 视口尺寸变了，「当前画面」的实际尺寸也要跟着改（全屏 / 编辑器内嵌时会不一致）
+	_update_display_info()
 #endregion
 
 
@@ -310,13 +314,21 @@ func _sync_display_page() -> void:
 	_update_display_info()
 
 
-## 「当前画面：16:9（1066 × 600）」—— 黑边是引擎补的，不在视口尺寸里
+## 「当前画面：16:9（1066 × 600）」；视口实际尺寸与所选比例不符时（全屏 / 编辑器内嵌）补一句
 func _update_display_info() -> void:
 	if _display_info == null:
 		return
-	var view := DisplaySettings.get_viewport_size()
-	_display_info.text = "当前画面：%s（%d × %d）" % [DisplaySettings.get_ratio_label(),
-		view.x, view.y]
+	var target := DisplaySettings.get_viewport_size()
+	var actual := Vector2i(get_viewport().get_visible_rect().size)
+	## 首帧视口还没算出来，别在这一帧就喊「不一致」
+	if actual.x <= 0 or actual.y <= 0:
+		actual = target
+	var text := "当前画面：%s（%d × %d）" % [DisplaySettings.get_ratio_label(),
+		target.x, target.y]
+	if actual != target:
+		text += "　实际视口 %d × %d（全屏或编辑器内嵌时视口随窗口，比例只在窗口化时生效）" % [
+			actual.x, actual.y]
+	_display_info.text = text
 #endregion
 
 
