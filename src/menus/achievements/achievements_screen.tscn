@@ -1,11 +1,12 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://src/menus/achievements/achievements_screen.gd" id="1_root"]
-[ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
-[ext_resource type="Texture2D" path="res://pak/images/selectorscreen_achievements_bg.png" id="3_bg"]
-[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_stone_button.tscn" id="4_stone"]
+[ext_resource type="Texture2D" path="res://pak/images/acheesements_back_highlight.png" id="2_back_hl"]
+[ext_resource type="Texture2D" path="res://pak/images/acheesements_more_rock.png" id="3_rock"]
 
 [node name="AchievementsScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
@@ -13,6 +14,8 @@ grow_vertical = 2
 script = ExtResource("1_root")
 
 [node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
@@ -21,6 +24,9 @@ mouse_filter = 2
 color = Color(0, 0, 0, 1)
 
 [node name="Stage" type="Control" parent="."]
+clip_contents = true
+layout_mode = 1
+anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
@@ -31,43 +37,49 @@ offset_right = 400.0
 offset_bottom = 300.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
 
-[node name="Header" type="TextureRect" parent="Stage"]
+[node name="Wall" type="Control" parent="Stage"]
+layout_mode = 0
 offset_right = 800.0
-offset_bottom = 120.0
-mouse_filter = 2
-texture = ExtResource("3_bg")
-
-[node name="Title" type="Label" parent="Stage"]
-offset_left = 200.0
-offset_top = 34.0
-offset_right = 600.0
-offset_bottom = 82.0
-mouse_filter = 2
-theme_override_colors/font_color = Color(1, 0.941176, 0.4, 1)
-theme_override_colors/font_outline_color = Color(0.1, 0.1, 0.1, 1)
-theme_override_constants/outline_size = 4
-theme_override_fonts/font = ExtResource("2_font")
-theme_override_font_sizes/font_size = 32
-text = "成 就"
-horizontal_alignment = 1
-vertical_alignment = 1
-
-[node name="View" type="Control" parent="Stage"]
-clip_contents = true
-offset_top = 120.0
-offset_right = 800.0
-offset_bottom = 600.0
+offset_bottom = 16150.0
 mouse_filter = 2
 
-[node name="Content" type="Control" parent="Stage/View"]
-offset_right = 800.0
-offset_bottom = 520.0
+[node name="BackHighlight" type="TextureRect" parent="Stage/Wall"]
+visible = false
+layout_mode = 0
+offset_left = 128.0
+offset_top = 55.0
+offset_right = 221.0
+offset_bottom = 94.0
 mouse_filter = 2
+texture = ExtResource("2_back_hl")
 
-[node name="BackButton" parent="Stage" instance=ExtResource("4_stone")]
-offset_left = 20.0
-offset_top = 548.0
-offset_right = 156.0
-offset_bottom = 588.0
-label_text = "主菜单"
+[node name="BackButton" type="TextureButton" parent="Stage/Wall"]
+layout_mode = 0
+offset_left = 120.0
+offset_top = 35.0
+offset_right = 250.0
+offset_bottom = 115.0
+focus_mode = 0
+mouse_default_cursor_shape = 2
+flat = true
+
+[node name="MoreRock" type="TextureRect" parent="Stage"]
+layout_mode = 0
+offset_left = 700.0
+offset_top = 450.0
+offset_right = 792.0
+offset_bottom = 570.0
+mouse_filter = 2
+texture = ExtResource("3_rock")
+
+[node name="MoreButton" type="TextureButton" parent="Stage"]
+layout_mode = 0
+offset_left = 700.0
+offset_top = 450.0
+offset_right = 792.0
+offset_bottom = 570.0
+focus_mode = 0
+mouse_default_cursor_shape = 2
+ignore_texture_size = true

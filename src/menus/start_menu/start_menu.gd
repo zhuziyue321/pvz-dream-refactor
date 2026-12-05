@@ -25,7 +25,7 @@ extends Control
 ##   · 选项     → 场景内模态面板（`options_dialog.tscn`）
 ##   · 帮助     → 僵尸笔记页（`help_screen.tscn`）
 ##   · 花园 / 图鉴 / 商店 → 各自的框架场景（棋盘 / 图鉴 / 商品数据都没移植）
-##   · 成就墙：原版只有 `_HAS_ACHIEVEMENTS` 版本才有入口，主菜单里没这一格，所以不连
+##   · 成就墙 → 左树底部基座（原版 `_HAS_ACHIEVEMENTS` 版本的 `mAchievementsButton`）
 
 #region 常量
 ## 三块背景滑入后的最终位置（原版 reanim 的末帧）
