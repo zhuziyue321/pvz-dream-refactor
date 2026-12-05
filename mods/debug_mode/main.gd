@@ -5,7 +5,7 @@ extends ModBase
 ## 目前只有一个「创造模式」：打开后当前用户档的所有解锁判断一律放行
 ## （三个模式 / 图鉴 / 商店 / 花园 / 选关奖杯锁 / 成就墙），用来跳进度测内容。
 ##
-## 状态落在用户档里（`PlayerProfile.creator_mode` → `user://users.json`），所以：
+## 状态落在个人档里（`PlayerProfile.creator_mode` → `user://users/<id>/profile.json`），所以：
 ##   · 关掉开关就回到真实进度，不动 `level / 记录 / 成就` 这些存档字段；
 ##   · 每个用户各开各的；没有当前用户时无处保存，勾选框会弹回原位。
 ##

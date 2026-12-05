@@ -5,7 +5,7 @@ extends RefCounted
 ## 分工：
 ##   · **这一关怎么打**（场景 / 波数 / 首波 / 特殊规则）在关卡脚本里，见 `BattleLevel` 与
 ##     `src/core/battle/levels/adventure_XX_YY.gd`；本类只负责「该打第几关」；
-##   · `PlayerProfile`（`user://users.json`）：下一关 / 金币 / 周目 / 模式解锁的权威；
+##   · `PlayerProfile`（`user://users/<id>/profile.json`）：下一关 / 金币 / 周目 / 模式解锁的权威；
 ##   · `AdventureSave`（`user://users/<id>/adventure.json`）：每关通关记录 / 奖励 / 续玩快照。
 ##
 ## 关卡序号口径照原版：1 = 1-1，50 = 5-10。

@@ -3,12 +3,15 @@ class_name UserManagerClass
 ## 用户系统（autoload: UserManager）
 ##
 ## 精简移植自原版 `Lawn/System/ProfileMgr.cpp` + `PlayerInfo.cpp`：
-## 管理「用户列表 + 当前用户 + 每个用户的基础档」，并落盘到 `user://users.json`。
+## 管理「用户索引 + 当前用户 + 每个用户的基础档」：
+##   · 索引 `user://users.json`：只留 id / 名字 / next_id / current（建删改查列表用）；
+##   · 个人档 `user://users/<id>/profile.json`：完整 `PlayerProfile`（进度 / 金币 / 解锁…）；
+##   · 同目录下还有 `adventure.json`（`AdventureSave` 的明细）。
+## 旧版 v1 的 users.json 把整份档写在索引里，启动时自动拆到个人档并重写索引。
 ##
 ## 与原版的差异：
 ##   · 原版把「用户摘要」写 `userdata/users.dat`、每个用户的详细档写 `userdata/user<id>.dat`；
-##     这里只有一个 JSON（字段少，读写一次就够），每个用户在 `user://users/<id>/` 下留目录，
-##     后续关卡存档直接往这个目录里写。
+##     这里索引与个人档都是 JSON，目录固定 `user://users/<id>/`，改名不搬目录。
 ##   · 原版启动时没有用户就弹「NEW USER」创建框（见 LawnApp::FinishCreateUserDialog 的调用链）；
 ##     这里不在 autoload 里静默造默认档，由主菜单判断 `get_current_profile() == null` 后
 ##     打开创建面板 —— 和原版「没有档案就先建一个」的流程一致。
@@ -17,7 +20,7 @@ class_name UserManagerClass
 ##
 ## 业务侧只认这里：取当前档 `get_current_profile()`，切用户 `switch_user()`，
 ## 加 / 改名 / 删 `add_user()` / `rename_user()` / `delete_user()`。
-## 改完档里的数值后调 `save_users()` 落盘（后续关卡结算会这么用）。
+## 改完档里的数值后调 `save_users()` 落盘（索引 + 每份个人档一起写）。
 
 ## 用户列表或当前用户发生变化（列表重建用）
 signal users_changed
@@ -25,9 +28,13 @@ signal users_changed
 signal current_user_changed(user_name: String)
 
 const USERS_PATH := "user://users.json"
-## 文件格式版本：读到更高版本时拒绝覆盖（避免旧程序写坏新档）
-const USERS_VERSION := 1
-## 每个用户一个目录：后续关卡存档 / 配置放这里
+## 索引版本：v1 = 整份档写在 users.json（读时迁移）；v2 = 索引只留摘要
+const USERS_VERSION := 2
+## 个人档版本：读到更高版本时该文件进入只读（避免旧程序写坏新档）
+const PROFILE_VERSION := 1
+## 个人档文件名（放在 user://users/<id>/ 下）
+const PROFILE_FILE_NAME := "profile.json"
+## 每个用户一个目录：个人档与后续关卡存档 / 配置放这里
 const USERS_DIR := "user://users"
 ## 与 UserDialog 的口径一致：最多 8 个用户（原版列表里 mNumUsers < 8 才显示「建立新用户」）
 const MAX_USERS := 8
@@ -41,8 +48,10 @@ var _profiles: Array[PlayerProfile] = []
 var _current_name := ""
 ## 下一个用户 id（用户目录名用；用户改名不影响目录）
 var _next_id := 1
-## 读到更高版本时进入只读，禁止 `save_users()` 覆盖别人的新档
+## 索引版本过高时进入只读，禁止覆盖别人的新档
 var _read_only := false
+## 个人档版本过高 / 损坏的 id：这些档不写回（索引仍可写）
+var _read_only_profile_ids: Dictionary = {}
 
 
 func _ready() -> void:
@@ -196,6 +205,7 @@ func delete_user(user_name: String) -> String:
 	var deleted_name := profile.name
 	var was_current := deleted_name == _current_name
 	_delete_user_dir(profile)
+	_read_only_profile_ids.erase(profile.id)
 	_profiles.remove_at(index)
 	if was_current:
 		_current_name = _profiles[0].name if not _profiles.is_empty() else ""
@@ -233,13 +243,15 @@ func switch_user(user_name: String) -> String:
 
 
 #region 落盘
-## 读 `user://users.json`。文件不存在 / 损坏 / 版本过高都按「没有用户」处理，
-## 不静默覆盖：版本过高时直接拒绝，避免旧程序写坏新档。
+## 读 `user://users.json`：索引只给 id / 名字，完整档从各自的 `profile.json` 读。
+## 旧版 v1（整份档在索引里）启动时拆到个人档并重写成 v2 索引；
+## 文件不存在 / 损坏 / 版本过高都按「没有用户」处理，不静默覆盖。
 func load_users() -> void:
 	_profiles.clear()
 	_current_name = ""
 	_next_id = 1
 	_read_only = false
+	_read_only_profile_ids.clear()
 
 	if not FileAccess.file_exists(USERS_PATH):
 		return
@@ -268,49 +280,80 @@ func load_users() -> void:
 		Log.error("用户系统：%s 版本 %d 高于本程序支持的 %d，进入只读模式（拒绝覆盖）"
 			% [USERS_PATH, version, USERS_VERSION])
 		return
+	var legacy := version < USERS_VERSION
+	if legacy:
+		Log.info("用户系统：%s 是旧版（v%d），启动时拆分到各用户目录" % [USERS_PATH, version])
 
 	var saved_next_id := maxi(int(data.get("next_id", 1)), 1)
 	var max_id := 0
+	var used_ids: Dictionary = {}
 	var saved_users: Variant = data.get("users", [])
 	if saved_users is Array:
 		for entry: Variant in saved_users:
 			if not (entry is Dictionary):
 				continue
-			var profile := PlayerProfile.from_dict(entry as Dictionary)
-			if profile.name.is_empty():
+			var entry_dict: Dictionary = entry as Dictionary
+			var indexed := PlayerProfile.new()
+			if legacy:
+				## 旧档整份字段都在索引里，先拿它当个人档的初值
+				indexed = PlayerProfile.from_dict(entry_dict)
+			else:
+				indexed.id = maxi(int(entry_dict.get("id", 0)), 0)
+				indexed.name = str(entry_dict.get("name", ""))
+			if indexed.name.is_empty():
 				Log.warn("用户系统：%s 里有一条空用户名，已跳过" % USERS_PATH)
 				continue
-			if _find_index(profile.name) >= 0:
-				Log.warn("用户系统：用户名「%s」重复，已跳过" % profile.name)
+			if _find_index(indexed.name) >= 0:
+				Log.warn("用户系统：用户名「%s」重复，已跳过" % indexed.name)
 				continue
-			if profile.id <= 0:
-				profile.id = saved_next_id
+			if indexed.id <= 0:
+				indexed.id = saved_next_id
+			if used_ids.has(indexed.id):
+				var reassigned := maxi(saved_next_id, max_id + 1)
+				Log.warn("用户系统：用户「%s」的 id %d 重复，改用 %d"
+					% [indexed.name, indexed.id, reassigned])
+				indexed.id = reassigned
+			used_ids[indexed.id] = true
+			_ensure_user_dir(indexed)
+
+			var profile := indexed
+			if legacy and not FileAccess.file_exists(_profile_path(indexed)):
+				## 迁移：整份旧档写进个人档；已有个人档时以它为准（上次迁移中断过）
+				if _write_profile(indexed):
+					Log.info("用户系统：迁移用户「%s」→ %s" % [indexed.name, _profile_path(indexed)])
+			else:
+				profile = _load_profile(indexed)
 			_profiles.append(profile)
-			max_id = maxi(max_id, profile.id)
+			max_id = maxi(max_id, indexed.id)
 	_next_id = maxi(saved_next_id, max_id + 1)
 
 	var saved_current := str(data.get("current", ""))
 	var current_index := _find_index(saved_current)
+	var needs_rewrite := legacy
 	if current_index >= 0:
 		_current_name = _profiles[current_index].name
 	elif not _profiles.is_empty():
 		_current_name = _profiles[0].name
 		Log.warn("用户系统：当前用户「%s」不存在，改用「%s」" % [saved_current, _current_name])
-		save_users()
+		needs_rewrite = true
 	else:
 		_current_name = ""
 	Log.info("用户系统：已加载 %d 个用户（当前：%s）"
 		% [_profiles.size(), _current_name if not _current_name.is_empty() else "无"])
+	if needs_rewrite:
+		save_users()
 
 
-## 把用户列表与当前用户写回 `user://users.json`
+## 把每份个人档与用户索引写回磁盘：先写个人档，避免索引指向还没有内容的目录。
 func save_users() -> void:
 	if _read_only:
 		Log.error("用户系统：存档版本高于本程序，处于只读模式，跳过写入 %s" % USERS_PATH)
 		return
+	for profile: PlayerProfile in _profiles:
+		_write_profile(profile)
 	var users: Array[Dictionary] = []
 	for profile: PlayerProfile in _profiles:
-		users.append(profile.to_dict())
+		users.append({"id": profile.id, "name": profile.name})
 	var data := {
 		"version": USERS_VERSION,
 		"current": _current_name,
@@ -323,6 +366,62 @@ func save_users() -> void:
 		return
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()
+
+
+## 读 `user://users/<id>/profile.json`；缺文件 / 损坏 / 版本过高时退回索引里的初值，
+## 损坏与高版本的文件标记为只读，不让 `save_users()` 覆盖它。
+func _load_profile(indexed: PlayerProfile) -> PlayerProfile:
+	var path := _profile_path(indexed)
+	if not FileAccess.file_exists(path):
+		Log.warn("用户系统：个人档 %s 不存在，按索引重建（进度走默认值）" % path)
+		return indexed
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		Log.error("用户系统：读不到个人档 %s（错误码 %d），该文件只读"
+			% [path, FileAccess.get_open_error()])
+		_read_only_profile_ids[indexed.id] = true
+		return indexed
+	var text := file.get_as_text()
+	file.close()
+	var json := JSON.new()
+	if json.parse(text) != OK:
+		Log.error("用户系统：个人档 %s 解析失败（第 %d 行：%s），该文件只读"
+			% [path, json.get_error_line(), json.get_error_message()])
+		_read_only_profile_ids[indexed.id] = true
+		return indexed
+	if not (json.data is Dictionary):
+		Log.error("用户系统：个人档 %s 根节点不是对象，该文件只读" % path)
+		_read_only_profile_ids[indexed.id] = true
+		return indexed
+	var data: Dictionary = json.data
+	var version := int(data.get("version", 0))
+	if version > PROFILE_VERSION:
+		_read_only_profile_ids[indexed.id] = true
+		Log.error("用户系统：个人档 %s 版本 %d 高于本程序支持的 %d，该文件只读"
+			% [path, version, PROFILE_VERSION])
+		return indexed
+	var profile := PlayerProfile.from_dict(data)
+	## 名字 / id 的权威在索引：改名不会漏写个人档，手改个人档也不会造成索引重名
+	profile.id = indexed.id
+	profile.name = indexed.name
+	return profile
+
+
+## 写一份个人档；只读档跳过，避免高版本 / 损坏的文件被旧程序覆盖。
+func _write_profile(profile: PlayerProfile) -> bool:
+	if _read_only_profile_ids.has(profile.id):
+		return false
+	var path := _profile_path(profile)
+	_ensure_user_dir(profile)
+	var data := {"version": PROFILE_VERSION}
+	data.merge(profile.to_dict())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		Log.error("用户系统：写不了个人档 %s（错误码 %d）" % [path, FileAccess.get_open_error()])
+		return false
+	file.store_string(JSON.stringify(data, "\t"))
+	file.close()
+	return true
 #endregion
 
 
@@ -336,6 +435,11 @@ func _find_index(user_name: String) -> int:
 		if _profiles[i].name.to_lower() == key:
 			return i
 	return -1
+
+
+## 个人档完整路径：`<dir>/profile.json`
+func _profile_path(profile: PlayerProfile) -> String:
+	return get_user_dir(profile).path_join(PROFILE_FILE_NAME)
 
 
 ## 新建用户时建存档目录（`user://users/<id>/`），后续存档直接往里写

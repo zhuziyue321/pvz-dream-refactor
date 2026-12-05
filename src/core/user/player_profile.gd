@@ -36,7 +36,7 @@ var has_unlocked_survival_mode := false
 var challenge_records: Dictionary = {}
 ## 「刚解锁了新关卡」标记（原版 `mHasNewMiniGame / mHasNewScaryPotter / mHasNewIZombie / mHasNewSurvival`）：
 ## 关卡首次通关时置位，选关界面进页读一次、清掉，用来播「锁头抖动 → 开锁」动画。
-## 关卡结算还没移植，现阶段只能手改 `users.json` 验证。
+## 关卡结算还没接这段，现阶段只能手改个人档 `users/<id>/profile.json` 验证。
 var has_new_minigame := false
 var has_new_scary_potter := false
 var has_new_izombie := false
