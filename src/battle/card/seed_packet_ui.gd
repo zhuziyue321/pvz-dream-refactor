@@ -14,6 +14,8 @@ extends Control
 ##     基线 64，字框 54~66；本场景 `CostLabel` 顶对齐 + 13 号字（ascent 12）→ `offset_top = 52`）；
 ##   · 冷却遮罩：原版把卡面顶部 `round(68 * 剩余比例) + 2` 高重画成 colorize(64) 的暗版，
 ##     等价于盖一层 75% 黑（色彩 ×0.25），卡面和底板一起变暗；
+##   · 拿在手上：原版 `SeedPacket::MouseDown` 成功那拍 `Deactivate()`（`mActive = false`、
+##     `mRefreshTime = 0`），`Draw()` 算出 `aPercentDark = 1.0` → 整卡都是那层暗版（黑 75%）；
 ##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
 ##   · 选卡界面里「已被选走」的格子：留一张整卡压暗的暗版卡（原版 grayness 55，见 `set_ghost_mode()`）。
 ##
@@ -157,11 +159,16 @@ func _make_packet_texture(style: int) -> Texture2D:
 	return atlas
 
 
-## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿起高亮
+## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗
 func refresh(packet: SeedPacketState, sun: int, selected: bool) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
+	## 拿在手上 = 原版 `SeedPacket::MouseDown` 成功那拍调了 `Deactivate()`：
+	## `mActive = false` 且 `mRefreshTime = 0`，`Draw()` 里 `aPercentDark = 1.0` → 整卡压暗，
+	## 直到种下（`WasPlanted()`）或放下（`Activate()`）才恢复成正常卡面。
+	if selected:
+		dark_ratio = 1.0
 	var cooling := dark_ratio > 0.0
 	if cooling:
 		_cooldown_mask.visible = true
@@ -175,13 +182,6 @@ func refresh(packet: SeedPacketState, sun: int, selected: bool) -> void:
 	## 原版冷却中价格数字也按 128 压暗（`else if (aPercentDark > 0)` 那一支）；
 	## 阳光不足时整卡已经压暗过，别叠第二次
 	_cost_label.modulate = DISABLED_TINT if (cooling and affordable) else Color.WHITE
-	var usable := not cooling and affordable
-	if selected and usable:
-		self_modulate = Color(1.2, 1.2, 1.1, 1.0)
-		z_index = 1
-	else:
-		self_modulate = Color.WHITE
-		z_index = 0
 
 
 ## 卡面动画的根（测试 / 探针用）

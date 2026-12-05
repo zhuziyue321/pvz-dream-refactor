@@ -11,6 +11,12 @@ extends Control
 ##
 ## 本控件**只管表现与点击**：状态都在 `SeedBank` 里，点卡交给 `select()`，
 ## 拿起的结果通过信号告诉战斗场景（种植还没接，见 `docs/模块/卡槽.md`）。
+##
+## 点卡反馈照原版 `SeedPacket::MouseDown` / `Board::TakeSunMoney`：
+##   · 拿起成功 → `SOUND_SEEDLIFT`；点不动 → `SOUND_BUZZER`，不出文字；
+##   · 点不动的原因如果是**阳光不足** → 阳光数红闪 70 tick（`% 20 < 10` 那几拍画 `Color(255,0,0)`）；
+##   · 再点一次同一张（放下）→ `FOLEY_DROP`（= `SOUND_TAP2`）；
+##   · 原版没有卡面抖动，冷却只压顶部遮罩、不可用只压整卡，见 `SeedPacketWidget`。
 
 ## 拿起一张卡（index, card）
 signal packet_selected(index: int, card: CardDef)
@@ -27,11 +33,33 @@ const BANK_TEXTURE := "res://pak/images/SeedBank.png"
 const RIGHT_EDGE_WIDTH := 12.0
 ## 卡片场景（`AssetRegistry.instantiate`）
 const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
+## 拿起卡的音效（原版 `SeedPacket::MouseDown` 成功时 `PlaySample(SOUND_SEEDLIFT)`）
+const SEEDLIFT_SOUND := "res://pak/sounds/seedlift.ogg"
+## 点不动的蜂鸣（原版冷却中 / 阳光不足 / 种植条件不满足都 `PlaySample(SOUND_BUZZER)`）
+const BUZZER_SOUND := "res://pak/sounds/buzzer.ogg"
+## 放下手里的卡（原版 `PlayFoley(FOLEY_DROP)`；`TodFoley.cpp` 把它映射到 `SOUND_TAP2` = tap2.ogg）
+const DROP_SOUND := "res://pak/sounds/tap2.ogg"
+## 阳光不足时原版把 `Board::mOutOfMoneyCounter` 置 70 tick，让阳光数红闪
+const OUT_OF_MONEY_TICKS := 70
+## 红闪节拍：`mOutOfMoneyCounter % 20 < 10` 画红，其余画黑
+const OUT_OF_MONEY_BLINK_PERIOD := 20
+const OUT_OF_MONEY_BLINK_RED := 10
+## 原版逻辑 tick = 1/100 秒（与 `SeedPacketState` 的冷却口径同一套）
+const TICKS_PER_SECOND := 100.0
+## 阳光数颜色：平时黑（原版 `Color(0,0,0)`）/ 不足时红（原版 `Color(255,0,0)`）
+const SUN_NORMAL_COLOR := Color(0.0, 0.0, 0.0, 1.0)
+const SUN_ALERT_COLOR := Color(1.0, 0.0, 0.0, 1.0)
 
 ## 本栏显示的逻辑状态
 var bank: SeedBank = null
 ## 已建好的卡片控件（下标 = 卡槽下标）
 var _packets: Array[SeedPacketWidget] = []
+## 阳光数红闪还剩几个 tick（`Board::mOutOfMoneyCounter`）
+var _out_of_money_ticks: int = 0
+## 距下一个 tick 的余量（delta 换成 1/100 秒）
+var _tick_accumulator: float = 0.0
+## 阳光数当前是否画红（只在变化时改主题色覆盖）
+var _sun_alert: bool = false
 
 @onready var _background: TextureRect = $Bg
 @onready var _background_extension: TextureRect = $BgExtension
@@ -77,9 +105,10 @@ func set_packets_visible(value: bool) -> void:
 
 
 ## 每帧只刷新显示：冷却由 `BattleManager` 统一推进（卡槽状态只有一个推进口）
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if bank == null:
 		return
+	_advance_out_of_money(delta)
 	_refresh()
 
 
@@ -125,22 +154,69 @@ func _refresh() -> void:
 	var sun_text := str(bank.sun)
 	if _sun_label.text != sun_text:
 		_sun_label.text = sun_text
+	_refresh_sun_alert()
 	for i in _packets.size():
 		if i >= bank.packets.size():
 			break
 		_packets[i].refresh(bank.packets[i], bank.sun, i == bank.selected_index)
 
 
+## 点卡：能够就拿起（`SOUND_SEEDLIFT`），点不动就蜂鸣（`SOUND_BUZZER`），
+## 阳光不足再让阳光数红闪；再点同一张 = 放下（`FOLEY_DROP`）。
+##
+## 判定顺序照原版 `SeedPacket::MouseDown`：先看冷却（`!mActive`），再看钱
+## （`CanTakeSunMoney`，这一支才置 `mOutOfMoneyCounter`），最后才是种植条件。
 func _on_packet_clicked(index: int) -> void:
 	if bank == null:
 		return
 	if not bank.select(index):
+		_play_sfx(BUZZER_SOUND)
+		var packet := bank.packets[index] if index >= 0 and index < bank.packets.size() else null
+		var card := bank.get_card(index)
+		if packet != null and packet.is_ready() and card != null and bank.sun < card.sun_cost:
+			_start_out_of_money_blink()
 		packet_rejected.emit(index, bank.get_reject_reason(index))
 		return
 	if bank.selected_index == index:
+		_play_sfx(SEEDLIFT_SOUND)
 		packet_selected.emit(index, bank.get_card(index))
 	else:
+		_play_sfx(DROP_SOUND)
 		packet_deselected.emit()
+
+
+## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，70 tick 内阳光数按 `% 20 < 10` 红闪
+func _start_out_of_money_blink() -> void:
+	_out_of_money_ticks = OUT_OF_MONEY_TICKS
+	_tick_accumulator = 0.0
+
+
+## 把帧时间换成原版 tick（1/100 秒）倒计时；到 0 时颜色由 `_refresh_sun_alert()` 收回黑色
+func _advance_out_of_money(delta: float) -> void:
+	if _out_of_money_ticks <= 0:
+		return
+	_tick_accumulator += delta * TICKS_PER_SECOND
+	var ticks := int(_tick_accumulator)
+	if ticks <= 0:
+		return
+	_tick_accumulator -= float(ticks)
+	_out_of_money_ticks = maxi(_out_of_money_ticks - ticks, 0)
+
+
+## 阳光数颜色：原版 `mOutOfMoneyCounter > 0 && mOutOfMoneyCounter % 20 < 10` → 红
+func _refresh_sun_alert() -> void:
+	var alert := _out_of_money_ticks > 0 \
+		and _out_of_money_ticks % OUT_OF_MONEY_BLINK_PERIOD < OUT_OF_MONEY_BLINK_RED
+	if alert == _sun_alert:
+		return
+	_sun_alert = alert
+	_sun_label.add_theme_color_override("font_color", SUN_ALERT_COLOR if alert else SUN_NORMAL_COLOR)
+
+
+func _play_sfx(path: String) -> void:
+	var stream := AssetRegistry.get_audio(path)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
 
 
 func _clear_packets() -> void:

@@ -730,7 +730,8 @@ func _on_packet_deselected() -> void:
 
 ## 点了现在不能用的卡：冷却中 / 阳光不足
 ##
-## 原版这里只有音效 + 卡面抖动，不出文字，所以本回调暂时空着（等音效接上再补）。
+## 音效与阳光数红闪由卡槽栏自己出（`SeedBankWidget._on_packet_clicked`：蜂鸣 +
+## 原版 `mOutOfMoneyCounter` 那 70 tick 的红字），原版不出文字，所以这里只转发事件。
 func _on_packet_rejected(index: int, reason: String) -> void:
 	CoreEvents.emit(CoreEvents.CARD_REJECTED, {"index": index, "reason": reason})
 
@@ -785,7 +786,7 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 	var index := int(item.payload)
 	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
-		## 原版不能种时只有音效 + 卡面抖动，不出文字
+		## 原版 `Board::MouseDownWithPlant` 里不能种时出提示字幕（本工程还没接提示条）
 		return false
 	return _manager.place_plant(index, cell.y, cell.x) != null
 
