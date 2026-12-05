@@ -31,13 +31,15 @@ extends Control
 ## 三块背景滑入后的最终位置（原版 reanim 的末帧）
 ##
 ## 左树 / 右墓碑板**贴屏幕左右边缘**（.tscn 里锚左下 / 右下），宽度怎么变都贴边，
-## 所以这里只记滑入终点的 y；中间房子在居中画布 `Stage` 里，坐标按 1066x600
-## （原版 800x600 的中心内容 +133，4:3 裁掉两侧后与原来一致）。
+## 所以这里只记滑入终点的 y；中间的坡地全景在居中画布 `Stage` 里，宽度等于画布宽，
+## 横坐标 0、贴底 y=250（不再是原版 800x600 中心内容的 +133 偏移）。
 const STAGE_W := 1066.0
 const STAGE_H := 600.0
 const BG_RIGHT_HOME_Y := 41.0
 const BG_LEFT_HOME_Y := -80.0
-const BG_CENTER_HOME := Vector2(213.0, 250.0)
+## 中间那张是整幅 1066x350 的山坡全景（`assets/.../SelectorScreen_BG_Center.png`），
+## 宽度正好等于画布宽，所以横坐标从原版 reanim 的 +213 改成 0，贴底放在 y=250。
+const BG_CENTER_HOME := Vector2(0.0, 250.0)
 const WOOD_SIGN_HOME := Vector2(23.0, -8.0)
 ## 「换用户」小木牌在 WoodSign 里的本地坐标（与 .tscn 的偏移一致）
 const CHANGE_USER_HOME := Vector2(2.5, 134.8)
