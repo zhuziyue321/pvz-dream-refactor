@@ -353,12 +353,22 @@ func _style_label(label: Label, font_size: int, color: Color) -> void:
 
 
 #region 解锁 / 奖杯
-## 这一关还差几个奖杯才开（原版 `ChallengeScreen::AccomplishmentsNeeded` / `MoreTrophiesNeeded`）
-##
-## 唯一的「全开」分支是调试页的创造模式（只放行判断，不改记录）。
-## 原版对无尽生存还有一条「已得奖杯 7~9 时门槛压到 1」的补丁（`AccomplishmentsNeeded` 里
-## 连带判断 Last Stand 页），本仓库没有 Last Stand 页，这条不搬（见 `docs/备忘.md`）。
+## 原版 `ChallengeScreen::AccomplishmentsNeeded`：在 `MoreTrophiesNeeded` 之上给
+## 「已通关冒险、生存奖杯 7~9 个」的无尽生存开一个「只差 1 个」的口子。
+## 原版还连带判断 `GetNumTrophies(LAST_STAND) < 5` 与 `!IsTrialStageLocked()`：
+## 本仓库没有 Last Stand 页（恒为 0）与试玩关（恒 false），这两项省掉。
 func _trophies_needed(index: int) -> int:
+	var needed := _more_trophies_needed(index)
+	if _page == ChallengeDefs.PAGE_SURVIVAL and ChallengeDefs.is_endless(index) \
+		and needed <= 3 and _trophy_count() < 10 and _has_finished_adventure():
+		return 1
+	return needed
+
+
+## 原版 `ChallengeScreen::MoreTrophiesNeeded`：真正决定按钮 `mDisabled` 的门槛，
+## 也是悬停提示的开关（`UpdateToolTip` 里同时要求它 > 0）。
+## 唯一的「全开」分支是调试页的创造模式（只放行判断，不改记录）。
+func _more_trophies_needed(index: int) -> int:
 	var profile := UserManager.get_current_profile()
 	if profile == null:
 		return 1
@@ -516,16 +526,18 @@ func _render_card(index: int) -> void:
 				0.0, 1.0)
 			lock.texture = _lock_open_texture
 			lock.self_modulate = Color(1.0, 1.0, 1.0, 1.0 - fade)
+	elif record > 0:
+		## 原版顺序：有记录先判奖杯 / 无尽记录；有记录但没通关又不是无尽关时什么都不画
+		if _is_beaten(index):
+			trophy.visible = true
+		elif ChallengeDefs.is_endless(index):
+			record_label.visible = true
+			if _page == ChallengeDefs.PAGE_SURVIVAL:
+				record_label.text = "最长波数\n记录： %d" % record
+			else:
+				record_label.text = "1轮" if record == 1 else "%d轮" % record
 	elif needed > 0:
 		lock.visible = true
-	elif _is_beaten(index):
-		trophy.visible = true
-	elif record > 0 and ChallengeDefs.is_endless(index):
-		record_label.visible = true
-		if _page == ChallengeDefs.PAGE_SURVIVAL:
-			record_label.text = "最长波数\n记录： %d" % record
-		else:
-			record_label.text = "1轮" if record == 1 else "%d轮" % record
 
 	if index == _hovered_index and needed != 1:
 		_hide_tooltip()
@@ -622,9 +634,8 @@ func _on_card_hover(index: int, entered: bool) -> void:
 		NAME_HOVER_COLOR if entered and not unlocking else NAME_COLOR)
 	if entered:
 		_hovered_index = index
-		## 原版只给「还差 1 个奖杯」的卡片挂提示（`UpdateToolTip` 的 AccomplishmentsNeeded <= 1）
-		if _trophies_needed(index) == 1:
-			_show_tooltip(index)
+		## 原版 `UpdateToolTip`：按钮 disabled（MoreTrophiesNeeded > 0）且 AccomplishmentsNeeded <= 1
+		_show_tooltip(index)
 	else:
 		if _hovered_index == index:
 			_hovered_index = -1
@@ -678,7 +689,7 @@ func _hide_tooltip() -> void:
 
 ## 锁住的「下一关」上原版会显示的提示文案（`ChallengeScreen::UpdateToolTip`）
 func _tooltip_text(index: int) -> String:
-	if _trophies_needed(index) != 1:
+	if _more_trophies_needed(index) <= 0 or _trophies_needed(index) > 1:
 		return ""
 	var finished := _has_finished_adventure()
 	if _page == ChallengeDefs.PAGE_PUZZLE:
