@@ -2,12 +2,18 @@ class_name SeedPacketWidget
 extends Control
 ## 卡槽里的一张卡：种子包底板 + 植物卡面 + 价格 + 冷却遮罩。
 ##
-## 坐标 / 尺寸按原版 `SeedPacket`：50x70，价格中心在 x=32、底部基线 y≈54+ascent；
-## 底板从 `pak/images/seeds.png` 取帧（升级卡 1、普通卡 2，都是 50x70）。
+## 口径照原版 `../stabledecompile-master/Lawn/SeedPacket.cpp` 的 `SeedPacket::Draw` /
+## `DrawSeedPacket()`：
+##   · 底板：普通卡是 `IMAGE_SEEDPACKET_LARGER`（100x140 的 2 倍图，缩一半画），
+##     升级卡是 `seeds.png` 第 1 帧（原版的 `IMAGE_SEEDPACKETUPGRADE_LARGER` 本 pak 没有）；
+##   · 卡面：原版是 `ReanimatorCache` 的**静态缓存图**（`anim_idle`，豌豆系再叠一层
+##     `anim_head_idle` 的首帧），这里把 R2GA 场景播到 idle 第 0 帧后**定格**，不播动画；
+##   · 卡面缩放 / 落点：照原版 `DrawSeedPacket()` 的 switch 表（默认 0.5、偏移 (5,9)）；
+##   · 冷却遮罩：原版把卡面顶部 `round(68 * 剩余比例) + 2` 高重画成 colorize(64) 的暗版，
+##     等价于盖一层 75% 黑（色彩 ×0.25），卡面和底板一起变暗；
+##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗。
 ##
-## 卡面直接实例化植物动画场景（R2GA 产物）并播 idle：原版是静态缓存图，这里会动
-## （原因与后续做法见 `docs/模块/卡槽.md`）。整株缩放 0.5、根落在卡面中下部，
-## 根 `clip_contents = true` 把超出卡面的部分裁掉。
+## 卡面底板 / 卡面植物都在 `clip_contents` 里，超出卡片的部分会被裁掉（原版靠 ClipRect）。
 
 ## 点这张卡（不管能不能用，交给卡槽栏判）
 signal clicked(index: int)
@@ -16,12 +22,59 @@ signal clicked(index: int)
 const CARD_SIZE := Vector2(50.0, 70.0)
 ## 普通 / 升级卡底板图集（9 帧 × 50x70）
 const SEEDS_TEXTURE := "res://pak/images/seeds.png"
-## 原版冷却遮罩覆盖卡面顶部的高度（`68 * percentDark + 2`）
+## 普通卡底板 2 倍图（`IMAGE_SEEDPACKET_LARGER`，100x140，原版按 0.5 缩放画）
+const LARGER_TEXTURE := "res://pak/images/SeedPacket_Larger.png"
+## `CardDef.get_packet_style()` 的取值（= `seeds.png` 的帧号）
+const PACKET_STYLE_UPGRADE := 1
+const PACKET_STYLE_NORMAL := 2
+## 原版冷却遮罩覆盖卡面顶部的高度（`68 * percentDark`，再 +2）
 const MASK_HEIGHT := 68.0
-## 卡面植物缩放 / 落点（原版会按植物改缩放与偏移，这里统一，见文档差异）
-## R2GA 场景的原点在植物左上方，内容向右下展开，所以要往左上挪一截才落在卡中间。
-const THUMBNAIL_SCALE := 0.6
-const THUMBNAIL_POSITION := Vector2(9.0, 26.0)
+## 冷却遮罩：原版是 colorize(64) 的暗版卡面，等价于 75% 黑（保留下层色彩 ×0.25）
+const COOLDOWN_TINT := Color(0.0, 0.0, 0.0, 0.75)
+## 用不起时整卡压暗（原版 `aGrayness = 128`，128/255 ≈ 0.5）
+const DISABLED_TINT := Color(0.5, 0.5, 0.5, 1.0)
+## 卡面植物默认缩放 / 落点（原版 `aScale = 0.5`、`aOffsetX = 5`、`aOffsetY = 8 + 1`）
+const THUMBNAIL_DEFAULT_SCALE := 0.5
+const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
+## 卡面植物的缩放 / 落点表：原版 `DrawSeedPacket()` 的 `switch (aSeedType)`
+##
+## 键 = 植物 id 去掉命名空间（`pvz:tall_nut` → `tall_nut`）；值 = [缩放, 像素偏移]。
+## 偏移已经是原版 `aOffsetY + 1` 之后的值，坐标原点 = 植物动画的 (0,0)（R2GA 场景根）。
+## 表里没有的植物按默认值（0.5 / (5,9)）——原版同样只有这些特例。
+const THUMBNAIL_TABLE := {
+	&"tall_nut": [0.3, Vector2(12.0, 23.0)],
+	&"coffee_bean": [0.55, Vector2(0.0, 10.0)],
+	&"cob_cannon": [0.26, Vector2(6.5, 24.0)],
+	&"cactus": [0.5, Vector2(9.0, 14.0)],
+	&"potato_mine": [0.4, Vector2(8.0, 13.0)],
+	&"magnet_shroom": [0.5, Vector2(5.0, 13.0)],
+	&"pumpkin": [0.4, Vector2(8.0, 13.0)],
+	&"chomper": [0.4, Vector2(8.0, 13.0)],
+	&"hypno_shroom": [0.4, Vector2(8.0, 13.0)],
+	&"spike_rock": [0.4, Vector2(8.0, 13.0)],
+	&"fume_shroom": [0.4, Vector2(8.0, 13.0)],
+	&"doom_shroom": [0.4, Vector2(8.0, 13.0)],
+	&"squash": [0.4, Vector2(8.0, 13.0)],
+	&"spikeweed": [0.4, Vector2(8.0, 13.0)],
+	&"plantern": [0.4, Vector2(8.0, 13.0)],
+	&"torchwood": [0.4, Vector2(8.0, 13.0)],
+	&"tangle_kelp": [0.4, Vector2(8.0, 13.0)],
+	&"twin_sunflower": [0.45, Vector2(7.0, 15.0)],
+	&"gloom_shroom": [0.45, Vector2(7.0, 15.0)],
+	&"cattail": [0.45, Vector2(8.0, 14.0)],
+	&"umbrella_leaf": [0.5, Vector2(5.0, 11.0)],
+	&"kernel_pult": [0.4, Vector2(13.0, 15.0)],
+	&"cabbage_pult": [0.4, Vector2(15.0, 15.0)],
+	&"melon_pult": [0.35, Vector2(18.0, 20.0)],
+	&"winter_melon": [0.35, Vector2(18.0, 20.0)],
+	&"grave_buster": [0.4, Vector2(10.0, 16.0)],
+	&"split_pea": [0.45, Vector2(12.0, 13.0)],
+	&"blover": [0.4, Vector2(8.0, 18.0)],
+	&"starfruit": [0.5, Vector2(6.0, 9.0)],
+	&"threepeater": [0.5, Vector2(5.0, 11.0)],
+	&"gatling_pea": [0.5, Vector2(2.0, 9.0)],
+	&"imitater": [0.5, Vector2(5.0, 11.0)],
+}
 
 ## 卡槽下标（`SeedBank.packets` 的下标）
 var index: int = -1
@@ -37,7 +90,7 @@ var _animator: PlantAnimator = null
 @onready var _button: Button = $Button
 
 
-## 装配一张卡：底板帧、价格、卡面动画
+## 装配一张卡：底板帧、价格、卡面
 func setup(packet_index: int, def: CardDef) -> bool:
 	index = packet_index
 	card = def
@@ -50,13 +103,19 @@ func setup(packet_index: int, def: CardDef) -> bool:
 	return true
 
 
-## 底板帧：`seeds.png` 是 9 帧横排图集，`TextureRect` 不支持区域，套 `AtlasTexture`
+## 底板贴图：普通卡返回 2 倍图（`TextureRect` 会把它拉到 50x70，等于原版 0.5 缩放）；
+## 升级卡的 2 倍图本 pak 没有，退回 `seeds.png` 第 1 帧（同样是 50x70）
 func _make_packet_texture(style: int) -> Texture2D:
-	var atlas_source := AssetRegistry.get_texture(SEEDS_TEXTURE)
-	if atlas_source == null:
+	if style == PACKET_STYLE_NORMAL:
+		var larger := AssetRegistry.get_texture(LARGER_TEXTURE)
+		if larger != null:
+			return larger
+	var source := AssetRegistry.get_texture(SEEDS_TEXTURE)
+	if source == null:
 		return null
+	## `seeds.png` 是 9 帧横排图集，`TextureRect` 不支持区域，套 `AtlasTexture`
 	var atlas := AtlasTexture.new()
-	atlas.atlas = atlas_source
+	atlas.atlas = source
 	atlas.region = Rect2(style * CARD_SIZE.x, 0.0, CARD_SIZE.x, CARD_SIZE.y)
 	return atlas
 
@@ -66,13 +125,20 @@ func refresh(packet: SeedPacketState, sun: int, selected: bool) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
-	if dark_ratio > 0.001:
+	var cooling := dark_ratio > 0.0
+	if cooling:
 		_cooldown_mask.visible = true
-		_cooldown_mask.size = Vector2(CARD_SIZE.x, MASK_HEIGHT * dark_ratio + 2.0)
+		## 原版 `int aDarknessHeight = FloatRoundToInt(68.0f * thePercentDark) + 2`
+		_cooldown_mask.size = Vector2(CARD_SIZE.x, float(roundi(MASK_HEIGHT * dark_ratio)) + 2.0)
 	else:
 		_cooldown_mask.visible = false
-	var usable := packet.is_ready() and sun >= card.sun_cost
-	modulate = Color.WHITE if usable else Color(0.55, 0.55, 0.55, 1.0)
+	var affordable := sun >= card.sun_cost
+	## 原版只有「阳光不够」才整卡 grayness 128；冷却只压顶部那一条，不动整卡
+	modulate = Color.WHITE if affordable else DISABLED_TINT
+	## 原版冷却中价格数字也按 128 压暗（`else if (aPercentDark > 0)` 那一支）；
+	## 阳光不足时整卡已经压暗过，别叠第二次
+	_cost_label.modulate = DISABLED_TINT if (cooling and affordable) else Color.WHITE
+	var usable := not cooling and affordable
 	if selected and usable:
 		self_modulate = Color(1.2, 1.2, 1.1, 1.0)
 		z_index = 1
@@ -86,17 +152,30 @@ func get_thumbnail() -> PlantAnimator:
 	return _animator
 
 
+## 卡面缩放 / 落点：原版按植物查表（返回值只读：`[缩放, 像素偏移]`）
+static func get_thumbnail_transform(plant_id: StringName) -> Array:
+	var local := StringName(String(plant_id).get_slice(":", 1))
+	if THUMBNAIL_TABLE.has(local):
+		return THUMBNAIL_TABLE[local]
+	return [THUMBNAIL_DEFAULT_SCALE, THUMBNAIL_DEFAULT_OFFSET]
+
+
 func _spawn_thumbnail(def: CardDef) -> void:
 	if def.source_scene.is_empty() or def.plant_id == &"":
 		return
 	_animator = PlantRegistry.create_animator(ModLoader.registries, def.plant_id)
 	if _animator == null:
 		return
+	var transform := get_thumbnail_transform(def.plant_id)
+	var thumbnail_scale := float(transform[0])
+	var thumbnail_offset: Vector2 = transform[1]
 	_animator.name = "Thumbnail"
-	_animator.scale = Vector2(THUMBNAIL_SCALE, THUMBNAIL_SCALE)
-	_animator.position = THUMBNAIL_POSITION
+	_animator.scale = Vector2(thumbnail_scale, thumbnail_scale)
+	_animator.position = thumbnail_offset
 	_plant_layer.add_child(_animator)
-	_animator.play_idle()
+	## 原版卡面是静态缓存图：播到 idle 首帧后定格（`anim_idle` 只画茎叶，
+	## 豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）
+	_animator.play_static(def.thumbnail_animation)
 
 
 func _on_button_pressed() -> void:

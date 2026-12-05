@@ -30,13 +30,13 @@ layout_mode = 0
 offset_right = 50.0
 offset_bottom = 70.0
 mouse_filter = 2
-color = Color(0.1, 0.1, 0.1, 0.55)
+color = Color(0, 0, 0, 0.75)
 
 [node name="CostLabel" type="Label" parent="."]
 layout_mode = 0
 offset_left = 0.0
 offset_top = 46.0
-offset_right = 36.0
+offset_right = 32.0
 offset_bottom = 68.0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0, 0, 0, 1)

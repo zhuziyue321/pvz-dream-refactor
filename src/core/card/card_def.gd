@@ -79,7 +79,10 @@ func get_initial_cooldown() -> float:
 	return 0.0
 
 
-## 卡面背景帧号（`pak/images/seeds.png` 的 9 帧）：升级卡是第 1 帧，普通卡第 2 帧
+## 卡面底板样式：升级卡 1、普通卡 2（= `pak/images/seeds.png` 的帧号）
+##
+## 普通卡在 `SeedPacketWidget` 里会先试 2 倍图 `SeedPacket_Larger.png`（原版
+## `IMAGE_SEEDPACKET_LARGER` 缩一半画），本 pak 没有升级卡的 2 倍图，仍用第 1 帧。
 func get_packet_style() -> int:
 	return 1 if is_upgrade() else 2
 

@@ -105,6 +105,22 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 	return false
 
 
+## 播到第 0 帧后定格：卡面这类只要**静态姿势**的地方用
+##
+## 原版种子包卡面不是「播动画」，而是 `ReanimatorCache` 预先离屏画好的静态缓存图
+## （`anim_idle` 首帧，豌豆系再叠 `anim_head_idle`）。这里让播放器停在首帧，
+## 效果与那张缓存图一致，同时保留 R2GA 场景的全部姿势数据（不用另存一套图）。
+func play_static(anim_name: StringName) -> bool:
+	if not play(anim_name, false):
+		return false
+	for player: AnimationPlayer in _players:
+		if player.current_animation != anim_name:
+			continue
+		player.seek(0.0, true)
+		player.pause()
+	return true
+
+
 ## 按角色播放；角色 → 动画名由子类的 `_resolve_role()` 决定
 func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 	var anim_name := _resolve_role(role)
