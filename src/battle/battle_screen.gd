@@ -348,9 +348,11 @@ func _create_manager() -> bool:
 	_manager.battle_started.connect(_on_battle_started)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
-	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准
+	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
+	## 正常进关落在原版过场起点（底图最左侧的房子）再右移看僵尸；续玩快照跳过整段过场，
+	## 直接停在归位点，免得整局都歪在房子那一侧（原版 `CutScene::CancelIntro()`）
 	if _camera != null:
-		_camera.bind(_map)
+		_camera.bind(_map, has_resume_snapshot())
 	return true
 
 
@@ -1035,7 +1037,7 @@ func play_ready_set_plant() -> void:
 	await get_tree().create_timer(0.4).timeout
 
 
-## 相机归位：先 2 秒移回初始左上角，镜头停稳后再收掉预览僵尸；已在原点就直接返回
+## 相机归位：先 2 秒移回归位点（棋盘居中），镜头停稳后再收掉预览僵尸；已在归位点就直接返回
 ##
 ## 顺序照原版 `CutScene::Update()`：`RemoveCutsceneZombies()` 排在整段过场结束
 ## （`TimePanLeftEnd` 之后的草皮 / 推车 / 准备演出都播完）才调，镜头左移期间预览僵尸一直站在
