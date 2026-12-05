@@ -19,6 +19,9 @@ const ROLE_WALK := &"walk"
 const ROLE_EAT := &"eat"
 const ROLE_DIE := &"die"
 const ROLE_RISE := &"rise"
+## 撑杆跳：起跳前跑（`run`）、腾空（`jump`）；落地后回到 `walk`
+const ROLE_RUN := &"run"
+const ROLE_JUMP := &"jump"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -40,6 +43,8 @@ const ANIM_ALIASES := {
 	&"die": [&"death", &"die", &"death2", &"superlongdeath"],
 	&"rise": [&"rise", &"rise2"],
 	&"dance": [&"dance", &"moonwalk"],
+	&"run": [&"run", &"walk"],
+	&"jump": [&"jump", &"walk"],
 }
 
 ## 带命名空间的僵尸 id（`pvz:normal`）
@@ -65,7 +70,24 @@ var body_health: int = 0
 ## 走路速度下界 / 上界（原版 `mVelX`，px/tick；出场时在这个区间里随机抽）
 var walk_speed_min: float = DEFAULT_WALK_SPEED_MIN
 var walk_speed_max: float = DEFAULT_WALK_SPEED_MAX
-## 额外标记：`is_boss` / `is_aquatic` / `is_flying`
+## 走路动画每帧占几个逻辑 tick（原版 `mAnimTicksPerFrame`）
+##
+## 0 = 原版 `PickRandomSpeed()` 的默认分支：速度 < 0.3 走 12，否则 15。
+## 定速类型（旗帜 0.45 / 撑杆跳 0.66~0.68 / 橄榄球 …）原版不进那个分支、仍是 12；
+## 撑杆跳在 `ZombieInitialize()` 里单独改成 6，所以这里按类型覆盖。
+var ticks_per_frame: int = 0
+## 头盔血量上限（原版 `mHelmHealth`；0 = 没有头盔：路障 370 / 铁桶 1100）
+var helmet_health: int = 0
+## 头盔种类（`cone` / `bucket`）：决定藏哪个部件、掉落粒子和破损贴图
+var helmet_kind: StringName = &""
+## 护盾血量上限（原版 `mShieldHealth`；0 = 没有护盾：铁网门 1100）
+var shield_health: int = 0
+## 护盾种类（`door` / `newspaper` / `ladder`）：同上
+var shield_kind: StringName = &""
+## 撑杆跳起跳判定框（原版 `mZombieAttackRect = Rect(-29, 0, 70, 115)`）；
+## `Vector2.ZERO` 尺寸 = 不是撑杆跳，按普通攻击框
+var vault_rect: Rect2 = Rect2()
+## 额外标记：`is_boss` / `is_aquatic` / `is_flying` / `is_pole_vaulter` / `has_flag_pole`
 var flags: Dictionary = {}
 ## 默认隐藏的部件名前缀（原版 render group HIDDEN）
 var hidden_prefixes: PackedStringArray = PackedStringArray()
@@ -94,6 +116,12 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 		def.walk_speed_max = swap
 	def.walk_speed_min = maxf(def.walk_speed_min, 0.01)
 	def.walk_speed_max = maxf(def.walk_speed_max, def.walk_speed_min)
+	def.ticks_per_frame = maxi(int(data.get("ticks_per_frame", 0)), 0)
+	def.helmet_health = maxi(int(data.get("helmet_health", 0)), 0)
+	def.helmet_kind = StringName(data.get("helmet", ""))
+	def.shield_health = maxi(int(data.get("shield_health", 0)), 0)
+	def.shield_kind = StringName(data.get("shield", ""))
+	def.vault_rect = _to_rect(data.get("vault_rect", []))
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
@@ -108,6 +136,14 @@ static func _to_names(raw: Variant) -> PackedStringArray:
 		for item: Variant in raw:
 			out.append(String(item))
 	return out
+
+
+## `[x, y, w, h]` → `Rect2`；结构不对时返回空矩形（= 没有单独判定框）
+static func _to_rect(raw: Variant) -> Rect2:
+	if raw is Array and (raw as Array).size() == 4:
+		var values: Array = raw
+		return Rect2(float(values[0]), float(values[1]), float(values[2]), float(values[3]))
+	return Rect2()
 
 
 ## 这个角色有没有可用动画（走别名表）
@@ -147,6 +183,23 @@ func is_aquatic() -> bool:
 
 func is_flying() -> bool:
 	return bool(flags.get(&"is_flying", false))
+
+
+func is_pole_vaulter() -> bool:
+	return bool(flags.get(&"is_pole_vaulter", false))
+
+
+## 旗帜僵尸：要往 `Zombie_flaghand` 上挂旗杆（原版 `AttachReanim`）
+func has_flag_pole() -> bool:
+	return bool(flags.get(&"has_flag_pole", false))
+
+
+func has_helmet() -> bool:
+	return helmet_health > 0 and helmet_kind != &""
+
+
+func has_shield() -> bool:
+	return shield_health > 0 and shield_kind != &""
 
 
 func get_stats() -> Dictionary:

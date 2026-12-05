@@ -90,6 +90,67 @@ const ARM := {
 }
 
 
+## `particles/ZombieTrafficCone.xml` / `ZombiePail.xml` / `ZombieDoor.xml`
+## 的共同骨架（三者只有角度 / 寿命 / 落地高度 / 贴图不同）
+const GEAR := {
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,
+	"scale_min": 0.8,
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 200.0,
+	"speed_max": 200.0,
+	"friction_x": 0.0,
+	"friction_y": 0.0,
+	"accel_x": 0.0,
+	"accel_y": 17.0,
+	"spin_min": -400.0,
+	"spin_max": -200.0,
+	"random_launch_spin": false,
+	"bounce": 0.3,
+	"collision_spin_min": -6.0,
+	"collision_spin_max": -3.0,
+}
+
+## 头盔 / 护盾 / 杆的静态贴图（原版 `IMAGE_REANIM_ZOMBIE_*` / `IMAGE_ZOMBIEPOLE`）
+const REANIM_TEXTURES := {
+	&"cone": ["res://pak/reanim/Zombie_cone1.png", "res://pak/reanim/Zombie_cone2.png",
+		"res://pak/reanim/Zombie_cone3.png"],
+	&"bucket": ["res://pak/reanim/Zombie_bucket1.png", "res://pak/reanim/Zombie_bucket2.png",
+		"res://pak/reanim/Zombie_bucket3.png"],
+	&"door": ["res://pak/reanim/Zombie_screendoor1.png", "res://pak/reanim/Zombie_screendoor2.png",
+		"res://pak/reanim/Zombie_screendoor3.png"],
+	&"pole": ["res://pak/reanim/Zombie_polevaulter_pole.png"],
+}
+
+## 破损分档 / 掉落粒子的部件 track
+const TRACKS := {
+	&"cone": &"Anim_cone",
+	&"bucket": &"Anim_bucket",
+	&"door": &"Anim_screendoor",
+	&"pole": &"Zombie_polevaulter_pole",
+}
+
+## 头盔掉落：按破损档取 `cone1/2/3`、`bucket1/2/3`（原版 `DropHelm()` 的 `OverrideImage`）
+static func drop_gear(zombie: Zombie, kind: StringName, damage_index: int) -> void:
+	var definition := _gear_definition(kind, damage_index)
+	if definition.is_empty():
+		return
+	_spawn(zombie, definition, StringName(TRACKS.get(kind, &"")), Vector2.ZERO, "")
+
+
+## 撑杆跳落地掉杆：借用 `ZombieHead.xml` 的翻滚 + `IMAGE_ZOMBIEPOLE` 覆盖
+## （原版 `DropZombiePole()` 的 `PARTICLE_ZOMBIE_HEAD` + `OverrideImage`）
+static func drop_pole(zombie: Zombie) -> void:
+	var definition: Dictionary = HEAD.duplicate()
+	definition["texture"] = REANIM_TEXTURES[&"pole"][0]
+	_spawn(zombie, definition, TRACKS[&"pole"], Vector2.ZERO, "")
+
+
 ## 掉头：喷一颗头 + `limbs_pop`（原版 `Zombie::DropHead()` 末尾）
 static func drop_head(zombie: Zombie) -> void:
 	_spawn(zombie, HEAD, HEAD_TRACK, HEAD_FALLBACK)
@@ -102,16 +163,52 @@ static func drop_arm(zombie: Zombie) -> void:
 
 
 #region 内部
+## 头盔 / 护盾按破损档取贴图（0 完好 / 1 一档破 / 2 二档破）
+static func get_gear_texture(kind: StringName, damage_index: int) -> String:
+	var list: Array = REANIM_TEXTURES.get(kind, [])
+	if list.is_empty():
+		return ""
+	return String(list[clampi(damage_index, 0, list.size() - 1)])
+
+
+## 三种掉落粒子的差异（逐字段照 `pak/particles/Zombie*.xml`）
+static func _gear_definition(kind: StringName, damage_index: int) -> Dictionary:
+	if not REANIM_TEXTURES.has(kind) or kind == &"pole":
+		return {}
+	var definition: Dictionary = GEAR.duplicate()
+	definition["texture"] = get_gear_texture(kind, damage_index)
+	match kind:
+		&"cone":
+			definition["angle_min"] = 100.0
+			definition["angle_max"] = 140.0
+			definition["system_duration"] = 50
+			definition["alpha_fade_from"] = 0.8
+			definition["ground_y"] = 90.0
+		&"bucket":
+			definition["angle_min"] = 120.0
+			definition["angle_max"] = 180.0
+			definition["system_duration"] = 50
+			definition["alpha_fade_from"] = 0.8
+			definition["ground_y"] = 90.0
+		&"door":
+			definition["angle_min"] = 120.0
+			definition["angle_max"] = 180.0
+			definition["system_duration"] = 40
+			definition["alpha_fade_from"] = 0.6
+			definition["ground_y"] = 30.0
+	return definition
+
+
 ## 在僵尸所在层（草坪层）原地播粒子；僵尸没入树 / 没父节点时静默跳过
 static func _spawn(zombie: Zombie, definition: Dictionary, track: StringName,
-		fallback: Vector2) -> void:
+		fallback: Vector2, foley: String = LIMBS_POP_FOLEY) -> void:
 	if zombie == null or not zombie.is_inside_tree():
 		return
 	var parent := zombie.get_parent()
 	if parent == null:
 		return
 	var at := zombie.position + _track_offset(zombie, track, fallback)
-	TodParticle.spawn(parent, at, definition, LIMBS_POP_FOLEY)
+	TodParticle.spawn(parent, at, definition, foley)
 
 
 ## 取 track 当前位置（相对僵尸原点）；找不到节点 / 不在动画场景里时用 `fallback`

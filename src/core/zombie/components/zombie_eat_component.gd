@@ -12,7 +12,8 @@ extends Node
 ## 与植物矩形（`mWidth/mHeight = 80x80`，格子左上为原点）重叠 ≥ 20 即咬；
 ## 攻击框只有 20 宽，等价于「攻击框整块落在植物水平范围内」。
 ##
-## 未接：冰冻减速后的啃食间隔加倍（`mChilledCounter`）、坚果的软啃音效、魅惑僵尸啃同类。
+## 冰冻已接：`Zombie.get_chill_speed_factor()` 把两口间隔拉长一倍。
+## 未接：坚果的软啃音效、魅惑僵尸啃同类。
 
 ## 原版逻辑帧率（100 tick/s）
 const TICKS_PER_SECOND := 100.0
@@ -48,10 +49,16 @@ func setup(host: Zombie) -> void:
 func _process(delta: float) -> void:
 	if _zombie == null or not _zombie.is_alive():
 		return
+	## 撑杆跳起跳前不啃植物：那一整段由 `ZombieVaultComponent` 接管
+	if _zombie.definition != null and _zombie.definition.is_pole_vaulter() \
+			and not _zombie.has_vaulted():
+		return
+	## 冰冻：两口之间拉长一倍（原版 `mChilledCounter` 让啃食节拍变慢）
+	var interval := EAT_INTERVAL / _zombie.get_chill_speed_factor()
 	_countdown += delta
 	var bites := 0
-	while _countdown >= EAT_INTERVAL and bites < MAX_BITES_PER_FRAME:
-		_countdown -= EAT_INTERVAL
+	while _countdown >= interval and bites < MAX_BITES_PER_FRAME:
+		_countdown -= interval
 		bites += 1
 		_bite()
 
@@ -75,7 +82,8 @@ func _find_prey() -> Plant:
 	var parent := _zombie.get_parent()
 	if parent == null:
 		return null
-	var attack := Rect2(_zombie.position + ATTACK_RECT.position, ATTACK_RECT.size)
+	var zombie_rect := _zombie.get_attack_rect()
+	var attack := Rect2(_zombie.position + zombie_rect.position, zombie_rect.size)
 	for child: Node in parent.get_children():
 		var plant := child as Plant
 		if plant == null or not plant.is_alive():

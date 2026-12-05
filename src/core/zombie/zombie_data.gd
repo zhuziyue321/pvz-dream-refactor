@@ -8,6 +8,9 @@ class_name ZombieData
 ##     僵王博士按冒险模式 40000 记，非冒险 60000 见原版）；
 ##   · 走速 —— 同文件 `Zombie::PickRandomSpeed()` 的 `mVelX` 区间（px/tick，100 tick/s）；
 ##     没写的类型用 `ZombieDef` 的兜底区间（普通僵尸 0.23~0.37），等各自行为移植时再补；
+##     定速类型另填 `ticks_per_frame`（旗帜 12 / 撑杆跳 6），对应原版 `mAnimTicksPerFrame`；
+##   · 头盔 / 护盾 —— 同文件 `ZombieInitialize()` 的 `mHelmHealth` / `mShieldHealth`
+##     （路障 370 / 铁桶 1100 / 铁网门 1100，本体血量另算）；
 ##   · 动画 —— 桌面的 R2GA 把 `pak/reanim/<名>.reanim` 转成
 ##     `assets/reanim/zombies/<slug>/` 下的场景 + 每个动作一份 `.tres`；
 ##   · `hidden` / `shown` —— 原版 `Zombie::SetupReanimLayers()` 的
@@ -62,7 +65,10 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 0,
 		"health": 270,
-		"flags": {},
+		"speed_min": 0.45,
+		"speed_max": 0.45,
+		"ticks_per_frame": 12,
+		"flags": {&"has_flag_pole": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2", &"Anim_innerarm"],
 		"shown": [&"Zombie_flaghand", &"Zombie_innerarm_screendoor"],
 	},
@@ -77,6 +83,8 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 4000,
 		"health": 270,
+		"helmet": &"cone",
+		"helmet_health": 370,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2", &"Anim_hair"],
 		"shown": [&"Anim_cone"],
@@ -92,6 +100,8 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 3000,
 		"health": 270,
+		"helmet": &"bucket",
+		"helmet_health": 1100,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2", &"Anim_hair"],
 		"shown": [&"Anim_bucket"],
@@ -107,7 +117,11 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 5,
 		"weight": 2000,
 		"health": 500,
-		"flags": {},
+		"speed_min": 0.66,
+		"speed_max": 0.68,
+		"ticks_per_frame": 6,
+		"vault_rect": [-29, 0, 70, 115],
+		"flags": {&"is_pole_vaulter": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
 	},
@@ -137,6 +151,8 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 5,
 		"weight": 3500,
 		"health": 270,
+		"shield": &"door",
+		"shield_health": 1100,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2", &"Zombie_outerarm_hand", &"Zombie_outerarm_lower", &"Zombie_outerarm_upper", &"Anim_innerarm"],
 		"shown": [&"Anim_screendoor", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor"],
