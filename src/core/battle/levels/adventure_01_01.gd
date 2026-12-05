@@ -9,3 +9,5 @@ func _init() -> void:
 	display_name = "1-1"
 	scene_id = BattleScenes.FRONT_DAY
 	wave_count = 4
+	## 原版 1-1 开局阳光 150（Dream `adventure_01_01.gd` 的 start_sun）
+	starting_sun = 150
