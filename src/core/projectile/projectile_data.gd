@@ -1,0 +1,194 @@
+extends RefCounted
+class_name ProjectileData
+## 全部子弹 / 投掷物的静态数据表（`projectile` 注册表的登记源）。
+##
+## 数据来源：原版 `Lawn/Projectile.cpp`：
+##   · `gProjectileDefinition[]` —— 伤害；
+##   · `Projectile::ProjectileInitialize()` —— 初始旋转 / 自转速度 / 缩放 / 特效；
+##   · `Projectile::UpdateNormalMotion()` —— 每 tick 速度（原版 100 tick/s，这里存**每 tick**值，
+##     运行时乘 100 换成 px/s）；
+##   · `Projectile::Draw()` —— 贴图 id，再到 `pak/properties/resources.xml` 查实际文件。
+##
+## 每颗子弹都有自己的 `.tscn`（`src/core/projectile/scenes/<id>.tscn`）：
+## 场景里预置 `Sprite`（静态贴图）或 `Animator`（`ReanimAnimator`），注册表按 `scene` 实例化。
+## 表现分两种：
+##   · `texture` —— 静态贴图（豌豆 / 西瓜 / 玉米 / 篮球 / 星星 …），旋转与缩放照原版；
+##   · `reanim` —— 用 R2GA 从 `pak/reanim/*.reanim` 转出来的动画场景（火豌豆 / 孢子）。
+##
+## ⚠️ 这张表是**登记顺序**，不要按字母重排。
+## ⚠️ 条件编译里的 `PROJECTILE_PIERCE_SPIKE` / `LETTUCE` / `BEE` 不在 pak 里，不登记。
+
+const PROJECTILES: Array[Dictionary] = [
+	{
+		"id": &"pvz:pea",
+		"scene": "res://src/core/projectile/scenes/pea.tscn",
+		"name": "豌豆",
+		"damage": 20,
+		"motion": &"straight",
+		"speed": 3.33,
+		"texture": "res://pak/images/ProjectilePea.png",
+		"flags": {},
+	},
+	{
+		"id": &"pvz:snowpea",
+		"scene": "res://src/core/projectile/scenes/snowpea.tscn",
+		"name": "寒冰豌豆",
+		"damage": 20,
+		"motion": &"straight",
+		"speed": 3.33,
+		"texture": "res://pak/images/ProjectileSnowPea.png",
+		"flags": {"chills": true},
+	},
+	{
+		"id": &"pvz:cabbage",
+		"scene": "res://src/core/projectile/scenes/cabbage.tscn",
+		"name": "卷心菜",
+		"damage": 40,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"rotation": -50.4,
+		"spin_min": -0.08,
+		"spin_max": -0.02,
+		"texture": "res://pak/reanim/Cabbagepult_cabbage.png",
+		"flags": {"splash": true},
+	},
+	{
+		"id": &"pvz:melon",
+		"scene": "res://src/core/projectile/scenes/melon.tscn",
+		"name": "西瓜",
+		"damage": 80,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"rotation": -72.0,
+		"spin_min": -0.08,
+		"spin_max": -0.02,
+		"texture": "res://pak/reanim/Melonpult_melon.png",
+		"flags": {"splash": true},
+	},
+	{
+		"id": &"pvz:puff",
+		"scene": "res://src/core/projectile/scenes/puff.tscn",
+		"name": "孢子",
+		"damage": 20,
+		"motion": &"puff",
+		"speed": 3.33,
+		"reanim": "res://assets/reanim/projectiles/puff/Puff.tscn",
+		"animation": &"Puff_puff",
+		"lifetime": 0.6,
+		"flags": {},
+	},
+	{
+		"id": &"pvz:wintermelon",
+		"scene": "res://src/core/projectile/scenes/wintermelon.tscn",
+		"name": "冰西瓜",
+		"damage": 80,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"rotation": -72.0,
+		"spin_min": -0.08,
+		"spin_max": -0.02,
+		"texture": "res://pak/reanim/WinterMelon_projectile.png",
+		"flags": {"splash": true, "chills": true},
+	},
+	{
+		"id": &"pvz:fireball",
+		"scene": "res://src/core/projectile/scenes/fireball.tscn",
+		"name": "火豌豆",
+		"damage": 40,
+		"motion": &"straight",
+		"speed": 3.33,
+		"reanim": "res://assets/reanim/projectiles/firepea/FirePea.tscn",
+		"animation": &"ALL_ANIMS",
+		## 原版 AddReanimation(0,0) 后 SetPosition(mPosX - 25, mPosY - 25)
+		"reanim_offset": [-25.0, -25.0],
+		"flags": {"splash": true, "burns": true},
+	},
+	{
+		"id": &"pvz:star",
+		"scene": "res://src/core/projectile/scenes/star.tscn",
+		"name": "星星",
+		"damage": 20,
+		"motion": &"star",
+		"speed": 3.33,
+		"spin_min": 0.05,
+		"spin_max": 0.1,
+		"texture": "res://pak/images/Projectile_star.png",
+		## 杨桃一次发 5 颗：左 / 下 / 上 / 右下 30° / 右上 30°
+		"star_angles": [180.0, 90.0, -90.0, 30.0, -30.0],
+		"flags": {"pierces": true},
+	},
+	{
+		"id": &"pvz:spike",
+		"scene": "res://src/core/projectile/scenes/spike.tscn",
+		"name": "尖刺",
+		"damage": 20,
+		"motion": &"straight",
+		"speed": 3.33,
+		"texture": "res://pak/images/ProjectileCactus.png",
+		"flags": {},
+	},
+	{
+		"id": &"pvz:basketball",
+		"scene": "res://src/core/projectile/scenes/basketball.tscn",
+		"name": "篮球",
+		"damage": 75,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"scale": 1.1,
+		"spin_min": 0.05,
+		"spin_max": 0.1,
+		"texture": "res://pak/reanim/Zombie_catapult_basketball.png",
+		"flags": {},
+	},
+	{
+		"id": &"pvz:kernel",
+		"scene": "res://src/core/projectile/scenes/kernel.tscn",
+		"name": "玉米粒",
+		"damage": 20,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"scale": 0.95,
+		"spin_min": -0.2,
+		"spin_max": -0.08,
+		"texture": "res://pak/reanim/Cornpult_kernal.png",
+		"flags": {"stuns": true},
+	},
+	{
+		"id": &"pvz:cobbig",
+		"scene": "res://src/core/projectile/scenes/cobbig.tscn",
+		"name": "玉米加农炮",
+		"damage": 300,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"scale": 0.9,
+		"rotation": 90.0,
+		"lob_vz": -8.0,
+		"lob_acc": 0.0,
+		"texture": "res://pak/reanim/CobCannon_cob.png",
+		"flags": {"splash": true},
+	},
+	{
+		"id": &"pvz:butter",
+		"scene": "res://src/core/projectile/scenes/butter.tscn",
+		"name": "黄油",
+		"damage": 40,
+		"motion": &"lobbed",
+		"speed": 5.6,
+		"scale": 0.8,
+		"rotation": -50.4,
+		"spin_min": -0.08,
+		"spin_max": -0.02,
+		"texture": "res://pak/reanim/Cornpult_butter.png",
+		"flags": {"stuns": true, "butters": true},
+	},
+	{
+		"id": &"pvz:zombie_pea",
+		"scene": "res://src/core/projectile/scenes/zombie_pea.tscn",
+		"name": "僵尸豌豆",
+		"damage": 20,
+		"motion": &"backwards",
+		"speed": 3.33,
+		"texture": "res://pak/images/ProjectilePea.png",
+		"flags": {"hits_plants": true},
+	},
+]
