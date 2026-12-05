@@ -26,7 +26,7 @@
 6. 数据驱动 + 组件化：角色 = base 场景 + 组件，状态在组件、宿主只转发不复制。
 7. 一关专属机制留在关卡脚本，复用 ≥2~3 关才上浮。
 8. 交付前跑编译门禁：`powershell -ExecutionPolicy Bypass -File test/check_scripts.ps1`，`result=PASS` 即算过。
-9. 表现以 `../stabledecompile-master` 为准，差异写进注释或 `docs/备忘.md`。
+9. 表现以 `../stabledecompile-master` 为准，差异写进注释或对应 `docs/模块/<名>.md`（跨模块才用 `备忘.md` 一行）。
 10. `pak/` **只读**：不手改 / 不增删 / 不改名里面任何一个文件（Godot 自动生成的 `.import` 不去手改）。要换贴图、音频就放 `assets/`，由代码或 `AssetRegistry` 指向 `assets/` 的那份。
 
 > 完整表述、例外与落位见 `docs/规范.md`；这里不重复。
@@ -38,14 +38,14 @@
 - `docs/验证.md` —— 交付前判要不要开游戏
 - `docs/架构.md` —— 分层、启动链路、模组、资源管线
 - `docs/模块/<名>.md` —— 某个模块的机制与回归清单
-- `docs/备忘.md` —— 决策 / 裁剪 / 踩坑，一行一条
+- `docs/备忘.md` —— 待办 + 一句话决策 / 裁剪 / 踩坑（≤60 字，机制细节在 `docs/模块/`；历史在 `docs/备忘/`）
 
 ## 4. 改代码四步
 
 1. **读规则**：`docs/规范.md`；涉及模组 / 加载流程先看 `docs/架构.md`。
 2. **写代码**：需要原版机制细节时对照 `../Dream` 与 `../stabledecompile-master`；新资源走 `AssetRegistry`。
 3. **门禁**：`test/check_scripts.ps1` → `result=PASS`。
-4. **记录**：有决策 / 裁剪 / 踩坑就加一行到 `docs/备忘.md`（不写也不打回）。
+4. **记录**：机制 / 差异 / 裁剪写进 `docs/模块/<名>.md`；`docs/备忘.md` 只加一句 ≤60 字的结论或待办（不写也不打回）。
 
 > 一个逻辑单元一笔提交，别 `git add -A`。仓库尚未初始化 git 时忽略提交步骤。
 
