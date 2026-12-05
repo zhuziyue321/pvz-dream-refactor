@@ -1,0 +1,207 @@
+extends Node2D
+class_name ReanimAnimator
+## 通用 reanim 动画场景播放器：R2GA 把 `.reanim` 转成「场景 + 每个动作一份 `.tres`」后，
+## 这里负责实例化、按动画名播放、镜像、以及可选的部件可见性遮罩。
+##
+## 生成物结构（R2GA `-om auto`）：根 `Node2D` 下每个 reanim track 一个 `Sprite2D`
+## （节点名 = track 名，如 `Zombie_body` / `Anim_cone`），每个动作一个 `AnimationPlayer`
+## （节点 `Anim_<Reanim>_<动作>`，默认库里一条同名动画），另有 `AnimLib` 装 `ALL_ANIMS`。
+## 所以播放**不关心是哪个播放器**：按动画名在所有 `AnimationPlayer` 里找，找到就播、其余停掉。
+##
+## 两个子类：
+##   · `PlantAnimator`：角色名走 `PlantDef` 的别名表；
+##   · `ZombieAnimator`：角色名走 `ZombieDef` 的别名表，并开「手动推进 + 部件遮罩」——
+##     僵尸 reanim 里路障 / 铁桶 / 铁网门 / 鸭圈等部件是**同一条时间轴上的不同 track**，
+##     原版靠 `AssignRenderGroupToPrefix` 按僵尸类型显隐；转成场景后没有 render group，
+##     只能每帧把不该显示的 `Sprite2D` 再按回 `visible = false`。为了压得住
+##     `AnimationPlayer` 写的 `visible` 轨道，这类实例用**手动推进**（`advance()`）：
+##     先让播放器写完，再覆盖遮罩。
+
+## 一次性动画播完（`loop = false` 时才有）；参数是完整动画名
+signal animation_finished(anim_name: StringName)
+
+## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
+var _body: Node2D = null
+## 场景里全部 `AnimationPlayer`（含 `AnimLib`）
+var _players: Array[AnimationPlayer] = []
+## 场景里全部 `Sprite2D`（遮罩用；名字 = reanim track 名）
+var _sprites: Array[Sprite2D] = []
+## 当前正在播的完整动画名；没在播是空
+var _current_name: StringName = &""
+## 是否手动推进（遮罩用）
+var _manual_advance := false
+## 默认隐藏 / 强制显示的节点名前缀
+var _hidden_prefixes: PackedStringArray = PackedStringArray()
+var _shown_prefixes: PackedStringArray = PackedStringArray()
+## 日志前缀（"PlantAnimator" / "ZombieAnimator"）
+var _log_name := "ReanimAnimator"
+
+
+## 实例化并挂上动画场景；失败返回 false（已打日志，调用方不必判空后再打）
+func _setup_scene(scene_path: String, label: String, manual_advance: bool = false) -> bool:
+	_log_name = label
+	if _body != null:
+		Log.warn("%s：已经绑定过场景（%s），本次 setup 被忽略" % [_log_name, scene_path])
+		return true
+	if scene_path == "":
+		Log.error("%s：动画场景路径为空" % _log_name)
+		return false
+	var instance := AssetRegistry.instantiate(scene_path)
+	if instance == null:
+		Log.error("%s：动画场景实例化失败（%s）" % [_log_name, scene_path])
+		return false
+	if not (instance is Node2D):
+		Log.error("%s：动画场景根不是 Node2D（%s）" % [_log_name, scene_path])
+		instance.free()
+		return false
+	_body = instance as Node2D
+	_body.name = "Body"
+	add_child(_body)
+	_manual_advance = manual_advance
+	_collect_nodes(_body)
+	if _players.is_empty():
+		Log.error("%s：动画场景里没有 AnimationPlayer（%s）" % [_log_name, scene_path])
+		return false
+	for player: AnimationPlayer in _players:
+		player.animation_finished.connect(_on_player_animation_finished)
+		if _manual_advance:
+			player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	return true
+
+
+## 按前缀设置部件可见性：先看 `shown`（强制显示），再看 `hidden`（隐藏），都不命中则显示。
+##
+## 对应原版 `Zombie::SetupReanimLayers()` 的 `AssignRenderGroupToPrefix`。
+func set_visibility_mask(hidden: PackedStringArray, shown: PackedStringArray) -> void:
+	_hidden_prefixes = hidden
+	_shown_prefixes = shown
+	_apply_mask()
+
+
+## 按完整动画名播放（`loop = false` 时播完停在末帧）
+##
+## `speed` 是原版 `mAnimRate / FPS` 的比例：1.0 = reanim 原始帧率。
+func play(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+	if anim_name == &"":
+		return false
+	if _players.is_empty():
+		Log.warn("%s：还没 setup，播放 %s 被忽略" % [_log_name, String(anim_name)])
+		return false
+	for player: AnimationPlayer in _players:
+		if not player.has_animation(anim_name):
+			continue
+		_stop_all()
+		var animation := player.get_animation(anim_name)
+		if animation != null:
+			## 动画资源是共享缓存：同一动作在所有实例上用同一个 loop 口径
+			animation.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+		player.play(anim_name, -1.0, speed)
+		_current_name = anim_name
+		if _manual_advance:
+			player.advance(0.0)
+			_apply_mask()
+		return true
+	Log.warn("%s：场景里没有动画 %s" % [_log_name, String(anim_name)])
+	return false
+
+
+## 按角色播放；角色 → 动画名由子类的 `_resolve_role()` 决定
+func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+	var anim_name := _resolve_role(role)
+	if anim_name == &"":
+		Log.warn("%s：没有角色 %s 对应的动画" % [_log_name, String(role)])
+		return false
+	return play(anim_name, loop, speed)
+
+
+func stop() -> void:
+	_stop_all()
+	_current_name = &""
+
+
+func is_playing() -> bool:
+	for player: AnimationPlayer in _players:
+		if player.is_playing():
+			return true
+	return false
+
+
+## 当前播放的完整动画名；没在播是空
+func get_current_animation() -> StringName:
+	return _current_name
+
+
+## 全部可用动画（完整名，含 `ALL_ANIMS`）
+func get_animation_names() -> Array[StringName]:
+	var names: Array[StringName] = []
+	for player: AnimationPlayer in _players:
+		for anim_name: String in player.get_animation_list():
+			names.append(StringName(anim_name))
+	return names
+
+
+## 朝左/朝右：整株 / 整只镜像（reanim 只画朝右一套）
+func set_facing_left(face_left: bool) -> void:
+	if _body != null:
+		_body.scale.x = -1.0 if face_left else 1.0
+
+
+#region 子类扩展
+## 角色 → 完整动画名；子类覆盖
+func _resolve_role(_role: StringName) -> StringName:
+	return &""
+
+
+## 手动推进模式下每帧的后处理（默认什么都不做）
+func _after_advance() -> void:
+	pass
+#endregion
+
+
+#region 内部
+func _process(delta: float) -> void:
+	if not _manual_advance:
+		return
+	for player: AnimationPlayer in _players:
+		if player.is_playing():
+			player.advance(delta)
+	_apply_mask()
+	_after_advance()
+
+
+func _collect_nodes(root: Node) -> void:
+	for child: Node in root.get_children():
+		if child is AnimationPlayer:
+			_players.append(child as AnimationPlayer)
+		elif child is Sprite2D:
+			_sprites.append(child as Sprite2D)
+		_collect_nodes(child)
+
+
+func _stop_all() -> void:
+	for player: AnimationPlayer in _players:
+		player.stop()
+
+
+func _apply_mask() -> void:
+	if _hidden_prefixes.is_empty() and _shown_prefixes.is_empty():
+		return
+	for sprite: Sprite2D in _sprites:
+		sprite.visible = _is_visible_by_mask(String(sprite.name))
+
+
+func _is_visible_by_mask(node_name: String) -> bool:
+	for prefix: String in _shown_prefixes:
+		if node_name.begins_with(prefix):
+			return true
+	for prefix: String in _hidden_prefixes:
+		if node_name.begins_with(prefix):
+			return false
+	return true
+
+
+func _on_player_animation_finished(anim_name: StringName) -> void:
+	if anim_name == _current_name:
+		_current_name = &""
+	animation_finished.emit(anim_name)
+#endregion

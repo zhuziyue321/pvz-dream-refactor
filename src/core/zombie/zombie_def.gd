@@ -1,0 +1,142 @@
+extends RefCounted
+class_name ZombieDef
+## 一种僵尸的静态定义：`zombie` 注册表里登记的值。
+##
+## 只放**数据**，不放行为：移动 / 啃食 / 掉头 / 掉胳膊都归未来的僵尸组件，这里回答
+## 「这是什么僵尸、多少血、什么时候出、动画在哪个场景里、有哪些动作、哪些部件要藏」。
+##
+## 动画由 R2GA 从 `pak/reanim/<名>.reanim` 转成场景 + 每个动作一份 `.tres`：
+## `animations` 存的是**动作后缀**（`walk` / `eat` / `death` …），
+## 完整动画名 = `<reanim>_<后缀>`，取它走 `get_animation_name()`。
+##
+## `hidden` / `shown` 是部件名前缀（节点名 = reanim track 名），对应原版
+## `Zombie::SetupReanimLayers()` 的 render group 显隐 —— 普通 / 旗帜 / 路障 / 铁桶 /
+## 铁网门 / 鸭圈共用同一份 `Zombie.reanim` 场景，只靠这两张表区分。
+
+## 常用动作角色
+const ROLE_IDLE := &"idle"
+const ROLE_WALK := &"walk"
+const ROLE_EAT := &"eat"
+const ROLE_DIE := &"die"
+const ROLE_RISE := &"rise"
+
+## 角色 → 依次尝试的动作后缀
+##
+## 特殊种没有通用动作名：舞王 / 蹦极 / 僵王 / 冰车没有 `walk`（`moonwalk` / `bungi_drop` /
+## `boss_stomp_1` / `zamboni_drive` 顶替），冰车和蹦极也没有 `idle`。别名表把这些收口，
+## 调用方仍然只写 `play_walk()` / `play_idle()`。
+const ANIM_ALIASES := {
+	&"idle": [&"idle", &"idle2", &"moonwalk", &"armraise", &"drive", &"land", &"walk"],
+	&"walk": [&"walk", &"walk2", &"walk_nopaper", &"walkdolphin", &"walk_stopped",
+		&"drive", &"drop", &"stomp_1"],
+	&"eat": [&"eat", &"eat2", &"eat_nopaper", &"smash", &"grab"],
+	&"die": [&"death", &"die", &"death2", &"superlongdeath"],
+	&"rise": [&"rise", &"rise2"],
+	&"dance": [&"dance", &"moonwalk"],
+}
+
+## 带命名空间的僵尸 id（`pvz:normal`）
+var id: StringName = &""
+## 界面显示名（中文）
+var display_name: String = ""
+## reanim 名（`Zombie`），动画命名前缀
+var reanim_name: String = ""
+## 由 R2GA 生成、可直接实例化的动画场景
+var scene_path: String = ""
+## 可用的动作后缀（`walk` / `eat` / …），顺序 = R2GA 生成顺序
+var animations: Array[StringName] = []
+## 原版 `mZombieValue`（出怪价值）
+var value: int = 0
+## 原版 `mStartingLevel`
+var starting_level: int = 0
+## 原版 `mFirstAllowedWave`
+var first_wave: int = 0
+## 原版 `mPickWeight`（出怪权重）
+var pick_weight: int = 0
+## 本体血量（原版 `mBodyHealth`，不含头盔 / 护盾）
+var body_health: int = 0
+## 额外标记：`is_boss` / `is_aquatic` / `is_flying`
+var flags: Dictionary = {}
+## 默认隐藏的部件名前缀（原版 render group HIDDEN）
+var hidden_prefixes: PackedStringArray = PackedStringArray()
+## 强制显示的部件名前缀（压过 `hidden_prefixes`）
+var shown_prefixes: PackedStringArray = PackedStringArray()
+
+
+static func from_dict(data: Dictionary) -> ZombieDef:
+	var def := ZombieDef.new()
+	def.id = StringName(data.get("id", ""))
+	def.display_name = String(data.get("name", ""))
+	def.reanim_name = String(data.get("reanim", ""))
+	def.scene_path = String(data.get("scene", ""))
+	def.animations.assign(data.get("animations", []))
+	def.value = int(data.get("value", 0))
+	def.starting_level = int(data.get("level", 0))
+	def.first_wave = int(data.get("wave", 0))
+	def.pick_weight = int(data.get("weight", 0))
+	def.body_health = int(data.get("health", 0))
+	var raw_flags: Variant = data.get("flags", {})
+	if raw_flags is Dictionary:
+		def.flags = (raw_flags as Dictionary).duplicate()
+	def.hidden_prefixes = _to_names(data.get("hidden", []))
+	def.shown_prefixes = _to_names(data.get("shown", []))
+	return def
+
+
+static func _to_names(raw: Variant) -> PackedStringArray:
+	var out := PackedStringArray()
+	if raw is Array:
+		for item: Variant in raw:
+			out.append(String(item))
+	return out
+
+
+## 这个角色有没有可用动画（走别名表）
+func has_animation(role: StringName) -> bool:
+	return get_animation_name(role) != &""
+
+
+## 角色 → 完整动画名（`<reanim>_<后缀>`）；没有时返回空 `StringName`
+##
+## 别名表里没有的角色按同名后缀直接找，所以 `&"pogo"` / `&"drop"` 这类
+## 单种僵尸专属动作也能直接点名播。
+func get_animation_name(role: StringName) -> StringName:
+	if animations.is_empty():
+		return &""
+	var candidates: Array = ANIM_ALIASES.get(role, [role])
+	for suffix: StringName in candidates:
+		if animations.has(suffix):
+			return StringName(reanim_name + "_" + String(suffix))
+	return &""
+
+
+## 全部可用动作的完整动画名（调试 / 动画预览用）
+func get_animation_full_names() -> Array[StringName]:
+	var names: Array[StringName] = []
+	for suffix: StringName in animations:
+		names.append(StringName(reanim_name + "_" + String(suffix)))
+	return names
+
+
+func is_boss() -> bool:
+	return bool(flags.get(&"is_boss", false))
+
+
+func is_aquatic() -> bool:
+	return bool(flags.get(&"is_aquatic", false))
+
+
+func is_flying() -> bool:
+	return bool(flags.get(&"is_flying", false))
+
+
+func get_stats() -> Dictionary:
+	return {
+		"id": String(id),
+		"name": display_name,
+		"health": body_health,
+		"value": value,
+		"level": starting_level,
+		"weight": pick_weight,
+		"animations": animations.size(),
+	}
