@@ -269,6 +269,9 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		return reason
 	if lane < 0 or lane >= get_row_count():
 		return "这里不能种（行号越界）"
+	## 本关没铺草皮的行不能种（原版 1-1 首周目只有中间一行，见 `BattleLevel.playable_rows`）
+	if map != null and not map.can_use_row(lane):
+		return "这一行还没铺草皮"
 	if col < 0 or col >= PLANT_COLUMNS:
 		return "这里不能种（列号越界）"
 	if get_plant_at(lane, col) != null:
