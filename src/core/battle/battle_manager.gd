@@ -44,11 +44,13 @@ signal zombie_spawned(zombie: Zombie)
 signal zombie_died(zombie: Zombie)
 ## 本场战斗分出胜负（只发一次；`won = false` 是僵尸进屋）
 signal battle_finished(won: bool)
+## 一行的小推车被触发（原版 `LawnMower::StartMower()`）
+signal lawn_mower_triggered(lane: int)
 
 ## 草坪列数（几何口径归地图，原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
 const PLANT_COLUMNS := BattleMap.COLUMNS
-## 僵尸出生点相对棋盘右沿的偏移（原版从屏幕外走进来）
-const ZOMBIE_SPAWN_OFFSET_X := 40.0
+## 僵尸出生点相对棋盘右沿的偏移（原版 `mPosX = 780 + Rand(40)`，棋盘右沿 800）
+const ZOMBIE_SPAWN_OFFSET_X := -20.0
 ## 一波内每只的入场随机错开（原版 `ZOMBIE_START_RANDOM_OFFSET` = 40）
 const ZOMBIE_SPAWN_RANDOM_OFFSET := 40.0
 
@@ -110,6 +112,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_plants.clear()
 	_zombies.clear()
 	_plant_cells.clear()
+	_mower_wave_by_lane.clear()
 	_spawned_zombies = 0
 	_started_emitted = false
 	_finished_emitted = false
@@ -133,6 +136,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 		_attach_map(map_instance)
 	else:
 		_create_map()
+	_create_mowers()
 	set_process(true)
 	Log.info("战斗管理器：就绪（%s / 场景 %s / 地图 %d 行）"
 		% [String(level.level_id), String(scene.id) if scene != null else "?", get_row_count()])
@@ -218,6 +222,11 @@ func get_zombies() -> Array[Zombie]:
 			out.append(zombie)
 	return out
 
+
+## 本场的小推车（按行索引，没配的行是 null）；首周目 1-1 只有中间一辆
+var _mowers: Array[LawnMower] = []
+## 各行推车触发时所在的波（原版 `mWaveRowGotLawnMowered`，出怪选行读它做丢车保护）
+var _mower_wave_by_lane: Dictionary = {}
 
 ## 场上还活着的僵尸数
 func get_living_zombie_count() -> int:
@@ -394,31 +403,73 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0)
 	return zombie
 
 
-## 僵尸出生点（棋盘右沿之外，按行取高度）
+## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）
 ##
-## 高度照原版 `mPosY = GetPosYBasedOnRow(row)`：非屋顶 = 行顶，屋顶 = `GridToPixelY(8, row)`
-## （第 8 列在斜坡之外，等价于「行顶 + 0」）。取末列的 y 对两种场地都对 ——
-## 僵尸 reanim 原点在脚底，拿格子中心会把整只往下压半格、啃食时看着像站在下一行。
+## y 由 `BattleMap.get_zombie_y()` 按原版公式算：非屋顶 = 行顶 - 30，屋顶还要按 x 补斜坡。
+## 没有地图时退回前院格高 100 的兜底；别用格子中心，那会把整只往下压半格。
 func get_zombie_spawn_position(lane: int) -> Vector2:
-	var y := 0.0
+	var x := BattleMap.BOARD_SIZE.x + ZOMBIE_SPAWN_OFFSET_X
+	var y := float(lane) * 100.0 + BattleMap.LAWN_YMIN - BattleMap.ZOMBIE_Y_OFFSET
 	if map != null:
-		y = map.grid_to_pixel(BattleMap.COLUMNS - 1, lane).y
-	return Vector2(BattleMap.BOARD_SIZE.x + ZOMBIE_SPAWN_OFFSET_X, y)
+		y = map.get_zombie_y(x, lane)
+	return Vector2(x, y)
 
 
-## 有僵尸进屋（原版 `ZombiesWon()`）：立即判负
-func notify_house_reached() -> void:
+## 让本场小推车从屏幕外依次滚进来（按行从下到上发车，间隔 0.05 秒）
+## 由关卡流程的 `init_lawn_mover()` 调；没有小推车的关只留一条日志
+func play_lawn_mower_intro(instant: bool = false) -> void:
+	if _mowers.is_empty():
+		return
+	var pending := _mowers.duplicate()
+	pending.sort_custom(func(a: LawnMower, b: LawnMower) -> bool: return a.lane > b.lane)
+	for i in range(pending.size()):
+		if instant:
+			pending[i].snap_to_ready()
+		else:
+			pending[i].play_intro(float(i) * 0.05)
+	Log.info("战斗管理器：小推车入场（%d 辆%s）"
+		% [pending.size(), "，直接落位" if instant else ""])
+
+
+## 有僵尸进屋（原版 `ZombiesWon()`）：这一行还有车就触发推车，否则判负
+func notify_house_reached(zombie: Zombie = null) -> void:
+	var lane := zombie.lane if zombie != null else -1
+	var mower := get_mower_for_lane(lane)
+	if mower != null and mower.can_save():
+		mower.trigger()
+		## 进屋这只已经走到 BOARD_EDGE，可能落在车头攻击框左侧；兜底直接碾掉
+		mower.mow_zombie(zombie)
+		return
 	if flow != null:
 		flow.notify_house_reached()
 
 
-## 僵尸走到棋盘边缘（原版 `Zombie::CheckForBoardEdge()`）：判负只走这一条路
+## 某一行的小推车（已用掉 / 没配车的行返回 null）
+func get_mower_for_lane(lane: int) -> LawnMower:
+	for mower: LawnMower in _mowers:
+		if mower != null and is_instance_valid(mower) and mower.lane == lane:
+			return mower
+	return null
+
+
+## 这一行在哪一波丢了车（原版 `mWaveRowGotLawnMowered`；没丢过返回 -100）
+func get_mower_triggered_wave(lane: int) -> int:
+	return int(_mower_wave_by_lane.get(lane, -100))
+
+
+## 僵尸走到棋盘边缘（原版 `Zombie::CheckForBoardEdge()`）：判负 / 丢车都走这一条路
 func _on_zombie_reached_house(zombie: Zombie = null) -> void:
 	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_HOUSE_REACHED, {
 		"zombie": zombie,
 		"lane": zombie.lane if zombie != null else -1,
 	})
-	notify_house_reached()
+	notify_house_reached(zombie)
+
+
+func _on_mower_triggered(lane: int) -> void:
+	_mower_wave_by_lane[lane] = flow.wave if flow != null else 0
+	lawn_mower_triggered.emit(lane)
+	CoreEvents.emit(CoreEvents.BATTLE_LAWN_MOWER_TRIGGERED, {"lane": lane})
 #endregion
 
 
@@ -487,6 +538,45 @@ func _attach_map(map_instance: BattleMap) -> void:
 	if battlefield == null:
 		battlefield = map
 		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在地图节点下")
+
+
+## 建本关的小推车：按 `level.playable_rows`（空 = 全部行），屋顶 / 关闭推车的关不建
+##
+## 车先出生在屏幕外，等关卡流程的 `init_lawn_mover()` 调 `play_lawn_mower_intro()` 才滚进来；
+## 这样「展示僵尸 → 选卡」阶段看不到车，和原版一致。
+func _create_mowers() -> void:
+	_mowers.clear()
+	if scene == null or not scene.has_lawn_mower or level == null:
+		return
+	var rows := get_row_count()
+	if rows <= 0:
+		return
+	var lanes: Array[int] = []
+	if level.playable_rows.is_empty():
+		for row in range(rows):
+			lanes.append(row)
+	else:
+		for row in level.playable_rows:
+			if row >= 0 and row < rows:
+				lanes.append(row)
+	for lane: int in lanes:
+		var instance := AssetRegistry.instantiate("res://src/battle/lawn/lawn_mower.tscn")
+		var mower := instance as LawnMower
+		if mower == null:
+			Log.error("BattleManager：小推车场景建不起来（行 %d）" % lane)
+			if instance != null:
+				instance.free()
+			continue
+		var y := 0.0
+		if map != null:
+			y = map.get_zombie_y(LawnMower.STAND_X + 40.0, lane) + 23.0
+		else:
+			y = float(lane) * 100.0 + BattleMap.LAWN_YMIN + 23.0
+		mower.setup(self, lane, y)
+		get_battlefield().add_child(mower)
+		mower.triggered.connect(_on_mower_triggered)
+		_mowers.append(mower)
+	Log.info("战斗管理器：小推车就绪（%d 辆 / 行 %s）" % [_mowers.size(), str(lanes)])
 #endregion
 
 

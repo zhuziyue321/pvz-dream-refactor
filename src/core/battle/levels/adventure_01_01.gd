@@ -1,15 +1,125 @@
 extends BattleLevel
-## 冒险 1-1：前院·白天，4 波。
+## 冒险 1-1：前院·白天，4 波，全程只出普通僵尸。
 ##
-## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
-## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 原版这一关是教程关，整条流程都写在本文件里（一关专属机制留在关卡脚本，红线 7）：
+## 展示僵尸 → 选卡 → 相机归位 → 小推车入场 → 放开操作 → 新手教程（首次通关）
+## → 开战 → 结算。已通关过则不播教程，改播「准备…安放…植物」红字（Dream 同口径）。
+##
+## 首周目地图只有中间一行铺草皮（`background1unsodded.jpg` + `sod1row.jpg` 从左往右铺开，
+## 原版 `Board::Draw()` 的 `mLevel == 1 && IsFirstTimeAdventureMode()` 分支），二周目给满 5 行。
+
+const PEASHOOTER := &"pvz:peashooter"
+
 
 func _init() -> void:
 	adventure_level = 1
 	display_name = "1-1"
 	scene_id = BattleScenes.FRONT_DAY
 	wave_count = 4
-	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 1 关一行；权重 0 的只由固定规则放）
+	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 1 关一行；旗帜不参与随机）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag"]
 	## 原版 1-1 开局阳光 150（Dream `adventure_01_01.gd` 的 start_sun）
 	starting_sun = 150
+	## 首周目只开中间一行（原版 1-1 未铺草皮地图）
+	playable_rows = [2]
+	## 关卡专属底图 / 草皮揭示（原版 IMAGE_BACKGROUND1UNSODDED / IMAGE_SOD1ROW）
+	background_override = "res://pak/images/background1unsodded.jpg"
+	## 原图 jpg 外圈是黑底，按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）
+	sod_reveal_texture = "res://assets/image/background/sod1row.png"
+	sod_reveal_position = Vector2(19.0, 265.0)
+	sod_reveal_seconds = 1.0
+	## 原版本关通关奖励是向日葵种子包（掉落系统未接，见 `docs/模块/战斗.md` 的裁剪）
+	complete_loot = "sunflower_seed_packet"
+
+
+func run_flow(host: Node) -> void:
+	_host = host
+	if _has_resume_snapshot():
+		await init_lawn_mover(true)
+		if _is_cancelled():
+			return
+		await start_battle()
+		if _is_cancelled():
+			return
+		await gain(complete_loot)
+		return
+
+	var zombie_list: Array[StringName] = [&"pvz:normal"]
+	var cleared := is_cleared()
+
+	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
+	await show_zombie(zombie_list)
+	if _is_cancelled():
+		return
+	## 选卡；当前工程卡槽按解锁进度自动填好，只等玩家点「开始战斗」
+	await choose_card()
+	if _is_cancelled():
+		return
+	await camera_back()
+	if _is_cancelled():
+		return
+	## 小推车从屏幕外滚进来（不等到位，接着走教程）
+	await init_lawn_mover()
+	if _is_cancelled():
+		return
+	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪
+	await allow_operation()
+	if _is_cancelled():
+		return
+
+	if not cleared:
+		await _tutorial_flow()
+	else:
+		await ready_set_plant()
+	if _is_cancelled():
+		return
+
+	await start_battle()
+	if _is_cancelled():
+		return
+	## 重打已通关的关只给奖杯（本项目没有掉落实体，`complete_loot` 只记日志）
+	await gain(complete_loot)
+
+
+## 新手教程：一句话一个 await，顺序照搬原版 1-1 的教学节奏
+##（台词取自原版 `ADVICE_*` 条目，Dream `adventure_01_01.gd` 同款）
+func _tutorial_flow() -> void:
+	await arrow_card(PEASHOOTER)
+	await hint("点击种子包，把它捡起来！")
+	## 捡起种子包 / 已经种下去了，谁先到都算过（防止手快连点把教程卡死）
+	await wait_take_card(PEASHOOTER)
+	if _is_cancelled():
+		return
+	await hide_arrow()
+	await hint("点击草地种下你的种子！")
+	await wait_plant(1, PEASHOOTER)
+	if _is_cancelled():
+		return
+	await hint("干得漂亮！")
+	await wait_seconds(4.0)
+	if _is_cancelled():
+		return
+	## 掉一颗阳光，教玩家收
+	await spawn_sun(Vector2(360.0, 210.0), 25)
+	await arrow_sun()
+	await hint("点击收集掉落的阳光！")
+	await wait_collect_sun()
+	if _is_cancelled():
+		return
+	## 再掉一颗，让玩家攒够种第二株豌豆射手
+	await spawn_sun(Vector2(420.0, 210.0), 25)
+	await hint("继续收集阳光！\n你需要他们来种下更多植物！")
+	await wait_sun_enough(100)
+	if _is_cancelled():
+		return
+	await hint("太好了！你已经收集到了足够\n进行下一次种植的阳光！")
+	## 先让玩家自己动手 4 秒；没动手才补一句「点击豌豆射手」
+	if not await wait_plant_timeout(1, PEASHOOTER, 4.0):
+		await hint("点击豌豆射手，再种一棵！")
+		await wait_plant(1, PEASHOOTER)
+	if _is_cancelled():
+		return
+	await hint("别让僵尸靠近你的房子！")
+	await wait_seconds(4.0)
+	await hint("")
+	await hide_arrow()

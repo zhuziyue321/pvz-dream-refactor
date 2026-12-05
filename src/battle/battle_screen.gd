@@ -44,6 +44,24 @@ const ABORT_HOLD_TIME := 2.0
 ## 植物锚点 = 格子左上（R2GA 场景原点就是 reanim 原点），所以悬停格子中心时它正对格子。
 ## 缩放保持 1.0：跟手这株必须和种下去的**一样大**，原版也不缩。
 const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
+## 教程提示条 / 箭头场景
+const TUTORIAL_ADVICE_SCENE := "res://src/battle/tutorial/tutorial_advice.tscn"
+## 「准备…安放…植物」三张字卡（原版 `StartReadySetPlant.reanim` 的三条 track）
+const READY_TEXTURES: Array[String] = [
+	"res://pak/reanim/StartReady.png",
+	"res://pak/reanim/StartSet.png",
+	"res://pak/reanim/StartPlant.png",
+]
+## 三张字卡相对画面中心的落点（reanim 的 track x/y；Plant 另有 1.3 倍缩放）
+const READY_OFFSETS: Array[Vector2] = [
+	Vector2(-147.2, -63.7), Vector2(-150.3, -63.3), Vector2(-192.9, -91.4),
+]
+const READY_SCALES: Array[float] = [1.0, 1.0, 1.3]
+## 每张字卡停留时长（Dream `UIRemindWord.ready_set_plant()`）
+const READY_CARD_SECONDS := 0.6
+## 展示僵尸的预览份数 / 落点（原版 CutScene 把出怪表摆到草坪右侧）
+const ZOMBIE_PREVIEW_COUNT := 3
+const ZOMBIE_PREVIEW_X := [650.0, 700.0, 745.0]
 
 ## 选卡完成（流程事件 `BattleEventChooseCard` 等这个信号）
 signal choose_card_confirmed
@@ -101,6 +119,22 @@ var _resume_snapshot: Dictionary = {}
 var _resume_snapshot_loaded := false
 ## 暂停菜单里打开的图鉴覆盖层（原版 `AlmanacDialog` 的模态子对话框）
 var _almanac: Control = null
+## 教程提示条 + 箭头（1-1 首次游玩时由流程事件逐句驱动）
+var _tutorial_advice: TutorialAdvice = null
+## 「准备…安放…植物」三张字卡容器
+var _ready_set_layer: Control = null
+## 展示僵尸阶段摆在草坪右侧的预览僵尸（相机归位时清掉）
+var _preview_zombies: Array[Node] = []
+## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
+var _operation_allowed := false
+## 教程等待条件用的计数：捡起的卡 / 收走的阳光
+var _taken_cards: Dictionary = {}
+var _sun_collect_count := 0
+var _last_sun_value := -1
+## 当前箭头指向（0 = 收起，1 = 卡，2 = 阳光）与目标
+var _arrow_target := 0
+var _arrow_plant_id: StringName = &""
+var _arrow_sun: Sun = null
 
 
 func _ready() -> void:
@@ -113,6 +147,11 @@ func _ready() -> void:
 	_pause_dialog.restart_requested.connect(_restart_level)
 	_pause_dialog.main_menu_requested.connect(_return_to_menu)
 	_hide_overlay()
+	_create_tutorial_ui()
+	_create_ready_set_layer()
+	ModLoader.events.subscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
+	ModLoader.events.subscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
 
 	_entry = BattleLauncher.take()
 	if not _setup_level():
@@ -146,6 +185,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_tutorial_arrow()
 	if _flow == null or _leaving:
 		return
 	_hud_accum += delta
@@ -194,7 +234,12 @@ func _setup_level() -> bool:
 	if _level_def == null:
 		_abort("第 %d 关的定义取不到" % int(_entry["level"]))
 		return false
-	return _create_map()
+	if not _create_map():
+		return false
+	## 关卡专属底图 / 可玩行 / 草皮揭示（1-1 首周目：未铺草皮 + 只中间一行）
+	if _map != null:
+		_map.apply_level_variant(_level_def, int(_entry.get("round", 1)))
+	return true
 
 
 ## 实例化本关地图场景并摆进 `MapSlot`（装配交给战斗管理器，保证层序：地图 < HUD < 手持物）
@@ -343,6 +388,9 @@ func _on_sun_spawn_requested(payload: Dictionary) -> void:
 
 func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
+	ModLoader.events.unsubscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
+	ModLoader.events.unsubscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
+	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
 
 
 ## 建手持物系统：插在地图之上、HUD 之下（全屏面板又盖在 HUD 上，自然压住它）
@@ -415,8 +463,37 @@ func take_resume_snapshot() -> Dictionary:
 ## 展示僵尸：接实体后在这里生成预览僵尸 + 拉相机
 ##
 ## 原版这一拍不在画面上挂文字，所以这里只留空实现（等实体接上再填）。
-func show_zombie_preview(_zombie_ids: Array[StringName]) -> void:
-	pass
+func show_zombie_preview(zombie_ids: Array[StringName]) -> void:
+	_clear_zombie_preview()
+	if _manager == null or _manager.get_battlefield() == null:
+		return
+	var ids := zombie_ids.duplicate()
+	if ids.is_empty():
+		ids.append(&"pvz:normal")
+	var rows := _manager.get_row_count()
+	for i in range(ZOMBIE_PREVIEW_COUNT):
+		var animator := ZombieRegistry.create_animator(ModLoader.registries,
+			ids[i % ids.size()])
+		if animator == null:
+			continue
+		var row := clampi(i, 0, maxi(rows - 1, 0))
+		var y := 0.0
+		if _manager.get_map() != null:
+			y = _manager.get_map().get_zombie_y(ZOMBIE_PREVIEW_X[i], row)
+		else:
+			y = float(row) * 100.0 + BattleMap.LAWN_YMIN - BattleMap.ZOMBIE_Y_OFFSET
+		animator.position = Vector2(ZOMBIE_PREVIEW_X[i], y)
+		_manager.get_battlefield().add_child(animator)
+		animator.play_idle()
+		_preview_zombies.append(animator)
+	Log.info("战斗场景：展示僵尸预览（%d 只）" % _preview_zombies.size())
+
+
+func _clear_zombie_preview() -> void:
+	for node: Node in _preview_zombies:
+		if is_instance_valid(node):
+			node.queue_free()
+	_preview_zombies.clear()
 
 
 ## 选卡：显示面板并等玩家点「开始战斗」；退出关卡时由 `_return_to_menu()` 放行
@@ -500,7 +577,7 @@ func _on_all_waves_spawned() -> void:
 
 ## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（ESC 放下；右键不响应）
 func _on_packet_selected(index: int, card: CardDef) -> void:
-	if card == null:
+	if card == null or not _operation_allowed:
 		return
 	if _hud != null:
 		_hud.clear_shovel()
@@ -535,6 +612,8 @@ func _on_packet_rejected(index: int, reason: String) -> void:
 
 ## 铲子拿起 / 放下：拿起时把手持物换成铲子（光标由 HUD 画），放下时清掉
 func _on_shovel_toggled(held: bool) -> void:
+	if held and not _operation_allowed:
+		return
 	CoreEvents.emit(CoreEvents.HAND_SHOVEL_TOGGLED, {"held": held})
 	if held:
 		if _seed_bank != null:
@@ -577,7 +656,7 @@ func _make_plant_preview(card: CardDef) -> CanvasItem:
 ##
 ## 返回 true = 这次点击把卡用掉了（手持系统自动放下）；点在场外 / 不能种时返回 false 继续拿着。
 func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
-	if _manager == null or item == null:
+	if _manager == null or item == null or not _operation_allowed:
 		return false
 	var map := _manager.get_map()
 	if map == null:
@@ -715,6 +794,172 @@ func _unlock_display_name(item_id: String) -> String:
 			return "生存模式"
 		_:
 			return item_id
+#endregion
+
+
+#region 1-1 教程 / 演出宿主能力（关卡脚本只认这几个方法）
+## 建教程提示条：挂在 Overlay 上（HUD 之上），内部自己吃 IGNORE，不会挡草坪点击
+func _create_tutorial_ui() -> void:
+	var instance := AssetRegistry.instantiate(TUTORIAL_ADVICE_SCENE)
+	_tutorial_advice = instance as TutorialAdvice
+	if _tutorial_advice == null:
+		Log.error("战斗场景：教程提示条场景实例化失败（%s）" % TUTORIAL_ADVICE_SCENE)
+		if instance != null:
+			instance.free()
+		return
+	_overlay.add_child(_tutorial_advice)
+
+
+## 建「准备…安放…植物」字卡层（默认三张都藏着，由 `play_ready_set_plant()` 逐张亮）
+func _create_ready_set_layer() -> void:
+	_ready_set_layer = Control.new()
+	_ready_set_layer.name = "ReadySetLayer"
+	_ready_set_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(_ready_set_layer)
+	for path: String in READY_TEXTURES:
+		var rect := TextureRect.new()
+		rect.texture = AssetRegistry.get_texture(path)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rect.visible = false
+		_ready_set_layer.add_child(rect)
+
+
+## 提示条显示一句台词（空串 = 收起）
+func show_tutorial_hint(text: String) -> void:
+	if _tutorial_advice != null:
+		_tutorial_advice.show_advice(text)
+
+
+## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光
+func point_tutorial_arrow(target: int, plant_id: StringName) -> void:
+	_arrow_target = target
+	_arrow_plant_id = plant_id
+	if target == 0:
+		_arrow_sun = null
+		if _tutorial_advice != null:
+			_tutorial_advice.hide_pointer()
+
+
+## 教程专属：按关卡给的落点掉一颗阳光，顺便记下箭头要跟的那颗
+func spawn_tutorial_sun(position: Vector2, value: int) -> void:
+	if _sun_spawner == null:
+		return
+	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
+
+
+## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
+## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额
+func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
+	match kind:
+		0:
+			var taken := 0
+			if plant_id == &"":
+				for value: int in _taken_cards.values():
+					taken += value
+			else:
+				taken = int(_taken_cards.get(plant_id, 0))
+			## 玩家手快「拿卡 → 种下」连着点完时，种下也算捡过卡（Dream `_wait_select_plant` 同口径）
+			return {"count": maxi(taken, _count_plants(plant_id))}
+		1:
+			return {"count": _count_plants(plant_id)}
+		2:
+			return {"count": _sun_collect_count}
+		3:
+			return {"value": _seed_bank.sun if _seed_bank != null else 0}
+	return {}
+
+
+func _count_plants(plant_id: StringName) -> int:
+	if _manager == null or plant_id == &"":
+		return 0
+	var count := 0
+	for plant: Plant in _manager.get_plants():
+		if plant != null and is_instance_valid(plant) and plant.id == plant_id:
+			count += 1
+	return count
+
+
+## 放开玩家操作（教程排在开战之前，靠这一步把草坪打开）
+func set_operation_allowed(allowed: bool) -> void:
+	_operation_allowed = allowed
+	Log.info("战斗场景：玩家操作已%s" % ("放开" if allowed else "锁住"))
+
+
+## 小推车入场（车由 BattleManager 建好，这里只发「滚进来」指令）
+func play_lawn_mower_intro(instant: bool = false) -> void:
+	if _manager != null:
+		_manager.play_lawn_mower_intro(instant)
+
+
+## 「准备…安放…植物」：三张字卡依次亮 0.6 秒（原版 reanim 同拍）
+func play_ready_set_plant() -> void:
+	if _ready_set_layer == null:
+		return
+	var stream := AssetRegistry.get_audio("res://pak/sounds/readysetplant.ogg")
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	for i in range(READY_TEXTURES.size()):
+		var rect := _ready_set_layer.get_child(i) as TextureRect
+		if rect == null or rect.texture == null:
+			continue
+		rect.position = origin + Vector2(400.0, 300.0) + READY_OFFSETS[i]
+		rect.pivot_offset = rect.texture.get_size() * 0.5
+		rect.scale = Vector2(READY_SCALES[i], READY_SCALES[i])
+		rect.visible = true
+		await get_tree().create_timer(READY_CARD_SECONDS).timeout
+		if _leaving or not is_instance_valid(_ready_set_layer):
+			return
+		rect.visible = false
+	await get_tree().create_timer(0.4).timeout
+
+
+## 相机归位：本作没有相机平移（见 `docs/模块/战斗.md` 的裁剪），只把预览僵尸收掉
+func play_camera_back() -> void:
+	_clear_zombie_preview()
+	await get_tree().process_frame
+
+
+## 本关在本周目是否已经通关过（教程只播一次）
+func is_level_cleared() -> bool:
+	var dir := UserManager.get_current_user_dir()
+	if dir.is_empty():
+		return false
+	var save := AdventureSave.load_from_dir(dir)
+	return save.is_cleared(1, int(_entry.get("round", 1)))
+
+
+## 每帧重算箭头落点：卡片位置固定、阳光会掉下来，所以要跟着走
+func _update_tutorial_arrow() -> void:
+	if _tutorial_advice == null or not _tutorial_advice.has_pointer():
+		return
+	if _arrow_target == 1:
+		var origin := Vector2.ZERO
+		if _manager != null and _manager.get_map() != null:
+			origin = _manager.get_map().get_battle_origin()
+		## 1-1 只有豌豆射手一张卡（Slot 0），中心 = 卡槽原点 + (25, 50)
+		_tutorial_advice.update_pointer(origin + Vector2(25.0, 50.0))
+	elif _arrow_target == 2 and _arrow_sun != null and is_instance_valid(_arrow_sun):
+		_tutorial_advice.update_pointer(_arrow_sun.global_position)
+
+
+func _on_card_taken_for_tutorial(payload: Dictionary) -> void:
+	var id := StringName(payload.get("card_id", &""))
+	_taken_cards[id] = int(_taken_cards.get(id, 0)) + 1
+
+
+func _on_card_used_for_tutorial(payload: Dictionary) -> void:
+	var id := StringName(payload.get("card_id", &""))
+	_taken_cards[id] = maxi(int(_taken_cards.get(id, 0)), 1)
+
+
+func _on_sun_changed_for_tutorial(payload: Dictionary) -> void:
+	var value := int(payload.get("value", 0))
+	if _last_sun_value >= 0 and value > _last_sun_value:
+		_sun_collect_count += 1
+	_last_sun_value = value
 #endregion
 
 

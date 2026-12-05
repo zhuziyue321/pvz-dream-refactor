@@ -74,6 +74,16 @@ var starting_cards: Array[StringName] = []
 ## 本关允许出现的僵尸（`zombie` 表 id，原版 `gZombieAllowedLevels` 的一行）；
 ## 留空 = 按 `starting_level <= 本关` 兜底（模组关卡不用抄这张表）
 var allowed_zombies: Array[StringName] = []
+## 本关只开放哪几行（原版前四关逐关铺草皮：1-1 只中间一行）；空 = 全部行
+var playable_rows: Array[int] = []
+## 关卡专属底图（空 = 用场景底图）；1-1 首周目用 `background1unsodded.jpg`
+var background_override: String = ""
+## 草皮揭示图（原版 `IMAGE_SOD1ROW`，从左往右铺开）
+var sod_reveal_texture: String = ""
+## 草皮揭示图在板坐标的落点（原版 `239 - BOARD_OFFSET, 265`）
+var sod_reveal_position: Vector2 = Vector2(19.0, 265.0)
+## 草皮铺开的秒数（原版 `TimeRollSodStart..End`）
+var sod_reveal_seconds: float = 1.0
 
 ## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
@@ -162,6 +172,15 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 #endregion
 
 
+#region 单关地形（原版前四关逐关铺草皮）
+## 本周目实际能种 / 出怪的行；空 = 全部行（二周目起给满草皮）
+func get_playable_rows(round_index: int = 1) -> Array[int]:
+	if round_index > 1:
+		return []
+	return playable_rows.duplicate()
+#endregion
+
+
 #region 关卡流程（run_flow + 一步一个事件）
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
@@ -179,6 +198,10 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 func run_flow(host: Node) -> void:
 	_host = host
 	if _has_resume_snapshot():
+		## 续玩的这一局推车已经待命过，直接落位，不再重播入场
+		await init_lawn_mover(true)
+		if _is_cancelled():
+			return
 		await start_battle()
 		if _is_cancelled():
 			return
@@ -191,6 +214,9 @@ func run_flow(host: Node) -> void:
 		await choose_card()
 		if _is_cancelled():
 			return
+	await init_lawn_mover()
+	if _is_cancelled():
+		return
 	await start_battle()
 	if _is_cancelled():
 		return
@@ -226,6 +252,123 @@ func wait_seconds(seconds: float = 1.0) -> void:
 	var event := BattleEventWait.new()
 	event.wait_time = seconds
 	await _run_event(event, "等待 %s 秒" % str(seconds))
+
+
+#region 演出 / 教程快捷工具（与 Dream `LevelScriptBase` 同口径，全是一句一个事件）
+## 相机归位（展示僵尸之后）
+func camera_back() -> void:
+	await _run_event(BattleEventCameraBack.new(), "相机归位")
+
+
+## 让小推车从屏幕外滚进来（不等到位，流程继续往下走）
+## [param instant] 为 true 时直接落位（续玩快照用）
+func init_lawn_mover(instant: bool = false) -> void:
+	var event := BattleEventInitLawnMover.new()
+	event.instant = instant
+	await _run_event(event, "初始化小推车")
+
+
+## 放开玩家操作（能种 / 收阳光，但还没开战）
+func allow_operation() -> void:
+	await _run_event(BattleEventAllowOperation.new(), "允许操作")
+
+
+## 「准备…安放…植物」红字（重打已通关的关时用）
+func ready_set_plant() -> void:
+	await _run_event(BattleEventReadySetPlant.new(), "准备安放植物")
+
+
+## 屏幕底部提示条；空串 = 收起
+func hint(text: String = "") -> void:
+	var event := BattleEventHint.new()
+	event.text = text
+	await _run_event(event, "提示：" + text)
+
+
+## 箭头指向卡槽里的某张植物卡
+func arrow_card(plant_id: StringName) -> void:
+	var event := BattleEventArrow.new()
+	event.target = BattleEventArrow.Target.CARD
+	event.plant_id = plant_id
+	await _run_event(event, "箭头指向种子包")
+
+
+## 箭头指向场上的阳光
+func arrow_sun() -> void:
+	var event := BattleEventArrow.new()
+	event.target = BattleEventArrow.Target.SUN
+	await _run_event(event, "箭头指向阳光")
+
+
+## 收起箭头
+func hide_arrow() -> void:
+	await _run_event(BattleEventArrow.new(), "收起箭头")
+
+
+## 教程专属：单独掉一颗阳光
+func spawn_sun(position: Vector2 = Vector2(360.0, 210.0), value: int = 25) -> void:
+	var event := BattleEventSpawnSun.new()
+	event.position = position
+	event.value = value
+	await _run_event(event, "生成一颗阳光")
+
+
+## 等玩家捡起一张卡（plant_id 空 = 任意）
+func wait_take_card(plant_id: StringName = &"", timeout: float = 0.0) -> void:
+	await _wait_action(BattleEventWaitAction.Kind.TAKE_CARD, 1, plant_id, 0, timeout,
+		"等待玩家捡起卡片")
+
+
+## 等草坪上出现 count 株植物
+func wait_plant(count: int = 1, plant_id: StringName = &"") -> void:
+	await _wait_action(BattleEventWaitAction.Kind.PLANT, count, plant_id, 0, 0.0,
+		"等待玩家种下植物")
+
+
+## 限时等玩家种下 count 株：时限内种下返回 true，到点没动手返回 false
+func wait_plant_timeout(count: int = 1, plant_id: StringName = &"",
+		timeout: float = 4.0) -> bool:
+	var event := _make_action(BattleEventWaitAction.Kind.PLANT, count, plant_id, 0, timeout)
+	await _run_event(event, "限时等待玩家种下植物")
+	return event.is_done
+
+
+## 等玩家收走一颗阳光
+func wait_collect_sun() -> void:
+	await _wait_action(BattleEventWaitAction.Kind.COLLECT_SUN, 1, &"", 0, 0.0,
+		"等待玩家收集阳光")
+
+
+## 等阳光攒到 sun_value
+func wait_sun_enough(sun_value: int = 100) -> void:
+	await _wait_action(BattleEventWaitAction.Kind.SUN_ENOUGH, 0, &"", sun_value, 0.0,
+		"等待阳光足够")
+
+
+func _make_action(kind: BattleEventWaitAction.Kind, count: int, plant_id: StringName,
+		sun_value: int, timeout: float) -> BattleEventWaitAction:
+	var event := BattleEventWaitAction.new()
+	event.kind = kind
+	event.count = count
+	event.plant_id = plant_id
+	event.sun_value = sun_value
+	event.timeout = timeout
+	return event
+
+
+func _wait_action(kind: BattleEventWaitAction.Kind, count: int, plant_id: StringName,
+		sun_value: int, timeout: float, note: String) -> void:
+	await _run_event(_make_action(kind, count, plant_id, sun_value, timeout), note)
+
+
+## 本关在当前周目是否已经通关过（教程 / 一次性演出只播一次）
+func is_cleared() -> bool:
+	if _host == null or not is_instance_valid(_host):
+		return false
+	if _host.has_method("is_level_cleared"):
+		return bool(_host.is_level_cleared())
+	return false
+#endregion
 
 
 ## 跑一个流程事件：填备注后 await 它的 run()

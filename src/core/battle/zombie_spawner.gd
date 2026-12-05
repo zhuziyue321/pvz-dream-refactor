@@ -13,7 +13,8 @@ extends Node
 ## 一波同帧全部生成，位置只在 0~40 像素里随机错开；旗帜波再整体往场外挪 40 像素。
 ##
 ## 与原版的差异：
-##   · 钉耙吸引 / 割草机行保护没接 → 可用行均等随机（原版是平滑权重）；
+##   · 割草机行保护已接（原版 `mWaveRowGotLawnMowered` 的 0.01 / 0.5 权重）；
+##   · 钉耙吸引没接 → 其余可用行均等随机（原版是平滑权重）；
 ##   · 泳池行的普通僵尸原版会在同一份 reanim 里显示 `Zombie_duckytube` 轨道，
 ##     本作僵尸模块还没接「按行显示部件」，这里直接换成 `pvz:ducky_tube`（同血同速）；
 ##     路障 / 铁桶 / 旗帜的鸭子圈轨道同样没接，先保持原类型（画面差异见 docs）。
@@ -101,7 +102,9 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 #region 内部：选行 / 换皮
 ## 挑一条这一只僵尸能走的行（原版 `Board::PickRowForNewZombie()`）
 ##
-## 可用行均等随机；一行都挑不出来时退回全部行 —— 宁可放在不合地形的行，
+## 可用行按「丢车保护」加权随机：刚丢车的行权重降到 0.01，下一波 0.5，
+## 再往后恢复 1.0（原版 `mWaveRowGotLawnMowered` 的口径）。
+## 一行都挑不出来时退回全部行 —— 宁可放在不合地形的行，
 ## 也不要「本波少了一只」把清场判定拖住。
 func _pick_lane(zombie_id: StringName, wave_number: int) -> int:
 	var rows := manager.get_row_count()
@@ -111,12 +114,50 @@ func _pick_lane(zombie_id: StringName, wave_number: int) -> int:
 	var wave_index := maxi(wave_number - 1, 0)
 	var candidates: Array[int] = []
 	for row in range(rows):
+		## 1-1 首周目只有中间一行铺了草皮，僵尸也只能从这一行来
+		if map != null and not map.can_use_row(row):
+			continue
 		if _row_allows(zombie_id, row, wave_index, map, rows):
 			candidates.append(row)
 	if candidates.is_empty():
 		for row in range(rows):
-			candidates.append(row)
-	return candidates[_rng.randi_range(0, candidates.size() - 1)]
+			if map == null or map.can_use_row(row):
+				candidates.append(row)
+	if candidates.is_empty():
+		candidates.append(0)
+	return _weighted_pick(candidates, wave_number)
+
+
+## 原版 `PickRowForNewZombie()` 的丢车保护：
+## `waves_mowered = theWave - mWaveRowGotLawnMowered[row]`，≤1 → 0.01、==2 → 0.5、其余 1.0
+func _mower_row_weight(row: int, wave_number: int) -> float:
+	var triggered_wave := manager.get_mower_triggered_wave(row)
+	if triggered_wave < 0:
+		return 1.0
+	var waves_since := wave_number - triggered_wave
+	if waves_since <= 1:
+		return 0.01
+	if waves_since == 2:
+		return 0.5
+	return 1.0
+
+
+func _weighted_pick(candidates: Array[int], wave_number: int) -> int:
+	var weights: Array[float] = []
+	var total := 0.0
+	for row: int in candidates:
+		var weight := _mower_row_weight(row, wave_number)
+		weights.append(weight)
+		total += weight
+	if total <= 0.0:
+		return candidates[_rng.randi_range(0, candidates.size() - 1)]
+	var pick := _rng.randf_range(0.0, total)
+	var accumulated := 0.0
+	for i in range(candidates.size()):
+		accumulated += weights[i]
+		if pick <= accumulated:
+			return candidates[i]
+	return candidates[candidates.size() - 1]
 
 
 ## 这一行放不放得下这种僵尸（原版 `Board::RowCanHaveZombieType()`）

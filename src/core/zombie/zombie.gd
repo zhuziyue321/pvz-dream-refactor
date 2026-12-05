@@ -21,6 +21,22 @@ signal reached_house()
 ## 倒地动画播完后多久兜底移除（动画信号丢失时不至于留个不动的死僵尸）
 const DIE_FALLBACK_SECONDS := 3.0
 
+## 原版 `LawnMoweredZombie.reanim` 的 8 帧（`mAnimRate = 8` → 每帧 0.125 秒）：
+## 被碾后本体只做变换（翻滚 + 位移 + 缩扁），播完即 `DieWithLoot()`；
+## 这里用同一组关键帧插值本体 transform，不额外换贴图。
+const MOW_FRAME_SECONDS := 1.0 / 8.0
+const MOW_OFFSETS: Array[Vector2] = [
+	Vector2(0.0, 0.0), Vector2(70.8, -7.9), Vector2(134.9, 22.8),
+	Vector2(172.5, 82.9), Vector2(175.5, 92.2), Vector2(178.7, 101.4),
+	Vector2(181.8, 110.6), Vector2(184.9, 119.8),
+]
+const MOW_ROTATIONS: Array[float] = [0.0, 0.569, 1.138, 1.707, 1.707, 1.707, 1.707, 1.707]
+const MOW_SCALES: Array[Vector2] = [
+	Vector2(1.001, 1.0), Vector2(0.999, 0.999), Vector2(0.999, 0.999),
+	Vector2(1.0, 1.0), Vector2(0.815, 1.010), Vector2(0.631, 1.020),
+	Vector2(0.447, 1.031), Vector2(0.263, 1.042),
+]
+
 ## 原版逻辑帧率：`mAnimTicksPerFrame` 是「每动画帧占几个逻辑 tick」
 const LOGIC_TICKS_PER_SECOND := 100.0
 ## R2GA 转出来的动画按 reanim 的 12 fps 生成（`.tres` 的 `step = 1/12`）：
@@ -82,6 +98,7 @@ enum State {
 	WALK,
 	EAT,
 	VAULT,
+	MOWERED,
 	DIE,
 }
 
@@ -95,6 +112,8 @@ var walk: ZombieWalkComponent = null
 var eat: ZombieEatComponent = null
 ## 撑杆跳组件（只有 `pvz:pole_vaulter` 会建）
 var vault: ZombieVaultComponent = null
+## 受击闪白 / 护甲回弹组件（三层计时器，状态只存组件里）
+var hit_flash: ZombieHitFlashComponent = null
 
 ## 头盔 / 护盾的血量与上限（原版 `mHelmHealth` / `mShieldHealth`；0 = 已经掉了或本来没有）
 var helmet_health := 0
@@ -112,6 +131,11 @@ var _has_arm := true
 var _has_head := true
 ## 撑杆跳是否已跳过一次（原版 `PHASE_POLEVAULTER_POST_VAULT`）
 var _vaulted := false
+## 是否已被推车碾到（状态单独存一份，避免同一帧多次 `mow_down()`）
+var _mowed := false
+var _mow_elapsed := 0.0
+var _mow_start_pos := Vector2.ZERO
+var _mow_start_scale := Vector2.ONE
 
 
 ## 装配：`ZombieDef` → 身份 / 血量（`ZombieDef.body_health`，不含头盔护盾）+ 动画
@@ -156,6 +180,13 @@ func _setup_behavior() -> void:
 		add_child(vault)
 		vault.setup(self)
 
+	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
+	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
+	hit_flash = ZombieHitFlashComponent.new()
+	hit_flash.name = "HitFlashComponent"
+	add_child(hit_flash)
+	hit_flash.setup(self)
+
 
 ## 僵尸播放器：`ZombieAnimator`（角色别名走 `ZombieDef` + 部件遮罩 + 手动推进）
 func _create_animator() -> ReanimAnimator:
@@ -175,6 +206,11 @@ func _shadow_profile() -> ShadowProfile:
 ## 僵尸原画朝左：`facing = -1` 时不镜像，掉头朝右才翻
 func _native_facing() -> int:
 	return -1
+
+
+## 同一行内僵尸压在植物(10)之上、小推车(40)之下（Dream：`row * 50 + 30`）
+func _z_index_offset() -> int:
+	return 30
 
 
 func _ready() -> void:
@@ -198,6 +234,9 @@ func _install_flag_pole() -> void:
 
 ## 冰冻只做计时：速度 / 动画倍率由各组件与 `_walk_anim_speed()` / `_eat_anim_speed()` 现算
 func _process(delta: float) -> void:
+	if state == State.MOWERED:
+		_advance_mowed(delta)
+		return
 	if _chill_left <= 0.0:
 		return
 	_chill_left = maxf(_chill_left - delta, 0.0)
@@ -245,7 +284,8 @@ func is_eating() -> bool:
 
 ## 现在能不能被行走组件推进：活着、不啃、不在撑杆跳腾空（原版 `ZombieNotWalking()`）
 func can_walk() -> bool:
-	return is_alive() and state != State.EAT and state != State.VAULT
+	return is_alive() and state != State.EAT and state != State.VAULT \
+			and state != State.MOWERED
 
 
 ## 撑杆跳起跳（由 `ZombieVaultComponent` 调）：宿主只切状态 + 播跳跃动画
@@ -310,12 +350,66 @@ func _refresh_anim_speed() -> void:
 #endregion
 
 
+#region 被推车碾
+## 被小推车碾到（原版 `Zombie::MowDown()`）：停行为、藏影子，播完 8 帧翻滚再 `die()`。
+##
+## 原版把 `REANIM_LAWN_MOWERED_ZOMBIE` 的空 locator 轨道叠在本体动画上，
+## 这里直接用同一组关键帧插值本体 transform（见文件头常量），演出口径一致、不改贴图。
+func mow_down() -> bool:
+	if _death_started or _mowed or is_boss():
+		return false
+	_mowed = true
+	state = State.MOWERED
+	set_death_cause(&"mower")
+	if walk != null:
+		walk.passive = true
+	if eat != null:
+		eat.set_process(false)
+	if vault != null:
+		vault.set_process(false)
+	if hit_flash != null:
+		hit_flash.set_process(false)
+	if shadow != null:
+		shadow.visible = false
+	_mow_elapsed = 0.0
+	_mow_start_pos = position
+	_mow_start_scale = scale
+	return true
+
+
+func _advance_mowed(delta: float) -> void:
+	_mow_elapsed += delta
+	var progress := clampf(_mow_elapsed / MOW_FRAME_SECONDS, 0.0,
+			float(MOW_OFFSETS.size() - 1))
+	var index := floori(progress)
+	var next_index := mini(index + 1, MOW_OFFSETS.size() - 1)
+	var weight := progress - float(index)
+	position = _mow_start_pos + MOW_OFFSETS[index].lerp(MOW_OFFSETS[next_index], weight)
+	rotation = lerpf(MOW_ROTATIONS[index], MOW_ROTATIONS[next_index], weight)
+	var from_scale := MOW_SCALES[index]
+	var to_scale := MOW_SCALES[next_index]
+	scale = Vector2(
+		_mow_start_scale.x * lerpf(from_scale.x, to_scale.x, weight),
+		_mow_start_scale.y * lerpf(from_scale.y, to_scale.y, weight),
+	)
+	if _mow_elapsed >= MOW_FRAME_SECONDS * float(MOW_OFFSETS.size() - 1):
+		die()
+
+
+func is_mowed() -> bool:
+	return _mowed
+#endregion
+
+
 #region 冰冻
 ## 冰冻（原版 `ApplyChill(true)`）：走路 / 啃食速度与动画都砍半，持续 10 秒，重复命中刷新时长
 func apply_chill(seconds: float = CHILL_SECONDS) -> void:
 	var was_chilled := is_chilled()
 	_chill_left = maxf(_chill_left, maxf(seconds, 0.0))
 	if not was_chilled:
+		## 原版 `ApplyChill(true)` 首次命中把三层受击计数都写成 25
+		if hit_flash != null:
+			hit_flash.flash_all()
 		_refresh_anim_speed()
 
 
@@ -368,16 +462,36 @@ func take_damage(amount: int) -> int:
 		return get_health()
 	## 原版 `Zombie::TakeDamage()` 的扣除顺序：飞行血 → 护盾 → 头盔 → 本体
 	var remaining := amount
+	var shield_hit := false
+	var helmet_hit := false
 	if shield_health > 0:
+		var shield_before := shield_health
 		remaining = _take_shield_damage(remaining)
+		shield_hit = shield_health < shield_before
 	if remaining > 0 and helmet_health > 0:
+		var helmet_before := helmet_health
 		remaining = _take_helm_damage(remaining)
+		helmet_hit = helmet_health < helmet_before
 	if remaining <= 0:
 		## 护甲把这一发吃干净了：本体血量不动，也不触发掉胳膊 / 掉头
+		_play_hit_flash(shield_hit, helmet_hit, false)
 		return get_health()
 	var left := super.take_damage(remaining)
+	_play_hit_flash(shield_hit, helmet_hit, true)
 	_update_damage_states()
 	return left
+
+
+## 按实际吃伤害的那一层点亮受击反馈（护甲吃干净时本体不亮）
+func _play_hit_flash(shield_hit: bool, helmet_hit: bool, body_hit: bool) -> void:
+	if hit_flash == null:
+		return
+	if shield_hit:
+		hit_flash.flash_shield()
+	elif helmet_hit:
+		hit_flash.flash_helmet()
+	elif body_hit:
+		hit_flash.flash_body()
 
 
 ## 护盾先挨打（铁网门 1100）：破损分档换贴图，归零藏盾和门手臂、露出普通手臂
@@ -527,6 +641,11 @@ func on_reached_house() -> void:
 ## 倒地：播完 `death` 再消失（原版僵尸要留下尸体一段时间，这里先按「播完即清」）
 func _on_died() -> void:
 	state = State.DIE
+	## 被碾的僵尸已经翻滚出去了（原版 `UpdateMowered()` 直接 `DieWithLoot()`），
+	## 不再叠一遍倒地动画
+	if _mowed:
+		_dispose()
+		return
 	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
 	if shadow != null:
 		shadow.visible = false
