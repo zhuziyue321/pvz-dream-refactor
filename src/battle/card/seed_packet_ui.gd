@@ -11,7 +11,8 @@ extends Control
 ##   · 卡面缩放 / 落点：照原版 `DrawSeedPacket()` 的 switch 表（默认 0.5、偏移 (5,9)）；
 ##   · 冷却遮罩：原版把卡面顶部 `round(68 * 剩余比例) + 2` 高重画成 colorize(64) 的暗版，
 ##     等价于盖一层 75% 黑（色彩 ×0.25），卡面和底板一起变暗；
-##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗。
+##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
+##   · 选卡界面里「已被选走」的格子：留一张整卡压暗的暗版卡（原版 grayness 55，见 `set_ghost_mode()`）。
 ##
 ## 卡面底板 / 卡面植物都在 `clip_contents` 里，超出卡片的部分会被裁掉（原版靠 ClipRect）。
 
@@ -33,6 +34,9 @@ const MASK_HEIGHT := 68.0
 const COOLDOWN_TINT := Color(0.0, 0.0, 0.0, 0.75)
 ## 用不起时整卡压暗（原版 `aGrayness = 128`，128/255 ≈ 0.5）
 const DISABLED_TINT := Color(0.5, 0.5, 0.5, 1.0)
+## 选卡里「已经选走」留在格子的暗版卡：原版 `DrawSeedPacket(..., theGrayness = 55, ...)`，
+## 55/255 ≈ 0.216，整卡（底板 + 卡面 + 价格）一起压暗
+const GHOST_TINT := Color(0.2157, 0.2157, 0.2157, 1.0)
 ## 卡面植物默认缩放 / 落点（原版 `aScale = 0.5`、`aOffsetX = 5`、`aOffsetY = 8 + 1`）
 const THUMBNAIL_DEFAULT_SCALE := 0.5
 const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
@@ -122,6 +126,15 @@ func set_chooser_mode() -> void:
 	modulate = Color.WHITE
 	_cost_label.modulate = Color.WHITE
 	self_modulate = Color.WHITE
+
+
+## 选卡界面用：留在候选格里的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, theDrawCost = true)`）。
+##
+## 只当背景板用：整卡压暗，点击穿过（原版这张不是可点控件，选中 / 退回都判 `mChosenSeeds` 的状态）。
+func set_ghost_mode() -> void:
+	set_chooser_mode()
+	modulate = GHOST_TINT
+	_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 ## 底板贴图：普通卡返回 2 倍图（`TextureRect` 会把它拉到 50x70，等于原版 0.5 缩放）；

@@ -75,8 +75,9 @@ enum State {
 var _candidates: Array[CardDef] = []
 ## 每张候选的控件（下标与 `_candidates` 一致）
 var _candidate_widgets: Array[SeedPacketWidget] = []
-## 候选格上的剪影（卡被选走后露出来）
-var _grid_shadows: Array[TextureRect] = []
+## 候选格上「已经被选走」留下的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, ...)`）；
+## 惰性创建：只给真正被选走的那几张建，下标与 `_candidates` 一致（没建 = null）
+var _grid_ghosts: Array[SeedPacketWidget] = []
 ## 卡槽每格底下的剪影（槽空着时露出来）
 var _bank_shadows: Array[TextureRect] = []
 ## 卡槽每格放着哪张候选（-1 = 空）
@@ -137,18 +138,9 @@ func play_close() -> void:
 
 
 #region 建界面
-## 候选格：每张卡一个控件 + 一个「被选走后留下的剪影」
+## 候选格：每张卡一个控件；被选走后原位留一张暗版卡（见 `_show_grid_ghost()`）
 func _build_grid() -> void:
-	for i in _candidates.size():
-		var shadow := TextureRect.new()
-		shadow.name = "Shadow%d" % i
-		shadow.texture = AssetRegistry.get_texture(SILHOUETTE_TEXTURE)
-		shadow.size = CARD_SIZE
-		shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		shadow.visible = false
-		_shadow_layer.add_child(shadow)
-		_grid_shadows.append(shadow)
-
+	_grid_ghosts.resize(_candidates.size())
 	for i in _candidates.size():
 		var widget := AssetRegistry.instantiate(CARD_SCENE) as SeedPacketWidget
 		if widget == null:
@@ -194,8 +186,9 @@ func _apply_preselected(preselected: Array[CardDef]) -> void:
 			widget.position = _bank_position(slot)
 			widget.ensure_thumbnail()
 	_update_bank_shadows()
-	for i in _grid_shadows.size():
-		_grid_shadows[i].visible = _states[i] == State.IN_BANK
+	for i in _states.size():
+		if _states[i] == State.IN_BANK:
+			_show_grid_ghost(i)
 
 
 func _find_candidate_index(card_id: StringName) -> int:
@@ -203,6 +196,46 @@ func _find_candidate_index(card_id: StringName) -> int:
 		if _candidates[i].id == card_id:
 			return i
 	return -1
+
+
+## 候选格原位留一张暗版卡（原版 `DrawSeedPacket(grayness = 55)`）：
+## 整卡压暗、不挡点击；同一张卡反复选中 / 退回只建一次
+func _show_grid_ghost(index: int) -> void:
+	var ghost := _get_grid_ghost(index)
+	if ghost == null:
+		return
+	ghost.position = _grid_position(index)
+	ghost.ensure_thumbnail()
+	ghost.visible = true
+
+
+func _hide_grid_ghost(index: int) -> void:
+	if index < 0 or index >= _grid_ghosts.size():
+		return
+	var ghost := _grid_ghosts[index]
+	if ghost != null:
+		ghost.visible = false
+
+
+## 暗版卡惰性创建（一屏几十张候选卡，只有被选走的才建）
+func _get_grid_ghost(index: int) -> SeedPacketWidget:
+	if index < 0 or index >= _candidates.size():
+		return null
+	if _grid_ghosts.size() < _candidates.size():
+		_grid_ghosts.resize(_candidates.size())
+	if _grid_ghosts[index] != null:
+		return _grid_ghosts[index]
+	var ghost := AssetRegistry.instantiate(CARD_SCENE) as SeedPacketWidget
+	if ghost == null:
+		Log.error("选卡界面：第 %d 张卡的暗版卡建不起来" % index)
+		return null
+	_shadow_layer.add_child(ghost)
+	ghost.name = "Ghost%d" % index
+	ghost.setup(index, _candidates[index], true)
+	ghost.set_ghost_mode()
+	ghost.position = _grid_position(index)
+	_grid_ghosts[index] = ghost
+	return ghost
 #endregion
 
 
@@ -219,14 +252,15 @@ func _bank_position(slot: int) -> Vector2:
 	return Vector2(SeedBankWidget.get_packet_x(_bank_indices.size(), slot), 8.0)
 
 
-## 把还在候选区里的卡 / 剪影摆回当前滚动位置
+## 把还在候选区里的卡 / 暗版卡摆回当前滚动位置
 func _apply_grid_layout() -> void:
 	for i in _candidate_widgets.size():
 		if _states[i] != State.IN_CHOOSER:
 			continue
 		_candidate_widgets[i].position = _grid_position(i)
-	for i in _grid_shadows.size():
-		_grid_shadows[i].position = _grid_position(i)
+	for i in _grid_ghosts.size():
+		if _grid_ghosts[i] != null:
+			_grid_ghosts[i].position = _grid_position(i)
 
 
 ## 滚动上限：内容高度 - 可视高度（候选不足一屏就是 0）
@@ -290,7 +324,7 @@ func _place_in_bank(index: int) -> void:
 	_states[index] = State.IN_BANK
 	_play_sfx(SFX_TAP)
 	_update_bank_shadows()
-	_grid_shadows[index].visible = true
+	_show_grid_ghost(index)
 	var widget := _candidate_widgets[index] if index < _candidate_widgets.size() else null
 	if widget != null:
 		widget.ensure_thumbnail()
@@ -310,7 +344,7 @@ func _return_to_chooser(index: int) -> void:
 	_states[index] = State.IN_CHOOSER
 	_play_sfx(SFX_TAP)
 	_update_bank_shadows()
-	_grid_shadows[index].visible = false
+	_hide_grid_ghost(index)
 	var widget := _candidate_widgets[index] if index < _candidate_widgets.size() else null
 	if widget != null:
 		_fly(widget, _candidate_layer, _grid_position(index), FLY_TIME)
