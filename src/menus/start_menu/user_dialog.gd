@@ -168,8 +168,7 @@ func _refresh_action_buttons() -> void:
 
 
 func _set_action_enabled(button: PvzStoneButton, enabled: bool) -> void:
-	button.disabled = not enabled
-	button.queue_redraw()
+	button.set_action_enabled(enabled)
 
 
 func _show_list_error(text: String) -> void:

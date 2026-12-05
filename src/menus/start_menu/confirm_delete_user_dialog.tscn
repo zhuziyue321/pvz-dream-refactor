@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://src/menus/start_menu/confirm_delete_user_dialog.gd" id="1_root"]
 [ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_dialog_frame.tscn" id="2_frame"]
-[ext_resource type="Script" path="res://src/ui/widgets/pvz_stone_button.gd" id="3_button"]
+[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_stone_button.tscn" id="3_button"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="4_font"]
 
 [node name="ConfirmDeleteUserDialog" type="Control"]
@@ -65,12 +65,8 @@ autowrap_mode = 3
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="Yes" type="BaseButton" parent="Panel/Confirm/Buttons"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="Yes" parent="Panel/Confirm/Buttons" instance=ExtResource("3_button")]
 label_text = "是"
 
-[node name="No" type="BaseButton" parent="Panel/Confirm/Buttons"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="No" parent="Panel/Confirm/Buttons" instance=ExtResource("3_button")]
 label_text = "否"

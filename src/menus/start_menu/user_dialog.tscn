@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://src/menus/start_menu/user_dialog.gd" id="1_root"]
 [ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_dialog_frame.tscn" id="2_frame"]
-[ext_resource type="Script" path="res://src/ui/widgets/pvz_stone_button.gd" id="3_button"]
+[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_stone_button.tscn" id="3_button"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="4_font"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_list"]
@@ -169,22 +169,14 @@ theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 8
 columns = 2
 
-[node name="Rename" type="BaseButton" parent="Panel/ActionGrid"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="Rename" parent="Panel/ActionGrid" instance=ExtResource("3_button")]
 label_text = "重命名"
 
-[node name="Delete" type="BaseButton" parent="Panel/ActionGrid"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="Delete" parent="Panel/ActionGrid" instance=ExtResource("3_button")]
 label_text = "删除"
 
-[node name="Ok" type="BaseButton" parent="Panel/ActionGrid"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="Ok" parent="Panel/ActionGrid" instance=ExtResource("3_button")]
 label_text = "好"
 
-[node name="Cancel" type="BaseButton" parent="Panel/ActionGrid"]
-custom_minimum_size = Vector2(117, 46)
-script = ExtResource("3_button")
+[node name="Cancel" parent="Panel/ActionGrid" instance=ExtResource("3_button")]
 label_text = "取消"
