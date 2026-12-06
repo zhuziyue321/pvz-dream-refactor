@@ -31,7 +31,7 @@ layout_mode = 0
 offset_right = 50.0
 offset_bottom = 70.0
 mouse_filter = 2
-color = Color(0, 0, 0, 0.75)
+color = Color(0, 0, 0, 0.5)
 
 [node name="CostLabel" type="Label" parent="."]
 layout_mode = 0

@@ -12,12 +12,14 @@ extends Control
 ##   · 价格数字：右沿 `x = 32`、基线 `y = 64`（原版 `aTextOffsetX = 32 - StringWidth`、
 ##     `aTextOffsetY = ascent + 54` 是**基线**，`Pico129.txt` 的 `LayerSetAscent Main 10` →
 ##     基线 64，字框 54~66；本场景 `CostLabel` 顶对齐 + 13 号字（ascent 12）→ `offset_top = 52`）；
-##   · 冷却遮罩：原版把卡面顶部 `round(68 * 剩余比例) + 2` 高重画成 colorize(64) 的暗版，
-##     等价于盖一层 75% 黑（色彩 ×0.25），卡面和底板一起变暗；
+##   · 冷却：`DrawSeedPacket()` 的 `thePercentDark > 0` 一支会给**整卡**先上 128（×0.5），
+##     再把顶部 `round(68 * 剩余比例) + 2` 高那一条重画成 colorize(64)（×0.25）。
+##     这里用「整卡 modulate ×0.5 + 顶部黑 50% 遮罩」等价实现（0.5 × 0.5 = 0.25）；
 ##   · 拿在手上：原版 `SeedPacket::MouseDown` 成功那拍 `Deactivate()`（`mActive = false`、
-##     `mRefreshTime = 0`），`Draw()` 算出 `aPercentDark = 1.0` → 整卡都是那层暗版（黑 75%）；
-##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
-##     判据里带 `aDrawCost` —— 传送带 / 老虎机不画价格，整条压暗也就不生效；
+##     `mRefreshTime = 0`），`Draw()` 算出 `aPercentDark = 1.0` → 顶条盖满整卡，净 ×0.25；
+##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5）；与冷却中整卡亮度**一样**，
+##     差别只在冷却多一条顶部更暗的条。判据里带 `aDrawCost` —— 传送带 / 老虎机不画价格，
+##     整条压暗也就不生效；
 ##   · 刚能点：原版 `SeedPacket::FlashIfReady()` 贴一张 `IMAGE_SEEDPACKETFLASH` 白闪（`SeedPacketFlash.png`），
 ##     判据是 `CanPickUp()`（冷却完 + 阳光够），见 `flash_ready()`；
 ##   · 选卡界面里「已被选走」的格子：留一张整卡压暗的暗版卡（原版 grayness 55，见 `set_ghost_mode()`）。
@@ -234,6 +236,7 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 	if cooling:
 		_cooldown_mask.visible = true
 		## 原版 `int aDarknessHeight = FloatRoundToInt(68.0f * thePercentDark) + 2`
+		## 遮罩是黑 50%（见 `seed_packet_ui.tscn`）：叠在整卡那层 ×0.5 上正好是原版重画的 64
 		_cooldown_mask.size = Vector2(CARD_SIZE.x, float(roundi(MASK_HEIGHT * dark_ratio)) + 2.0)
 	else:
 		_cooldown_mask.visible = false
@@ -255,8 +258,14 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 		modulate = GlobalUtils.flashing_color_at(clock_seconds, TUTORIAL_FLASH_SECONDS)
 		_cost_label.modulate = Color.WHITE
 		return
-	## 原版只有「阳光不够」才整卡 grayness 128；冷却只压顶部那一条，不动整卡
-	modulate = Color.WHITE if affordable else DISABLED_TINT
+	## 原版 `DrawSeedPacket()` 的取色顺序：
+	##   · `theGrayness != 255`（阳光不够 / 拿在手上被 `Board` 判灰）→ 整卡先按 128 画；
+	##   · 否则 `thePercentDark > 0`（冷却中 / 拿在手上）→ **整卡也先按 128 画**；
+	##   · 之后不论哪一支，只要 `thePercentDark > 0`，再在顶部
+	##     `round(68 * 剩余比例) + 2` 那一条里把底板 + 卡面植物重画成 64。
+	## 所以「整卡 ×0.5」= 阳光不够 **或** 冷却中（两者整卡亮度一样，冷却只多那条更暗的顶条）；
+	## 顶条由 `CooldownMask`（黑 50%）叠在这层 ×0.5 上 → 净 ×0.25。
+	modulate = DISABLED_TINT if (not affordable or cooling) else Color.WHITE
 	## 原版冷却中价格数字也按 128 压暗（`else if (aPercentDark > 0)` 那一支）；
 	## 阳光不足时整卡已经压暗过，别叠第二次
 	_cost_label.modulate = DISABLED_TINT if (cooling and affordable) else Color.WHITE
