@@ -169,9 +169,11 @@ func play_open() -> void:
 ## 所以它们停在原位、不跟着面板下滑 —— 跟着滑会与 HUD 上同样的木牌 / 卡槽位重叠成两份。
 ## 这里用同一条曲线反向补间这两个子层，等于把它们钉在棋盘坐标上。
 ##
-## 返回 `Tween.finished` 而不是自己 await：原版这一段与镜头左移同拍（4500 tick）起、
-## 并行播，宿主需要「起滑出」但不必等它，所以调用点可以只存信号、稍后再 await。
-func play_close() -> Signal:
+## 返回补间本体而不是它的 `finished` 信号：原版这一段与镜头左移同拍（4500 tick）起、并行播，
+## 宿主需要「起滑出」但不必立刻等它。而 `Tween` 一跑完就被场景树回收，只存信号的话晚一步
+## await 会报 `Parameter "obj" is null` —— 留着本体，调用点才能先 `is_valid() / is_running()`
+## 判断再决定等不等（见 `battle_screen.gd` 的 `_await_tween()`）。
+func play_close() -> Tween:
 	_confirmed = true
 	_start_button.disabled = true
 	_start_glow.hide()
@@ -187,7 +189,7 @@ func play_close() -> Signal:
 	tween.tween_property(_bank_layer, "position:y",
 		_bank_layer.position.y - SLIDE_OFFSET, SLIDE_TIME)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	return tween.finished
+	return tween
 
 
 #region 建界面

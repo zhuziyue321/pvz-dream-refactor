@@ -640,7 +640,7 @@ func begin_choose_card() -> void:
 	await play_camera_back()
 	if _leaving:
 		return
-	await closing
+	await _await_tween(closing)
 	_free_chooser()
 
 
@@ -688,10 +688,20 @@ func _run_seed_chooser() -> Array:
 ## 起选卡面板滑出，立刻返回「滑完」的信号（面板不在时给一个立刻完成的计时器信号）
 ##
 ## 原版滑出与镜头左移同拍起、并行播，所以这里不能自己 await 完再让宿主起左移。
-func _close_seed_chooser() -> Signal:
+func _close_seed_chooser() -> Tween:
 	if _chooser != null and is_instance_valid(_chooser):
 		return _chooser.play_close()
-	return get_tree().create_timer(0.0, false).timeout
+	return null
+
+
+## 等一条「可能早就跑完」的补间：`Tween` 结束即被场景树回收，直接 `await tween.finished`
+## 会对已回收对象 connect（`Parameter "obj" is null`），或者等一个已经发射过的信号而永久挂住。
+## 所以先看 `is_valid() / is_running()`，跑完（或本来就没有）就只让一帧。
+func _await_tween(tween: Tween) -> void:
+	if tween != null and tween.is_valid() and tween.is_running():
+		await tween.finished
+		return
+	await get_tree().process_frame
 
 
 ## 收掉选卡界面：卡片 / 铲子还给 HUD，Overlay 放开点击（面板滑完才调）
