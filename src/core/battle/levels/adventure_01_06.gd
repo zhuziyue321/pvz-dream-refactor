@@ -1,8 +1,10 @@
 extends BattleLevel
-## 冒险 1-6：前院·白天，10 波。
+## 冒险 1-6：前院·白天，10 波；撑杆跳僵尸第一次登场（`first_wave = 5` 起可抽，
+## 出怪表按「中间波」在第 6 波固定放一只）。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 流程走基类的默认串（展示僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 战利品）。
 
 func _init() -> void:
 	adventure_level = 6
@@ -11,3 +13,6 @@ func _init() -> void:
 	wave_count = 10
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 6 关一行；权重 0 的只由固定规则放）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:pole_vaulter"]
+	## 原版本关通关奖励是寒冰射手种子包（= `LootAwards.award_plant_id(6)`；
+	## 写在这里是「这一关给什么」不出本文件，重打 / 二周目仍由宿主改判钱袋）
+	complete_loot = "snow_pea_seed_packet"
