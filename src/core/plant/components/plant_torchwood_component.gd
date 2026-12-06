@@ -32,6 +32,10 @@ func setup(host: Plant, def: PlantDef) -> void:
 func _process(_delta: float) -> void:
 	if not is_active():
 		return
+	## 原版 `UpdateTorchwood()` 同一处调 `ClearFogAroundPlant(this, 1)`：只清自己这一格
+	var map := plant.find_battle_map()
+	if map != null:
+		map.clear_fog_area(plant.col, plant.lane, 0, 0)
 	var parent := plant.get_parent()
 	if parent == null:
 		return

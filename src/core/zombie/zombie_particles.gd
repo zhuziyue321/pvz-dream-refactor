@@ -421,7 +421,7 @@ static func _spawn(zombie: Zombie, definition: Dictionary, track: StringName,
 
 ## 取 track 当前位置（相对僵尸原点）；找不到节点 / 不在动画场景里时用 `fallback`
 static func _track_offset(zombie: Zombie, track: StringName, fallback: Vector2) -> Vector2:
-	if zombie.animator == null:
+	if track == &"" or zombie.animator == null:
 		return fallback
 	var sprite := zombie.animator.find_child(String(track), true, false) as Sprite2D
 	if sprite == null:
@@ -430,4 +430,160 @@ static func _track_offset(zombie: Zombie, track: StringName, fallback: Vector2) 
 	return sprite.global_position - zombie.global_position
 
 
+#endregion
+
+
+#region 迷雾世界：小丑爆炸 / 矿工泥土 / 跳跳掉棒
+## `JackExplode.xml` 的小云：14 颗、紫红、飞得快（原版 `JackSmallClouds`）
+const JACK_SMALL_CLOUDS := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 14,
+	"duration_min": 40.0,
+	"duration_max": 60.0,
+	"system_duration": 200,
+	"radius_min": 10.0,
+	"radius_max": 50.0,
+	"speed_min": 2000.0,
+	"speed_max": 2500.0,
+	"random_angle": true,
+	"friction_x": 0.15,
+	"friction_y": 0.18,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+	"random_launch_spin": true,
+	"scale_start_min": 0.5,
+	"scale_start_max": 0.5,
+	"scale_min": 0.5,
+	"scale_max": 0.5,
+	"particle_alpha_fade_from": 0.7,
+	"alpha_fade_from": 0.8,
+	"tint": Color(0.4, 0.0, 0.6),
+}
+
+## `JackExplode.xml` 的大云：14 颗、暗紫、铺满爆炸范围（原版 `JackExplodeBigCloud`）
+const JACK_BIG_CLOUDS := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 14,
+	"duration_min": 40.0,
+	"duration_max": 60.0,
+	"system_duration": 200,
+	"radius_min": 10.0,
+	"radius_max": 50.0,
+	"speed_min": 500.0,
+	"speed_max": 1200.0,
+	"random_angle": true,
+	"friction_x": 0.12,
+	"friction_y": 0.18,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+	"random_launch_spin": true,
+	"scale_start_min": 1.2,
+	"scale_start_max": 1.6,
+	"scale_min": 1.2,
+	"scale_max": 1.6,
+	"particle_alpha_fade_from": 0.7,
+	"alpha_fade_from": 0.8,
+	"tint": Color(0.4, 0.0, 0.6),
+}
+
+## `DiggerTunnel.xml` / `DiggerRise.xml` 用的泥土（`IMAGE_DIRTSMALL`）在 `pak/particles` 里没有，
+## 借用扬尘 `Dust_puffs`：挖地时小把、钻出时大把
+const DIGGER_DIRT := {
+	"texture": "res://pak/particles/Dust_puffs.png",
+	"cols": 3,
+	"rows": 1,
+	"row": 0,
+	"frames": 3,
+	"count_min": 4,
+	"count_max": 6,
+	"duration": 30,
+	"system_duration": 30,
+	"box_x": [-25.0, 5.0],
+	"box_y": [-10.0, 0.0],
+	"scale_start_min": 0.4,
+	"scale_start_max": 0.6,
+	"scale_min": 0.5,
+	"scale_max": 0.8,
+	"scale_ramp_ticks": 15.0,
+	"alpha_track": [[0.8, 0.0], [0.0, 0.6]],
+	"tint": Color(0.5, 0.4, 0.1),
+	"random_angle": false,
+	"angle_min": 140.0,
+	"angle_max": 220.0,
+	"speed_min": 150.0,
+	"speed_max": 350.0,
+	"accel_y": 1000.0,
+	"spin_min": -720.0,
+	"spin_max": 720.0,
+	"random_launch_spin": true,
+}
+
+## `ZombiePogo.xml` 的掉棒：1 根、0.4 秒、落地弹一下
+const POGO_STICK := {
+	"texture": "res://pak/particles/ZombiePogo.png",
+	"cols": 2,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,
+	"duration": 40,
+	"system_duration": 40,
+	"scale_min": 0.8,
+	"scale_max": 0.8,
+	"speed_min": 200.0,
+	"speed_max": 200.0,
+	"angle_min": 100.0,
+	"angle_max": 120.0,
+	"accel_y": 1700.0,
+	"ground_y": 30.0,
+	"bounce": 0.3,
+	"spin_min": -200.0,
+	"spin_max": -400.0,
+	"alpha_fade_from": 0.6,
+}
+
+
+## 小丑炸开（原版 `PARTICLE_JACKEXPLODE`）：两团紫云压在本行僵尸之上
+static func jackbox_explode(parent: Node, at: Vector2, z: int) -> void:
+	if parent == null:
+		return
+	var small: Dictionary = JACK_SMALL_CLOUDS.duplicate()
+	small["z_index"] = z + 1
+	TodParticle.spawn(parent, at, small)
+	var big: Dictionary = JACK_BIG_CLOUDS.duplicate()
+	big["z_index"] = z + 1
+	TodParticle.spawn(parent, at, big)
+
+
+## 地下挖掘时脚下冒的土（跟随僵尸位置）
+static func digger_tunnel(zombie: Zombie) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	var definition: Dictionary = DIGGER_DIRT.duplicate()
+	definition["z_index"] = zombie.z_index + 1
+	TodParticle.spawn(parent, zombie.position + Vector2(60.0, 110.0), definition)
+
+
+## 从地下钻出时的一大把土（原版出生点是 `mPosX + 60, mPosY + 118`）
+static func digger_rise(zombie: Zombie) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	var definition: Dictionary = DIGGER_DIRT.duplicate()
+	definition["z_index"] = zombie.z_index + 1
+	definition["count_min"] = 10
+	definition["count_max"] = 14
+	TodParticle.spawn(parent, zombie.position + Vector2(60.0, 118.0), definition)
+
+
+## 高跷崩断掉棒
+static func pogo_break(zombie: Zombie) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	_spawn(zombie, POGO_STICK, &"", Vector2(20.0, 80.0), "")
 #endregion

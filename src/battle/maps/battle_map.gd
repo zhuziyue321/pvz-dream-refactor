@@ -77,10 +77,27 @@ const POOL_CAUSTIC := "res://pak/images/pool_caustic_effect.jpg"
 const POOL_WATER_SHADER := "res://src/battle/maps/shaders/pool_water.gdshader"
 #endregion
 
-#region 雾（原版 `Board::StageHasFog()` + `mFogOffset` 淡入；逐格雾团还没移植）
-## 雾层颜色（原版是一张 `fog.jpg` 逐格雾团，这里先整屏半透明近似）
-const FOG_COLOR := Color(0.86, 0.9, 0.94, 0.34)
-## 入场时雾从透明淡到这个时长（秒）
+#region 雾（原版 `Board::StageHasFog()` + `mFogOffset` / `ClearFogAroundPlant()`）
+## 雾团贴图：原版 `IMAGE_FOG` 一张横排 8 个 cel（每个 210x190），按格铺、格间大幅重叠
+const FOG_TEXTURE := "res://pak/images/fog.jpg"
+## 单个雾 cel 的尺寸（原版 `DrawImageCelF(..., aCelCol)` 的框）
+const FOG_CEL_SIZE := Vector2(210.0, 190.0)
+## 雾团横排 cel 数（`fog.jpg` = 8）
+const FOG_LOOK_COUNT := 8
+## 原版 `MAX_GRID_SIZE_X + 4` / `MAX_GRID_SIZE_Y + 1`：雾要盖到棋盘右侧 / 下侧的场景
+const FOG_COLUMNS := 13
+const FOG_ROWS := 7
+## 雾格尺寸（原版 `DrawFog()` 写死 80x85，跟 6 行场景的格高一致）
+const FOG_CELL_SIZE := Vector2(80.0, 85.0)
+## 雾 cel 的绘制偏移（原版 `x*80 + mFogOffset - 15, y*85 + 20`）
+const FOG_DRAW_OFFSET := Vector2(-15.0, 20.0)
+## 雾不盖卡槽栏：从棋盘上沿（`LAWN_YMIN`）往下裁
+const FOG_TOP := 80.0
+## 雾浓度回长 / 清扫速度（原版 `UpdateFog()`：每 tick 长 3、清 6，100 tick/s）
+const FOG_REGROW_RATE := 300.0
+## 三叶草把雾推走后，回程占多少秒（原版 `mFogBlownCountDown` 2000 tick）
+const FOG_RETURN_SECONDS := 20.0
+## 入场时雾的淡入时长（秒）
 const FOG_INTRO_TIME := 0.8
 ## 草皮闪烁：一轮闪烁的秒数（原版 `GetFlashingColor(.., 75)` = 75 tick）
 const SOD_FLASH_SECONDS := 0.75
@@ -157,8 +174,25 @@ const BACKGROUND_LAYER := -10
 var _origin := Vector2.ZERO
 ## 每格的静态信息：`Vector2i(col, row)` → Dictionary（坐标 / 尺寸 / 地形 / 是否水道）
 var _cells: Dictionary = {}
-## 雾层（只有 `setting.is_fog` 时存在）
-var _fog_overlay: ColorRect = null
+## 雾：逐格雾团（只有 `setting.is_fog` 时存在）
+## 裁剪容器：从棋盘上沿往下盖满视口（不遮卡槽栏）
+var _fog_field: Control = null
+## 每格一个 `Sprite2D`（13x7，行优先；region 取 `fog.jpg` 的一个 cel）
+var _fog_sprites: Array[Sprite2D] = []
+## 每格浓度 0~255（原版 `mFogGrid`，255 = 全浓）
+var _fog_alpha: Array[PackedByteArray] = []
+## 每格用哪个 cel（原版 `mGridCelLook`）
+var _fog_looks: Array[PackedInt32Array] = []
+## 入场淡入倍率 0~1
+var _fog_fade := 0.0
+## 当前雾偏移（原版 `mFogOffset`，px）：0 = 停在左侧，越大雾越往右被推走
+var _fog_offset := 0.0
+## 三叶草吹雾剩余秒数；<= 0 = 正常
+var _fog_blow_left := 0.0
+## 本关雾从第几列开始（原版 `LeftFogColumn()`：4-1 = 6、4-2~4-6 = 5、4-7 起 = 4）
+var _fog_left_column := 5
+## 本关冒险关号（31 = 4-1 … 40 = 4-10；由 `BattleManager` 在 `activate()` 前写）
+var _fog_stage_level := 0
 ## 冰道（冰车铺出来的那条；只有冰车走过的行才有内容，节点本身常驻）
 var _ice_trail: IceTrail = null
 
@@ -398,16 +432,16 @@ func set_sod_flash(active: bool) -> void:
 		return
 	_sod_flash = active
 	_sod_flash_seconds = 0.0
-	set_process(active)
+	set_process(active or _fog_field != null)
 	_apply_sod_flash(active)
 
 
-## 每帧推进闪烁相位（秒）
+## 每帧推进：草皮闪烁相位 + 雾的淡入 / 吹散 / 回长
 func _process(delta: float) -> void:
-	if not _sod_flash:
-		return
-	_sod_flash_seconds += delta
-	_apply_sod_flash(true)
+	if _sod_flash:
+		_sod_flash_seconds += delta
+		_apply_sod_flash(true)
+	_advance_fog(delta)
 
 
 ## 把灰度写到每一层草皮；关掉时恢复原色
@@ -461,11 +495,7 @@ func _apply_background() -> void:
 
 ## 入场：雾从透明淡入、月夜屋顶从原色压到场景染色
 func _play_intro() -> void:
-	if _fog_overlay != null:
-		var target_alpha := _fog_overlay.color.a
-		_fog_overlay.color.a = 0.0
-		var fog_tween := create_tween()
-		fog_tween.tween_property(_fog_overlay, "color:a", target_alpha, FOG_INTRO_TIME)
+	_fog_fade = 0.0
 	if setting != null and setting.color_tint != Color.WHITE and background != null:
 		var tint_tween := create_tween()
 		tint_tween.tween_property(background, "modulate", setting.color_tint, TINT_INTRO_TIME)
@@ -609,32 +639,193 @@ func _remove_child_named(parent: Node, child_name: String) -> void:
 	old.queue_free()
 
 
-## 建雾层：整屏半透明色块（逐格 `fog.jpg` 雾团与 `mFogOffset` 清扫还没移植）
+## 建雾：照原版 `Board::DrawFog()` 逐格铺 `fog.jpg` 的雾 cel
+##
+## 原版按 `mFogOffset` 把整片雾往右推、每格独立算浓度（路灯花清洞、三叶草吹走、按 tick 回长）。
+## 这里同样是 13x7 个 `Sprite2D`，每帧只改 `position` / `modulate.a`。
+## 容器从棋盘上沿往下裁：雾在「世界层」里、比卡槽栏画得晚，不裁就会盖住种子卡。
 func _build_fog() -> void:
-	if effects == null:
+	_teardown_fog()
+	if effects == null or not is_fog():
 		return
 	_remove_child_named(effects, "FogOverlay")
-	_fog_overlay = null
-	if not is_fog():
+	_fog_left_column = _resolve_fog_left_column(_fog_stage_level)
+	var field := Control.new()
+	field.name = &"FogField"
+	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.clip_contents = true
+	effects.add_child(field)
+	_fog_field = field
+	var texture := AssetRegistry.get_texture(FOG_TEXTURE)
+	if texture == null:
+		Log.error("BattleMap：取不到雾贴图 %s" % FOG_TEXTURE)
 		return
-	var overlay := ColorRect.new()
-	overlay.name = &"FogOverlay"
-	overlay.color = FOG_COLOR
-	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	effects.add_child(overlay)
-	_fog_overlay = overlay
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	_fog_alpha.clear()
+	_fog_looks.clear()
+	_fog_sprites.clear()
+	for row in FOG_ROWS:
+		var alphas := PackedByteArray()
+		alphas.resize(FOG_COLUMNS)
+		alphas.fill(255)
+		_fog_alpha.append(alphas)
+		var looks := PackedInt32Array()
+		looks.resize(FOG_COLUMNS)
+		for col in FOG_COLUMNS:
+			looks[col] = rng.randi_range(0, FOG_LOOK_COUNT - 1)
+		_fog_looks.append(looks)
+	for row in FOG_ROWS:
+		for col in FOG_COLUMNS:
+			var sprite := Sprite2D.new()
+			sprite.name = &"Fog_%d_%d" % [col, row]
+			sprite.texture = texture
+			sprite.centered = false
+			sprite.region_enabled = true
+			sprite.region_rect = Rect2(_fog_looks[row][col] * FOG_CEL_SIZE.x, 0.0,
+				FOG_CEL_SIZE.x, FOG_CEL_SIZE.y)
+			sprite.visible = col >= _fog_left_column
+			_fog_field.add_child(sprite)
+			_fog_sprites.append(sprite)
+	_fog_offset = 0.0
+	_fog_blow_left = 0.0
+	_fog_fade = 0.0
+	_place_fog_field()
+	_apply_fog()
+	set_process(true)
+
+
+## 拆掉整套雾节点（重开 / 换关时）
+func _teardown_fog() -> void:
+	if _fog_field != null and is_instance_valid(_fog_field):
+		if _fog_field.get_parent() != null:
+			_fog_field.get_parent().remove_child(_fog_field)
+		_fog_field.queue_free()
+	_fog_field = null
+	_fog_sprites.clear()
+	_fog_alpha.clear()
+	_fog_looks.clear()
+	set_process(_sod_flash)
+
+
+## 本关的雾从哪一列开始（原版 `Board::LeftFogColumn()`：31 → 6、32~36 → 5、37~40 → 4）
+func _resolve_fog_left_column(level: int) -> int:
+	if level <= 31:
+		return 6
+	if level <= 36:
+		return 5
+	return 4
+
+
+## 由 `BattleManager` 在进关前写（雾的左沿按冒险关号分档）
+func set_fog_stage_level(level: int) -> void:
+	_fog_stage_level = level
+	_fog_left_column = _resolve_fog_left_column(level)
 
 
 ## 当前雾浓度（0~1）；没有雾返回 0
 func get_fog_alpha() -> float:
-	return _fog_overlay.color.a if _fog_overlay != null else 0.0
+	return _fog_fade if _fog_field != null else 0.0
 
 
-## 设置雾浓度（0 = 无雾，1 = 全白）；没有雾层时忽略
+## 设置整体雾浓度（0 = 无雾，1 = 全浓）；没有雾层时忽略
 func set_fog_alpha(alpha: float) -> void:
-	if _fog_overlay != null:
-		_fog_overlay.color.a = clampf(alpha, 0.0, 1.0)
+	if _fog_field != null:
+		_fog_fade = clampf(alpha, 0.0, 1.0)
+
+
+## 路灯花 / 火炬树桩清雾（原版 `Board::ClearFogAroundPlant()`）
+##
+## [param cols] / [param rows] 是半宽：路灯花 (3, 1)（列 ±3、行 ±1），火炬树桩 (0, 0)（只清自己）。
+## 雾被三叶草推走时格子会横向错位，原版用 `(mFogOffset + 50) / 100` 折算，这里照抄。
+func clear_fog_area(col: int, row: int, cols: int, rows: int) -> void:
+	if _fog_field == null:
+		return
+	var offset_x := int((_fog_offset + 50.0) / 100.0)
+	for r in range(maxi(row - rows, 0), mini(row + rows + 1, FOG_ROWS)):
+		var alphas := _fog_alpha[r]
+		for c in range(maxi(_fog_left_column, col - cols), mini(col + cols + 1, FOG_COLUMNS)):
+			if absi(c + offset_x - col) > cols:
+				continue
+			alphas[c] = 0
+		## `PackedByteArray` 是值类型：改完必须写回，否则动的是副本
+		_fog_alpha[r] = alphas
+
+
+## 三叶草吹雾（原版 `mFogBlownCountDown = 4000`）：雾被推到棋盘右侧，前 20 秒全透、后 20 秒滑回来
+func blow_fog(seconds: float) -> void:
+	if _fog_field == null:
+		return
+	_fog_blow_left = maxf(seconds, 0.0)
+
+
+## 每帧推进雾：入场淡入 → 偏移缓动 → 逐格回长 → 写回每个雾 cel
+func _advance_fog(delta: float) -> void:
+	if _fog_field == null:
+		return
+	if _fog_fade < 1.0:
+		_fog_fade = minf(_fog_fade + delta / FOG_INTRO_TIME, 1.0)
+	var target_offset := 0.0
+	if _fog_blow_left > 0.0:
+		_fog_blow_left = maxf(_fog_blow_left - delta, 0.0)
+		if _fog_blow_left > FOG_RETURN_SECONDS:
+			target_offset = _fog_max_offset()
+		else:
+			target_offset = _fog_max_offset() * (_fog_blow_left / FOG_RETURN_SECONDS)
+	_fog_offset = move_toward(_fog_offset, target_offset, delta * 1800.0)
+	var regrow := int(FOG_REGROW_RATE * delta)
+	if regrow > 0:
+		for row in FOG_ROWS:
+			var alphas := _fog_alpha[row]
+			var changed := false
+			for col in FOG_COLUMNS:
+				if alphas[col] < 255:
+					alphas[col] = mini(255, alphas[col] + regrow)
+					changed = true
+			if changed:
+				_fog_alpha[row] = alphas
+	_apply_fog()
+
+
+## 雾被完全推走时的偏移：让最左一列雾团也滑出棋盘右沿（原版 `1065 - LeftFogColumn()*80`）
+func _fog_max_offset() -> float:
+	return 1065.0 - float(_fog_left_column) * FOG_CELL_SIZE.x
+
+
+## 把每格浓度 / 偏移写到对应的雾 cel 上
+func _apply_fog() -> void:
+	if _fog_field == null or _fog_sprites.is_empty():
+		return
+	var index := 0
+	for row in FOG_ROWS:
+		for col in FOG_COLUMNS:
+			var sprite := _fog_sprites[index]
+			index += 1
+			var alpha := float(_fog_alpha[row][col]) * _fog_fade / 255.0
+			var visible := alpha > 0.004 and col >= _fog_left_column
+			sprite.visible = visible
+			if not visible:
+				continue
+			sprite.modulate = Color(1.0, 1.0, 1.0, alpha)
+			sprite.position = _fog_sprite_position(col, row)
+
+
+## 单个雾 cel 的位置（局部坐标；容器锚在 `origin.y + FOG_TOP`，所以 y 再减掉这段裁剪）
+func _fog_sprite_position(col: int, row: int) -> Vector2:
+	return Vector2(
+		_origin.x + col * FOG_CELL_SIZE.x + _fog_offset + FOG_DRAW_OFFSET.x,
+		row * FOG_CELL_SIZE.y + FOG_DRAW_OFFSET.y - FOG_TOP)
+
+
+## 雾容器：从棋盘上沿往下、盖满视口（左右两侧的场景也罩住）
+func _place_fog_field() -> void:
+	if _fog_field == null:
+		return
+	var view := size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = get_viewport_rect().size
+	_fog_field.position = Vector2(0.0, _origin.y + FOG_TOP)
+	_fog_field.size = Vector2(view.x, maxf(view.y - _origin.y - FOG_TOP, 0.0))
 #endregion
 
 
@@ -749,6 +940,8 @@ func relayout() -> void:
 	if effects != null:
 		effects.position = Vector2.ZERO
 		effects.size = view
+	_place_fog_field()
+	_apply_fog()
 
 
 ## 把草坪层摆到原版棋盘的位置上（内部坐标 = 原版 800x600）

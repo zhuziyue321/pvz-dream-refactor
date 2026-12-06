@@ -143,8 +143,16 @@ func _setup_behavior() -> void:
 			component = PlantTangleKelpComponent.new()
 		PlantDef.BEHAVIOR_ROW_FIRE:
 			component = PlantJalapenoComponent.new()
-		PlantDef.BEHAVIOR_HYPNOSIS, PlantDef.BEHAVIOR_LILY_PAD:
-			## 没有每帧行为：迷糊菇等被吃、莲叶等别人叠上来
+		PlantDef.BEHAVIOR_LIGHT:
+			component = PlantPlanternComponent.new()
+		PlantDef.BEHAVIOR_BLOVER:
+			component = PlantBloverComponent.new()
+		PlantDef.BEHAVIOR_CACTUS:
+			component = PlantCactusComponent.new()
+		PlantDef.BEHAVIOR_MAGNET:
+			component = PlantMagnetComponent.new()
+		PlantDef.BEHAVIOR_HYPNOSIS, PlantDef.BEHAVIOR_LILY_PAD, PlantDef.BEHAVIOR_PUMPKIN:
+			## 没有每帧行为：迷糊菇等被吃、莲叶 / 南瓜头等别人叠上来
 			component = PlantBehaviorComponent.new()
 		_:
 			Log.warn("Plant：%s 的行为 %s 还没实现，按「只站着」处理"
@@ -257,6 +265,18 @@ func play_shoot(speed: float = 1.0, blend_seconds: float = 0.0) -> bool:
 	## 原版 `FindTargetAndFire()` 起手先 `EndBlink()`：闭眼层不能叠在开火上
 	end_blink()
 	return play_state(PlantDef.ROLE_SHOOT, false, true, speed, blend_seconds)
+
+
+## 后脑勺开火（双向射手）：原版 `mHeadReanimID2` 播 `anim_splitpea_shooting`，
+## 与正面的头各播各的、互不打断（见 `PlantAnimator.play_back_shoot()`）。
+##
+## 只有双向射手有这一层；其它植物 / 单场景实例静默返回 false。
+func play_back_shoot(speed: float = 1.0, blend_seconds: float = 0.0) -> bool:
+	end_blink()
+	var plant_animator := animator as PlantAnimator
+	if plant_animator == null:
+		return false
+	return plant_animator.play_back_shoot(speed, blend_seconds)
 
 
 ## 收掉正在播的眨眼（原版 `Plant::EndBlink()`）

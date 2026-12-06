@@ -68,6 +68,11 @@ var _target: Node2D = null
 var _hit_targets: Array[int] = []
 ## 单发弹道覆盖（三重射手的上下两颗是 `MOTION_THREEPEATER`，中间那颗照豌豆直线）
 var _motion_override: StringName = &""
+## 杨桃星星的换行口径：原版 `UpdateStarMotion()` 每帧用像素 y 反算 `mRow`
+## （`PixelToGridYKeepOnBoard()`），斜飞的星星因此能打到别的行
+var _star_grid_top := 0.0
+var _star_row_height := 0.0
+var _star_rows := 0
 
 
 #region 装配
@@ -171,6 +176,13 @@ func get_motion() -> StringName:
 	return definition.motion if definition != null else &""
 
 
+## 杨桃星星的换行口径（`BattleMap` 的格高 / 行数）：斜飞时按 y 重算 `lane`
+func set_star_grid(top: float, row_height: float, rows: int) -> void:
+	_star_grid_top = top
+	_star_row_height = row_height
+	_star_rows = rows
+
+
 ## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用
 func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> void:
 	if definition == null:
@@ -239,8 +251,24 @@ func _drive(delta: float) -> void:
 			_steer(delta)
 			position += velocity * delta
 			_spin_deg = rad_to_deg(velocity.angle())
+		BulletDef.MOTION_STAR:
+			position += velocity * delta
+			_sync_star_lane()
 		_:
 			position += velocity * delta
+
+
+## 星星换行：原版 `PixelToGridYKeepOnBoard()`；飞出上下边界就收场（原版 `mPosY > 600 || < 0`）
+func _sync_star_lane() -> void:
+	if _star_rows <= 0 or _star_row_height <= 0.0:
+		return
+	if position.y < -40.0 or position.y > _star_grid_top + _star_rows * _star_row_height:
+		die()
+		return
+	var new_lane := clampi(int(floor((position.y - _star_grid_top) / _star_row_height)),
+			0, _star_rows - 1)
+	if new_lane != lane:
+		set_cell(new_lane)
 
 
 func _process(delta: float) -> void:

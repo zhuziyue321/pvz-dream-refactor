@@ -139,9 +139,9 @@ const BULLETS: Array[Dictionary] = [
 		"spin_min": 0.05,
 		"spin_max": 0.1,
 		"texture": "res://pak/images/Projectile_star.png",
-		## 杨桃一次发 5 颗：左 / 下 / 上 / 右下 30° / 右上 30°
+		## 杨桃一次发 5 颗：左 / 下 / 上 / 右下 30° / 右上 30°；命中一颗就收场（原版不穿透）
 		"star_angles": [180.0, 90.0, -90.0, 30.0, -30.0],
-		"flags": {"pierces": true},
+		"flags": {},
 	},
 	{
 		"id": &"pvz:spike",

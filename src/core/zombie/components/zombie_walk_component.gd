@@ -105,6 +105,13 @@ func _process(delta: float) -> void:
 		return
 	_zombie.position.x += _take_step(delta) * _forward_sign()
 	_follow_row_y(delta)
+	## 倒着走（矿工出土 / 雪人逃跑）：朝右走出棋盘就消失（原版 `CheckForBoardEdge()`
+	## 的 `if (IsWalkingBackwards() && mPosX > 850) DieNoLoot()`）
+	if _zombie.is_walking_backwards():
+		if _zombie.position.x >= Zombie.MIND_CONTROL_EXIT_X:
+			passive = true
+			_zombie.disappear(&"walk_backwards_exit")
+		return
 	## 被迷糊菇策反：朝右走出棋盘就消失（原版 `mMindControlled` 的右沿处理）
 	if _zombie.is_mind_controlled():
 		if _zombie.position.x >= Zombie.MIND_CONTROL_EXIT_X:

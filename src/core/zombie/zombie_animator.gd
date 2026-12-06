@@ -19,6 +19,14 @@ const CLIP_OFF := 1.0e9
 ## 闪白 shader 里那条裁剪线的 uniform 名（见 `ReanimAnimator.HIT_FLASH_SHADER`）
 const CLIP_BOTTOM_PARAM := &"clip_bottom"
 
+## 旗帜僵尸的旗杆（原版 `AttachReanim(&Zombie_flaghand, ...)`，偏移 0,0）
+const FLAG_POLE_SCENE := "res://assets/reanim/zombies/zombie_flagpole/Zombie_flagpole.tscn"
+const FLAG_HAND_TRACK := &"Zombie_flaghand"
+## 旗杆场景里那条 12 帧的挥舞动画（R2GA 把整条时间轴装进 `AnimLib` 的 `ALL_ANIMS`）
+const FLAG_POLE_ANIMATION := &"ALL_ANIMS"
+## 原版 `PlayReanim("Zombie_flag", LOOP, 0, 15.0f)`：旗子按 15fps 挥，数据是 12fps
+const FLAG_POLE_SPEED := 15.0 / 12.0
+
 ## 本实例对应的僵尸定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
 
@@ -27,8 +35,10 @@ var definition: ZombieDef = null
 ## 原版 `TakeHelmDamage()` 的 `SetImageOverride()`：动画的 `texture` 轨道每帧都会把
 ## 贴图写回去，所以覆盖必须在 `advance()` 之后、每帧重写一次（`_after_advance()`）。
 var _texture_overrides: Dictionary = {}
-## 挂在 track 上的附件：`{node, track, offset}`（旗帜僵尸的旗杆）
+## 挂在 track 上的附件：`{node, track, offset, base}`（旗帜僵尸的旗杆）
 var _attachments: Array[Dictionary] = []
+## 本实例的旗杆节点（`install_flag_pole()` 之后才有，重复调用直接忽略）
+var _flag_pole: Node2D = null
 ## 节点名 → `Sprite2D`（遮罩 / 覆盖 / 附件都按 track 名找）
 var _sprite_cache: Dictionary = {}
 
@@ -125,16 +135,27 @@ func set_texture_override(node_name: StringName, texture: Texture2D) -> void:
 	_apply_texture_overrides()
 
 
-## 把节点挂到某个 track 上（只同步位置 / 朝向，不复制轨道动画）
+## 把节点挂到某个 track 上（旗帜僵尸的旗杆走这条：原版 `AttachReanim`）
 ##
-## 旗帜僵尸的旗杆走这条：原版 `AttachReanim(&Zombie_flaghand, ...)`，
-## 位置每帧取 `Zombie_flaghand` 的当前坐标。
+## 原版 `GetAttachmentOverlayMatrix()` 给的是**相对基准姿势**的矩阵：
+## `当前姿势 × 基准帧姿势的逆`（基准帧 = 挂上去那一刻的 track 姿势，`mFrameBasePose`/`mFrameStart`）。
+## 所以挂件自己的贴图坐标是按僵尸原点写死的；这里跟着 track 的「位移 / 旋转变化量」走，
+## 不是把挂件原点直接放到 track 上 —— 否则旗杆会整体往右下挪一大截、歪得离谱。
+## 绘制层级跟着 track 走（原版 `mRenderInBack`：旗手和旗一起画在身体后面）。
 func attach_to_track(node: Node2D, track: StringName, offset: Vector2 = Vector2.ZERO) -> void:
 	if node == null or _body == null:
 		return
 	if node.get_parent() != _body:
 		_body.add_child(node)
-	_attachments.append({"node": node, "track": String(track), "offset": offset})
+	var track_sprite := _sprite_cache.get(String(track)) as Sprite2D
+	if track_sprite != null:
+		_body.move_child(node, track_sprite.get_index())
+	_attachments.append({
+		"node": node,
+		"track": String(track),
+		"offset": offset,
+		"base": track_sprite.transform if track_sprite != null else Transform2D.IDENTITY,
+	})
 	_sync_attachments()
 
 
@@ -144,6 +165,49 @@ func set_attachments_visible(visible: bool) -> void:
 		var node := entry.get("node") as Node2D
 		if node != null and is_instance_valid(node):
 			node.visible = visible
+
+
+## 旗帜僵尸：把旗杆场景挂到 `Zombie_flaghand` 上（原版 `AttachReanim`，偏移 0,0）
+##
+## 旗杆 / 旗子两张 `Sprite2D` 在场景里是**空图、坐标 0**，全靠 `AnimLib` 的 `ALL_ANIMS`
+## 上贴图 + 摆位置：不播这条动画，整根旗杆是透明的，画面上只剩旗手一只「空握」的悬空手。
+## 基准姿势取**挂上去这一刻**的手部姿势（原版 `mFrameStart`），所以调用方要先播好动作再挂。
+func install_flag_pole() -> void:
+	if _body == null:
+		return
+	if _flag_pole != null and is_instance_valid(_flag_pole):
+		return
+	var pole := AssetRegistry.instantiate(FLAG_POLE_SCENE) as Node2D
+	if pole == null:
+		Log.warn("ZombieAnimator：取不到旗杆场景（%s）" % FLAG_POLE_SCENE)
+		return
+	attach_to_track(pole, FLAG_HAND_TRACK)
+	var player := pole.get_node_or_null(^"AnimLib") as AnimationPlayer
+	if player == null:
+		Log.warn("ZombieAnimator：旗杆场景里没有 AnimLib（%s）" % FLAG_POLE_SCENE)
+		return
+	_install_flag_pole_loop(player)
+	player.play(FLAG_POLE_ANIMATION, -1.0, FLAG_POLE_SPEED)
+	_flag_pole = pole
+
+
+## 把 `ALL_ANIMS` 换成本实例的循环副本（场景里那份 `Animation` 是共享子资源，不能手改）
+func _install_flag_pole_loop(player: AnimationPlayer) -> void:
+	var source := player.get_animation(FLAG_POLE_ANIMATION)
+	if source == null or source.loop_mode == Animation.LOOP_LINEAR:
+		return
+	var looping := source.duplicate() as Animation
+	if looping == null:
+		Log.warn("ZombieAnimator：旗杆动画复制不出副本，按原始资源播")
+		return
+	looping.loop_mode = Animation.LOOP_LINEAR
+	var library := AnimationLibrary.new()
+	for key: StringName in player.get_animation_list():
+		var animation: Animation = looping if key == FLAG_POLE_ANIMATION else player.get_animation(key)
+		if animation != null:
+			library.add_animation(key, animation)
+	player.remove_animation_library(&"")
+	player.add_animation_library(&"", library)
 
 
 ## 受击闪白强度（0~1）：身体 / 头盔 / 盾牌各自一路，对应原版三层 additive 绘制
@@ -260,16 +324,17 @@ func _apply_texture_overrides() -> void:
 			sprite.texture = _texture_overrides[node_name] as Texture2D
 
 
-## 让挂件跟着 track 走（位置 + 朝向；挂件已经挂在 Body 下，镜像由 Body 承担）
+## 让挂件跟着 track 走：`当前姿势 × 基准姿势的逆`（原版 `GetAttachmentOverlayMatrix()`）
 func _sync_attachments() -> void:
 	for entry: Dictionary in _attachments:
 		var node := entry.get("node") as Node2D
 		var track := _sprite_cache.get(String(entry.get("track", ""))) as Sprite2D
 		if node == null or not is_instance_valid(node) or track == null:
 			continue
-		node.position = track.position + (entry.get("offset", Vector2.ZERO) as Vector2)
-		node.rotation = track.rotation
-		node.scale = track.scale
+		var base: Transform2D = entry.get("base", Transform2D.IDENTITY)
+		var overlay := track.transform * base.affine_inverse()
+		overlay.origin += entry.get("offset", Vector2.ZERO) as Vector2
+		node.transform = overlay
 
 
 ## 给三层各建一份 ShaderMaterial：头盔 / 盾牌按 `ZombieParticles.TRACKS` 取 track，

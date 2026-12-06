@@ -541,6 +541,10 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		## 其余情况格子已经占了（莲叶本身不能再叠一株莲叶）。
 		if def.behavior == PlantDef.BEHAVIOR_WAKE:
 			return ""
+		## 南瓜头罩在已有植物上（原版 `CanPlantAt(SEED_PUMPKINSHELL)`）：南瓜头不能再套南瓜头
+		if def.behavior == PlantDef.BEHAVIOR_PUMPKIN and top.definition != null \
+				and top.definition.behavior != PlantDef.BEHAVIOR_PUMPKIN:
+			return ""
 		if top.is_carrier() and def.behavior != PlantDef.BEHAVIOR_LILY_PAD:
 			return ""
 		return "这一格已经有植物了"
@@ -1114,6 +1118,8 @@ func _attach_map(map_instance: BattleMap) -> void:
 	map = map_instance
 	if map == null:
 		return
+	## 浓雾的左沿按冒险关号分档（原版 `LeftFogColumn()`）：4-1 / 4-2~4-6 / 4-7 起各不同
+	map.set_fog_stage_level(level.adventure_level if level != null else 0)
 	if not map.activate(scene):
 		Log.warn("BattleManager：地图没有装配（场景 %s）"
 			% (String(scene.id) if scene != null else "?"))

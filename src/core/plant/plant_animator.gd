@@ -62,10 +62,14 @@ var _layered := false
 ## 原版三重射手是「身体 reanim + 三个头 reanim + 任选一个头挂眨眼」：
 ## 头挂在身体的 `anim_head1..3` 轨道上，头里的 `anim_face1..3` 再挂眨眼。
 var _multi := false
+## 双向射手：身体 + 前脑 + 后脑 + 眨眼（前后两个头都挂在身体的 `anim_idle` 上）
+var _split_pea := false
 ## 三层（各是一个单场景实例；场景里每条动画都会写全部部件，只能一层一个实例）
 var _body_layer: ReanimAnimator = null
 var _head_layer: ReanimAnimator = null
 var _blink_layer: ReanimAnimator = null
+## 双向射手的后脑层（`anim_splitpea_idle` / `anim_splitpea_shooting`）
+var _back_layer: ReanimAnimator = null
 ## 三重射手的三个头 / 三个眨眼层
 var _head_layers: Array[ReanimAnimator] = []
 var _blink_layers: Array[ReanimAnimator] = []
@@ -87,6 +91,11 @@ var _body_anim: StringName = &""
 var _head_anim: StringName = &""
 var _shoot_anim: StringName = &""
 var _blink_anim: StringName = &""
+## 双向射手的后脑待机 / 后脑射击
+var _back_anim: StringName = &""
+var _back_shoot_anim: StringName = &""
+## 头挂在身体哪条轨道上：豌豆系是 `Anim_stem`，双向射手是 `Anim_idle`（原版两处都挂 `anim_idle`）
+var _stem_track: StringName = STEM_TRACK
 ## 待机倍率（`Rand(15,20) / 12`，身体与头共用）
 var _idle_speed := 1.0
 ## 挂点基准帧姿势（身体茎在 `anim_idle` 第 0 秒 / 头脸在 `anim_head_idle` 第 0 秒）
@@ -95,6 +104,8 @@ var _face_base := Transform2D.IDENTITY
 var _face_base_ready := false
 ## 头层正在播射击（身体层不受影响）
 var _shooting := false
+## 后脑层正在播射击（与 `_shooting` 各自独立）
+var _back_shooting := false
 ## 眨眼层正在播
 var _blinking := false
 ## 距下一次眨眼还有多少秒
@@ -160,7 +171,7 @@ func is_layered() -> bool:
 func map_through_stem(point: Vector2) -> Vector2:
 	if not _layered or _body_layer == null:
 		return point
-	var stem := _body_layer.get_sprite(STEM_TRACK)
+	var stem := _body_layer.get_sprite(_stem_track)
 	if stem == null:
 		return point
 	return stem.transform * _stem_base.affine_inverse() * point
@@ -182,6 +193,8 @@ func setup_layered(def: PlantDef) -> bool:
 		return true
 	if _is_multi_head(def):
 		return _setup_multi_head(def)
+	if _is_split_pea(def):
+		return _setup_split_pea(def)
 	if not _can_layer(def):
 		return setup(def)
 	definition = def
@@ -274,7 +287,53 @@ func _setup_multi_head(def: PlantDef) -> bool:
 	return true
 
 
-## 全部层（身体 + 三个头 + 三个眨眼），遍历口径统一在这里
+## 双向射手这种「身体 + 前后两个头」的装法：
+## 原版 `PlantInitialize()` 的 `SEED_SPLITPEA` 分支建两个头 reanim，**都挂在身体的 `anim_idle`**：
+## 前脑 `anim_head_idle` / `anim_shooting`，后脑 `anim_splitpea_idle` / `anim_splitpea_shooting`，
+## 眨眼只挂在前脑的 `anim_face`（后脑不眨眼）。
+func _is_split_pea(def: PlantDef) -> bool:
+	return def.animations.has(&"splitpea_idle") and def.animations.has(&"splitpea_shooting") \
+			and _can_layer(def)
+
+
+## 装双向射手分层；挂点不全时退回单场景（至少不会缺件）
+func _setup_split_pea(def: PlantDef) -> bool:
+	definition = def
+	_split_pea = true
+	_stem_track = &"Anim_idle"
+	_body_anim = StringName(def.reanim_name + "_idle")
+	_head_anim = StringName(def.reanim_name + "_head_idle")
+	_shoot_anim = StringName(def.reanim_name + "_shooting")
+	_blink_anim = StringName(def.reanim_name + "_blink")
+	_back_anim = StringName(def.reanim_name + "_splitpea_idle")
+	_back_shoot_anim = StringName(def.reanim_name + "_splitpea_shooting")
+	_body_layer = _create_layer(BODY_LAYER_NAME)
+	_head_layer = _create_layer(HEAD_LAYER_NAME)
+	_back_layer = _create_layer("BackHeadLayer")
+	_blink_layer = _create_layer(BLINK_LAYER_NAME)
+	if _body_layer == null or _head_layer == null or _back_layer == null or _blink_layer == null \
+			or _body_layer.get_sprite(_stem_track) == null \
+			or _head_layer.get_sprite(FACE_TRACK) == null \
+			or _back_layer.get_sprite(&"Anim_splitpea_idle") == null:
+		Log.warn("PlantAnimator：%s 的双向射手挂点不全，退回单场景播放" % String(def.id))
+		_drop_layers()
+		_split_pea = false
+		_stem_track = STEM_TRACK
+		return setup(def)
+	_layered = true
+	_rng.randomize()
+	_idle_speed = _rng.randf_range(IDLE_RATE_MIN, IDLE_RATE_MAX) / REANIM_FPS
+	for layer: ReanimAnimator in _all_layers():
+		layer.set_draw_scale(def.draw_scale)
+	process_priority = 10
+	_blink_countdown = _roll_blink_delay()
+	if not _play_idle_layers():
+		Log.error("PlantAnimator：%s 的双向射手待机播不起来" % String(def.id))
+		return false
+	return true
+
+
+## 全部层（身体 + 头 + 眨眼 [+ 后脑]），遍历口径统一在这里
 func _all_layers() -> Array[ReanimAnimator]:
 	var layers: Array[ReanimAnimator] = []
 	if _body_layer != null:
@@ -285,6 +344,8 @@ func _all_layers() -> Array[ReanimAnimator]:
 	else:
 		if _head_layer != null:
 			layers.append(_head_layer)
+		if _back_layer != null:
+			layers.append(_back_layer)
 		if _blink_layer != null:
 			layers.append(_blink_layer)
 	return layers
@@ -336,6 +397,11 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 		return super(anim_name, loop, speed, start_time, blend_seconds)
 	if anim_name == _shoot_anim or (_multi and _shoot_anims.has(anim_name)):
 		return _play_shoot_layers(speed, blend_seconds)
+	if _split_pea and anim_name == _back_shoot_anim:
+		return play_back_shoot(speed, blend_seconds)
+	if _split_pea and anim_name == _back_anim:
+		var body_pos := _body_layer.get_playback_position(_body_anim)
+		return _play_back_idle(body_pos if body_pos >= 0.0 else 0.0, blend_seconds)
 	if anim_name == _blink_anim or (_multi and _blink_anims.has(anim_name)):
 		return _play_blink_layer()
 	if anim_name == &"":
@@ -360,6 +426,7 @@ func stop() -> void:
 			layer.stop()
 	_current_name = &""
 	_shooting = false
+	_back_shooting = false
 	_blinking = false
 	_blink_head = -1
 
@@ -369,6 +436,8 @@ func is_playing() -> bool:
 		return super()
 	if _multi:
 		return _body_layer.is_playing() or (_head_layers.size() > 0 and _head_layers[0].is_playing())
+	if _split_pea:
+		return _body_layer.is_playing() or _head_layer.is_playing() or _back_layer.is_playing()
 	return _body_layer.is_playing() or _head_layer.is_playing()
 
 
@@ -430,8 +499,17 @@ func _play_idle_layers() -> bool:
 		if _multi:
 			_read_head_bases()
 		else:
-			_stem_base = _read_transform(_body_layer, STEM_TRACK)
+			_stem_base = _read_transform(_body_layer, _stem_track)
 		body_pos = 0.0
+	if _split_pea:
+		if _head_layer.get_playback_position(_head_anim) < 0.0 \
+				and not _play_head_idle(body_pos, SHOOT_BLEND_SECONDS):
+			return false
+		if not _back_shooting and _back_layer.get_playback_position(_back_anim) < 0.0 \
+				and not _play_back_idle(body_pos, SHOOT_BLEND_SECONDS):
+			return false
+		_current_name = _body_anim
+		return true
 	if _multi:
 		for index in _head_layers.size():
 			if _head_layers[index].get_playback_position(_head_anims[index]) < 0.0 \
@@ -465,6 +543,25 @@ func _play_head_idle(at_seconds: float, blend_seconds: float = 0.0) -> bool:
 			_head_layer.seek_animation(_head_anim, at_seconds)
 		return true
 	return _head_layer.play(_head_anim, true, _idle_speed, at_seconds, blend_seconds)
+
+
+## 双向射手后脑回待机：相位同样接身体 `anim_idle`
+func _play_back_idle(at_seconds: float, blend_seconds: float = 0.0) -> bool:
+	if _back_layer == null:
+		return false
+	return _back_layer.play(_back_anim, true, _idle_speed, at_seconds, blend_seconds)
+
+
+## 后脑开火（原版 `mHeadReanimID2` 播 `anim_splitpea_shooting`，45 fps、一次性）
+func play_back_shoot(speed: float = 1.0, blend_seconds: float = SHOOT_BLEND_SECONDS) -> bool:
+	if not _split_pea or _back_layer == null:
+		return false
+	if not _back_layer.play(_back_shoot_anim, false, speed, 0.0, blend_seconds):
+		Log.warn("PlantAnimator：%s 没有后脑射击动画 %s"
+			% [String(definition.id), String(_back_shoot_anim)])
+		return false
+	_back_shooting = true
+	return true
 
 
 ## 三头版本的头待机：每个头各有一层、各接身体相位、各自记 `Anim_faceN` 基准
@@ -572,6 +669,12 @@ func _on_layer_animation_finished(anim_name: StringName) -> void:
 	if _multi:
 		_on_multi_layer_finished(anim_name)
 		return
+	if _split_pea and anim_name == _back_shoot_anim and _back_shooting:
+		_back_shooting = false
+		var body_pos := _body_layer.get_playback_position(_body_anim)
+		if not _play_back_idle(body_pos if body_pos >= 0.0 else 0.0, SHOOT_BLEND_SECONDS):
+			Log.warn("PlantAnimator：%s 后脑射击播完回不了待机" % String(definition.id))
+		return
 	if anim_name == _shoot_anim and _shooting:
 		_shooting = false
 		var body_pos := _body_layer.get_playback_position(_body_anim)
@@ -615,6 +718,9 @@ func _update_layer_attachment() -> void:
 	if _multi:
 		_update_multi_attachment()
 		return
+	if _split_pea:
+		_update_split_pea_attachment()
+		return
 	var stem := _body_layer.get_sprite(STEM_TRACK)
 	if stem == null:
 		return
@@ -645,6 +751,22 @@ func _update_multi_attachment() -> void:
 			continue
 		_blink_layers[index].transform = head_transform * face.transform \
 			* _head_face_bases[index].affine_inverse()
+
+
+## 双向射手：前后两个头都贴身体的 `Anim_idle`，眨眼再贴前脑的脸
+func _update_split_pea_attachment() -> void:
+	if _body_layer == null or _head_layer == null or _back_layer == null:
+		return
+	var anchor := _body_layer.get_sprite(_stem_track)
+	if anchor == null:
+		return
+	var head_transform := anchor.transform * _stem_base.affine_inverse()
+	_head_layer.transform = head_transform
+	_back_layer.transform = head_transform
+	var face := _head_layer.get_sprite(FACE_TRACK)
+	if face == null or _blink_layer == null:
+		return
+	_blink_layer.transform = head_transform * face.transform * _face_base.affine_inverse()
 
 
 ## 下一次眨眼的间隔（原版 400~800 tick）
@@ -688,6 +810,8 @@ func _drop_layers() -> void:
 	_body_layer = null
 	_head_layer = null
 	_blink_layer = null
+	_back_layer = null
+	_back_shooting = false
 	_head_layers.clear()
 	_blink_layers.clear()
 	_head_anims.clear()

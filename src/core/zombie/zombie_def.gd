@@ -43,6 +43,13 @@ const ROLE_RIDE := &"ride"
 const ROLE_DOLPHIN_JUMP := &"dolphinjump"
 ## 雪橇车滑行：原版 `PlayZombieReanim("anim_push")`（四人推着雪橇滑）
 const ROLE_PUSH := &"push"
+## 迷雾世界：小丑爆炸（`pop`）、矿工挖 / 钻出 / 落地 / 眩晕、跳跳的高跷弹跳
+const ROLE_POP := &"pop"
+const ROLE_DIG := &"dig"
+const ROLE_DRILL := &"drill"
+const ROLE_LANDING := &"landing"
+const ROLE_DIZZY := &"dizzy"
+const ROLE_POGO := &"pogo"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -70,6 +77,9 @@ const NO_BODY_PARTS_IDS: Array[StringName] = [
 const DRAW_OFFSETS := {
 	&"pvz:pole_vaulter": Vector2(-6.0, -11.0),
 	&"pvz:football": Vector2(0.0, -16.0),
+	&"pvz:pogo": Vector2(0.0, 16.0),
+	&"pvz:balloon": Vector2(0.0, 17.0),
+	&"pvz:yeti": Vector2(0.0, -20.0),
 }
 
 ## 角色 → 依次尝试的动作后缀
@@ -150,6 +160,12 @@ var attack_rect: Rect2 = Rect2()
 ##
 ## 橄榄球比普通僵尸宽（`Rect(50, 0, 57, 115)`），子弹更容易擦到。
 var zombie_rect: Rect2 = Rect2()
+## 空中形态的受击 / 啃食框（只给气球僵尸；空尺寸 = 与地面形态共用）
+##
+## 原版气球 `mZombieRect = Rect(36, 30, 42, 115)` / `mZombieAttackRect = Rect(20, 30, 50, 115)`，
+## 整只抬高了 30 px；落地后回到普通框。
+var air_zombie_rect: Rect2 = Rect2()
+var air_attack_rect: Rect2 = Rect2()
 ## 额外标记：`is_boss` / `is_aquatic` / `is_flying` / `is_pole_vaulter` / `has_flag_pole`
 var flags: Dictionary = {}
 ## 默认隐藏的部件名前缀（原版 render group HIDDEN）
@@ -190,6 +206,8 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 	def.vault_rect = _to_rect(data.get("vault_rect", []))
 	def.attack_rect = _to_rect(data.get("attack_rect", []))
 	def.zombie_rect = _to_rect(data.get("zombie_rect", []))
+	def.air_zombie_rect = _to_rect(data.get("air_zombie_rect", []))
+	def.air_attack_rect = _to_rect(data.get("air_attack_rect", []))
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
@@ -297,6 +315,27 @@ func is_football() -> bool:
 
 func is_dancer() -> bool:
 	return id == &"pvz:dancer"
+
+
+## 迷雾世界五种：小丑 / 气球 / 矿工 / 跳跳 / 雪人
+func is_jackbox() -> bool:
+	return id == &"pvz:jack_in_the_box"
+
+
+func is_balloon() -> bool:
+	return id == &"pvz:balloon"
+
+
+func is_digger() -> bool:
+	return id == &"pvz:digger"
+
+
+func is_pogo() -> bool:
+	return id == &"pvz:pogo"
+
+
+func is_yeti() -> bool:
+	return id == &"pvz:yeti"
 
 
 func is_backup_dancer() -> bool:

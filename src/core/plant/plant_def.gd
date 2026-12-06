@@ -58,6 +58,16 @@ const BEHAVIOR_TORCHWOOD := &"torchwood"
 const BEHAVIOR_TANGLE_KELP := &"tangle_kelp"
 ## 行火烧尽：引信到点烧掉整行僵尸 + 铺一排火（火爆辣椒）
 const BEHAVIOR_ROW_FIRE := &"row_fire"
+## 照亮迷雾：每帧清掉自己周围的一片雾（路灯花，`PlantPlanternComponent`）
+const BEHAVIOR_LIGHT := &"light"
+## 吹风：种下 0.5 秒后吹走全部飞行僵尸 + 把雾推走 40 秒（三叶草，`PlantBloverComponent`）
+const BEHAVIOR_BLOVER := &"blover"
+## 仙人掌：低 / 高两种姿态，只在高姿态打飞行僵尸（`PlantCactusComponent`）
+const BEHAVIOR_CACTUS := &"cactus"
+## 南瓜头：只是血厚的外壳，罩住同格下面那株（`PlantPumpkinComponent`）
+const BEHAVIOR_PUMPKIN := &"pumpkin"
+## 磁力菇：吸走附近僵尸的铁桶 / 头盔 / 铁网门（`PlantMagnetComponent`）
+const BEHAVIOR_MAGNET := &"magnet"
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 

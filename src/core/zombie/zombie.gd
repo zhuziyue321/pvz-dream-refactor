@@ -165,9 +165,6 @@ const DOOR_NORMAL_ARMS: Array[StringName] = [
 	&"Zombie_outerarm_hand", &"Zombie_outerarm_lower",
 	&"Zombie_outerarm_upper", &"Anim_innerarm",
 ]
-## 旗帜僵尸的旗杆（原版 `AttachReanim` 到 `Zombie_flaghand`）
-const FLAG_POLE_SCENE := "res://assets/reanim/zombies/zombie_flagpole/Zombie_flagpole.tscn"
-const FLAG_HAND_TRACK := &"Zombie_flaghand"
 ## 撑杆跳落地后要藏掉的杆（原版 post-vault 不再画 `mHasObject`）
 const VAULT_POLE_TRACKS: Array[StringName] = [
 	&"Zombie_polevaulter_pole", &"Zombie_polevaulter_pole2",
@@ -221,6 +218,9 @@ const MIND_CONTROL_TINT := Color(1.0, 0.62, 1.0)
 const MIND_CONTROL_SPEED := 0.17
 ## 策反僵尸走出棋盘右沿的余量（原版 `CheckForBoardEdge()`：`mPosX > BOARD_WIDTH + 40`）
 const MIND_CONTROL_EXIT_X := 840.0
+## 被吹走的速度（原版每 tick +10 px）与出界线（`mX > 850`）
+const BLOWN_SPEED := 1000.0
+const BLOWN_EXIT_X := 850.0
 
 ## 僵尸的当前行为状态（动画与互斥口径；位移 / 啃食由组件推进）
 enum State {
@@ -256,6 +256,13 @@ const ANIM_DIE_WATER := &"die_water"
 const ANIM_MOONWALK := &"moonwalk"
 const ANIM_POINT := &"point"
 const ANIM_ARMRAISE := &"armraise"
+## 迷雾世界：小丑爆炸 / 气球炸开（`pop`）、矿工挖掘 / 钻出 / 落地 / 眩晕、跳跳高跷
+const ANIM_POP := &"pop"
+const ANIM_DIG := &"dig"
+const ANIM_DRILL := &"drill"
+const ANIM_LANDING := &"landing"
+const ANIM_DIZZY := &"dizzy"
+const ANIM_POGO := &"pogo"
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
@@ -290,6 +297,20 @@ var zamboni: ZombieZamboniComponent = null
 var bobsled: ZombieBobsledComponent = null
 ## 海豚骑士：草地 / 入水 / 骑海豚 / 跃一株 / 水里走（原版 `UpdateZombieDolphinRider()`）
 var dolphin: ZombieDolphinComponent = null
+
+## 迷雾世界五种（按类型建各自的组件，见 `components/zombie_*_component.gd`）
+var jackbox: ZombieJackboxComponent = null
+var balloon: ZombieBalloonComponent = null
+var digger: ZombieDiggerComponent = null
+var pogo: ZombiePogoComponent = null
+var yeti: ZombieYetiComponent = null
+
+## 是否处于「空中形态」（气球：受击框抬高 30 px、只吃 DAMAGES_FLYING）
+var _airborne := false
+## 是否倒着走（矿工出土 / 雪人逃跑：镜像身体、朝右走、攻击框镜像）
+var _walking_backwards := false
+## 被三叶草吹走（原版 `mBlowingAway`）：每 tick 往右 10 px，出 850 就死
+var _blowing_away := false
 
 ## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
 var summon_service: Callable = Callable()
@@ -483,6 +504,36 @@ func _setup_behavior() -> void:
 		add_child(dolphin)
 		dolphin.setup(self)
 
+	if definition.is_jackbox():
+		jackbox = ZombieJackboxComponent.new()
+		jackbox.name = "JackboxComponent"
+		add_child(jackbox)
+		jackbox.setup(self)
+
+	if definition.is_balloon():
+		balloon = ZombieBalloonComponent.new()
+		balloon.name = "BalloonComponent"
+		add_child(balloon)
+		balloon.setup(self)
+
+	if definition.is_digger():
+		digger = ZombieDiggerComponent.new()
+		digger.name = "DiggerComponent"
+		add_child(digger)
+		digger.setup(self)
+
+	if definition.is_pogo():
+		pogo = ZombiePogoComponent.new()
+		pogo.name = "PogoComponent"
+		add_child(pogo)
+		pogo.setup(self)
+
+	if definition.is_yeti():
+		yeti = ZombieYetiComponent.new()
+		yeti.name = "YetiComponent"
+		add_child(yeti)
+		yeti.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -538,6 +589,18 @@ func _setup_animation_states() -> void:
 		anim_state.register(ANIM_RIDE, ZombieDef.ROLE_RIDE, true,
 				Callable(self, "_walk_anim_speed"))
 		anim_state.register(ANIM_DOLPHIN_JUMP, ZombieDef.ROLE_DOLPHIN_JUMP, false, 10.0 / REANIM_FPS)
+	## 迷雾世界五种：小丑 / 气球共用 `pop`；矿工四段；跳跳一段高跷
+	if definition != null and definition.is_jackbox():
+		anim_state.register(ANIM_POP, ZombieDef.ROLE_POP, false, 28.0 / REANIM_FPS)
+	if definition != null and definition.is_balloon():
+		anim_state.register(ANIM_POP, ZombieDef.ROLE_POP, false, 24.0 / REANIM_FPS)
+	if definition != null and definition.is_digger():
+		anim_state.register(ANIM_DIG, ZombieDef.ROLE_DIG, true, 1.0)
+		anim_state.register(ANIM_DRILL, ZombieDef.ROLE_DRILL, true, 20.0 / REANIM_FPS)
+		anim_state.register(ANIM_LANDING, ZombieDef.ROLE_LANDING, false, 1.0)
+		anim_state.register(ANIM_DIZZY, ZombieDef.ROLE_DIZZY, true, 1.0)
+	if definition != null and definition.is_pogo():
+		anim_state.register(ANIM_POGO, ZombieDef.ROLE_POGO, true, 40.0 / REANIM_FPS)
 	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
 	if definition != null and not definition.is_snorkel() \
 			and definition.has_animation(ZombieDef.ROLE_WATER_DEATH):
@@ -590,17 +653,29 @@ func _ready() -> void:
 		_install_flag_pole()
 		if dancer != null:
 			dancer.begin()
+		_start_special_components()
+
+
+## 特殊品种进场：默认已经播了走路，这里接管各自的初始姿态（气球飘 / 矿工入地 / 跳跳踩高跷）
+func _start_special_components() -> void:
+	if jackbox != null:
+		jackbox.start()
+	if balloon != null:
+		balloon.start()
+	if digger != null:
+		digger.start()
+	if pogo != null:
+		pogo.start()
 
 
 ## 旗帜僵尸：把旗杆场景挂到 `Zombie_flaghand` 上（原版 `AttachReanim`，偏移 0,0）
+##
+## 细节都在 `ZombieAnimator.install_flag_pole()`：旗杆的两张图全靠 `AnimLib` 上贴图 + 摆位置，
+## 不播那条动画就只剩旗手一只「空握」的悬空手。必须在 `play_walk()` 之后挂，基准姿势才取对。
 func _install_flag_pole() -> void:
 	if not definition.has_flag_pole() or animator == null:
 		return
-	var pole := AssetRegistry.instantiate(FLAG_POLE_SCENE)
-	if pole is Node2D:
-		(animator as ZombieAnimator).attach_to_track(pole as Node2D, FLAG_HAND_TRACK)
-	else:
-		Log.warn("Zombie：旗杆场景不是 Node2D（%s）" % FLAG_POLE_SCENE)
+	(animator as ZombieAnimator).install_flag_pole()
 
 
 ## 冰冻 / 冰封只做计时：速度 / 动画倍率由各组件与 `_walk_anim_speed()` / `_eat_anim_speed()` 现算
@@ -611,6 +686,8 @@ func _process(delta: float) -> void:
 	if state == State.DIE:
 		_advance_death_fade(delta)
 		return
+	if _blowing_away:
+		_advance_blown(delta)
 	if state == State.RISE:
 		_advance_rise(delta)
 		return
@@ -628,6 +705,13 @@ func _process(delta: float) -> void:
 		_set_ice_tint(is_frozen())
 		if state != State.DIE:
 			_refresh_anim_speed()
+
+
+## 被三叶草吹走：原版 `UpdateZombiePosition()` 的 `mBlowingAway` 分支（10 px/tick，>850 死亡掉钱）
+func _advance_blown(delta: float) -> void:
+	position.x += BLOWN_SPEED * delta
+	if position.x > BLOWN_EXIT_X:
+		die()
 
 
 #region 动画 / 状态
@@ -755,9 +839,200 @@ func play_dolphin_jump() -> float:
 	return length / (10.0 / REANIM_FPS)
 
 
+#region 迷雾世界：小丑 / 气球 / 矿工 / 跳跳
+## 小丑：匣子炸开前的那段 `anim_pop`（原版 `PlayZombieReanim("anim_pop", PLAY_ONCE_AND_HOLD, 20, 28.0f)`）
+func play_jackbox_pop() -> bool:
+	state = State.STUN
+	set_motion_hold(true)
+	return play_state(ANIM_POP, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+
+
+## 气球：飞行段播 `idle`（原版 `PlayZombieReanim("anim_idle", LOOP, 0, mAnimRate)`）
+func play_balloon_fly() -> bool:
+	return play_walk_as(ZombieDef.ROLE_IDLE, 0.0)
+
+
+## 气球被打爆的那一段 `anim_pop`（落地后由组件接回 `play_walk(0)`）
+func play_balloon_pop() -> bool:
+	return play_state(ANIM_POP, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 矿工地下挖掘：`anim_dig` 循环
+func play_digger_dig() -> bool:
+	return play_state(ANIM_DIG, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 矿工钻出：`anim_drill` 循环
+func play_digger_drill() -> bool:
+	return play_state(ANIM_DRILL, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 矿工落地那一下：`anim_landing` 播一次停住
+func play_digger_landing() -> bool:
+	return play_state(ANIM_LANDING, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 矿工发呆：`anim_dizzy` 循环；返回一圈的秒数（组件按两圈起身，原版 `mLoopCount > 1`）
+func play_digger_dizzy() -> float:
+	state = State.STUN
+	play_state(ANIM_DIZZY, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+	return _role_length_seconds(ZombieDef.ROLE_DIZZY, 12.0)
+
+
+## 某个角色按给定 fps 播一遍要多少秒（没有动画时返回 0）
+func _role_length_seconds(role: StringName, fps: float) -> float:
+	if animator == null or definition == null:
+		return 0.0
+	var anim_name := definition.get_animation_name(role)
+	if anim_name == &"":
+		return 0.0
+	return animator.get_animation_length(anim_name) * (REANIM_FPS / maxf(fps, 1.0))
+
+
+## 矿工入地时把整只藏起来（原版挖掘段只画泥土粒子）
+func set_animator_hidden(hidden: bool) -> void:
+	if animator != null:
+		animator.visible = not hidden
+
+
+## 按脚底线裁剪画面（矿工出土时只露地面以上那截）
+func set_ground_clip(extra: float) -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	zombie_animator.set_rise_clip(global_position.y + RISE_CLIP_BOTTOM - extra)
+
+
+func clear_ground_clip() -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.clear_rise_clip()
+
+
+## 空中形态（气球）：受击 / 啃食框换成 `air_*`，落地后回地面框
+func set_airborne(value: bool) -> void:
+	_airborne = value
+
+
+func is_airborne() -> bool:
+	return _airborne
+
+
+## 倒着走（矿工出土 / 雪人逃跑）：镜像身体、朝右走，攻击框也跟着镜像
+func set_walking_backwards(value: bool) -> void:
+	if _walking_backwards == value:
+		return
+	_walking_backwards = value
+	set_facing(1 if value else -1)
+
+
+func is_walking_backwards() -> bool:
+	return _walking_backwards or mind_controlled
+
+
+## 直接消失、不掉战利品（原版 `DieNoLoot()`）：小丑炸完 / 雪人跑出右沿走这条
+func disappear(cause: StringName) -> void:
+	if not is_alive():
+		return
+	set_death_cause(cause)
+	_dispose()
+
+
+## 三叶草吹飞（原版 `Board::BlowAwayFliers()` 置 `mBlowingAway`）：整只往右 10 px/tick 飘走
+func blow_away() -> void:
+	if _blowing_away or not is_alive():
+		return
+	_blowing_away = true
+	set_eat_blocked(true)
+	if eat != null:
+		eat.target = null
+	if walk != null:
+		walk.passive = true
+
+
+func is_being_blown_away() -> bool:
+	return _blowing_away
+#endregion
+
+
+#region 磁力菇：金属件剥离
+## 身上还有可以吸走的金属件（铁桶 / 橄榄球头盔 / 铁网门；原版还有梯子 / 跳跳杆 / 镐，未移植）
+func has_metal_item() -> bool:
+	if not is_alive() or not has_head() or definition == null:
+		return false
+	if helmet_health > 0 and _is_metal_kind(definition.helmet_kind):
+		return true
+	return shield_health > 0 and definition.shield_kind == &"door"
+
+
+## 被磁力菇吸走金属件：藏部件、清血量，返回给磁力菇演出用的
+## `{kind, damage_index, position(global)}`（原版 `MagnetShroomAttactItem()`）
+func strip_metal_item() -> Dictionary:
+	if not has_metal_item():
+		return {}
+	var kind: StringName = &""
+	var index := 0
+	var track: StringName = &""
+	if helmet_health > 0 and _is_metal_kind(definition.helmet_kind):
+		kind = definition.helmet_kind
+		index = _damage_index(helmet_health, helmet_max_health)
+		track = StringName(GEAR_TRACKS.get(kind, &""))
+		helmet_health = 0
+		_strip_helm_visual(track)
+	else:
+		kind = &"door"
+		index = _damage_index(shield_health, shield_max_health)
+		track = &"Anim_screendoor"
+		shield_health = 0
+		_strip_shield_visual()
+	var at := _gear_global_position(track)
+	return {"kind": kind, "damage_index": index, "position": at}
+
+
+## 金属类头盔：铁桶 / 橄榄球头盔（路障是塑料，不吸）
+func _is_metal_kind(kind: StringName) -> bool:
+	return kind == &"bucket" or kind == &"football"
+
+
+## 静默摘头盔（不喷粒子）：藏 `Anim_bucket` / `Zombie_football_helmet`，露出头发
+func _strip_helm_visual(track: StringName) -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	if track != &"":
+		zombie_animator.remove_shown_prefix(track)
+		var hidden: Array[StringName] = [track]
+		zombie_animator.add_hidden_prefixes(hidden)
+		zombie_animator.set_texture_override(track, null)
+	zombie_animator.remove_hidden_prefix(&"Anim_hair")
+
+
+## 静默摘铁网门（不喷粒子）：和 `_drop_shield()` 的 `door` 分支同一套显隐
+func _strip_shield_visual() -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	zombie_animator.remove_shown_prefix(&"Anim_screendoor")
+	zombie_animator.add_hidden_prefixes(DOOR_HIDDEN)
+	for prefix: StringName in DOOR_NORMAL_ARMS:
+		zombie_animator.remove_hidden_prefix(prefix)
+	zombie_animator.set_texture_override(&"Anim_screendoor", null)
+
+
+## 金属件当前的世界坐标（取部件的 track；取不到就退到身体中心上方）
+func _gear_global_position(track: StringName) -> Vector2:
+	if animator != null and track != &"":
+		var sprite := animator.find_child(String(track), true, false) as Sprite2D
+		if sprite != null:
+			return sprite.global_position
+	var rect := get_zombie_rect()
+	return Vector2(rect.get_center().x, rect.position.y + 20.0)
+#endregion
+
+
 ## 目标没了 / 走开：切回走路（已在走或已死时忽略）
-func stop_eating() -> void:
-	if state == State.EAT:
+func stop_eating() -> void:	if state == State.EAT:
 		play_walk()
 
 
@@ -1023,11 +1298,14 @@ func get_attack_rect() -> Rect2:
 		## 原版 `UpdateZombieDolphinRider()` 按相位改框：草地 `(30,0,30,115)`、
 		## 骑海豚 `(-29,0,70,115)`、跃起 `(50,0,20,115)`、落水行走 `(30,0,30,115)`
 		rect = dolphin.get_attack_rect()
+	elif _airborne and definition != null and definition.air_attack_rect.size != Vector2.ZERO:
+		## 气球飞行段整只抬高 30 px（原版 `mZombieAttackRect = Rect(20, 30, 50, 115)`）
+		rect = definition.air_attack_rect
 	elif definition != null and definition.attack_rect.size != Vector2.ZERO:
 		rect = definition.attack_rect
 	else:
 		rect = ZombieEatComponent.ATTACK_RECT
-	if is_mind_controlled():
+	if is_walking_backwards():
 		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
 	rect.position.y += _body_offset_y
 	return rect
@@ -1218,6 +1496,13 @@ func apply_chill(seconds: float = CHILL_SECONDS) -> void:
 func can_be_chilled() -> bool:
 	if not is_alive() or state == State.MOWERED or mind_controlled:
 		return false
+	## 矿工钻地 / 出土、小丑炸匣、跳跳腾空：原版 `CanBeChilled()` 的排除表
+	if digger != null and (digger.is_underground() or digger.is_rising_phase()):
+		return false
+	if jackbox != null and jackbox.is_popping():
+		return false
+	if pogo != null and pogo.is_bouncing():
+		return false
 	## 数据表的冰车 id 是 `pvz:zomboni`（`Zombie_zamboni` 那套动画）
 	return definition == null or definition.id != &"pvz:zomboni"
 
@@ -1360,9 +1645,11 @@ func _set_ice_tint(on: bool) -> void:
 ##     把 `RISE` 归到「走 OFF_GROUND 才吃」，那一截漏判与否都不影响能不能被打。先不削。
 func get_zombie_rect() -> Rect2:
 	var rect := ZOMBIE_RECT
-	if definition != null and definition.zombie_rect.size != Vector2.ZERO:
+	if _airborne and definition != null and definition.air_zombie_rect.size != Vector2.ZERO:
+		rect = definition.air_zombie_rect
+	elif definition != null and definition.zombie_rect.size != Vector2.ZERO:
 		rect = definition.zombie_rect
-	if is_mind_controlled():
+	if is_walking_backwards():
 		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
 	return Rect2(position + rect.position + Vector2(0.0, _body_offset_y), rect.size)
 #endregion
@@ -1577,6 +1864,10 @@ func request_summon(zombie_id: StringName, lane: int, at: Vector2) -> Zombie:
 
 
 func is_flying() -> bool:
+	## 气球落地后 `is_flying()` 要变 false（伤害位 / 三叶草 / 仙人掌都按这个判）；
+	## 其余飞行种没有相位，直接看定义
+	if balloon != null:
+		return balloon.is_flying_phase()
 	return definition != null and definition.is_flying()
 #endregion
 
@@ -1596,8 +1887,8 @@ func has_head() -> bool:
 ##
 ## 已对齐的判定：已死 / 正在倒地、魅惑（`ONLY_MINDCONTROLLED` 位）、撑杆腾空与墓碑升起（要求
 ## `OFF_GROUND` 位）、潜水僵尸跳水中（要求 `OFF_GROUND` 位）、潜水潜在水里（要求 `SUBMERGED` 位）、
-## 场外（受击框左沿 > `WIDE_BOARD_WIDTH` 不吃伤害）。
-## 蹦极、冰车、气球、钻地等还没移植的相位，等对应僵尸接进来再补。
+## 气球飞行 / 炸开、矿工钻地 / 出土、小丑炸匣、场外（受击框左沿 > `WIDE_BOARD_WIDTH` 不吃伤害）。
+## 蹦极、冰车等还没移植的相位，等对应僵尸接进来再补。
 ## 位表见 `DamageRangeFlags`，调用方传数据表里的 `damage_flags`。
 func effected_by_damage(damage_flags: int) -> bool:
 	if not (damage_flags & DamageRangeFlags.DYING) and not is_alive():
@@ -1619,10 +1910,30 @@ func effected_by_damage(damage_flags: int) -> bool:
 	## 的伤害 —— 直飞豌豆从头顶飞过，投掷 / 地雷 / 爆炸才打得中
 	if is_submerged() and not (damage_flags & DamageRangeFlags.SUBMERGED):
 		return false
+	## 气球：飞行段只吃 `DAMAGES_FLYING`；炸开那一段只吃 `DAMAGES_OFF_GROUND`（原版同一份相位表）
+	if balloon != null:
+		if balloon.is_flying_phase():
+			return (damage_flags & DamageRangeFlags.FLYING) != 0
+		if balloon.is_popping():
+			return (damage_flags & DamageRangeFlags.OFF_GROUND) != 0
+	## 矿工：地下只吃 `DAMAGES_UNDERGROUND`，钻出那 1.3 秒只吃 `DAMAGES_OFF_GROUND`
+	if digger != null:
+		if digger.is_underground():
+			return (damage_flags & DamageRangeFlags.UNDERGROUND) != 0
+		if digger.is_rising_phase():
+			return (damage_flags & DamageRangeFlags.OFF_GROUND) != 0
+	## 小丑：`POPPING` 段原版 `TakeDamage()` 直接 return（只放行 18 = OFF_GROUND | FLYING 的伤害）
+	if jackbox != null and jackbox.is_popping():
+		return (damage_flags & (DamageRangeFlags.OFF_GROUND
+				| DamageRangeFlags.FLYING)) != 0
 	## 原版：`mZombieType != ZOMBIE_BOBSLED && GetZombieRect().mX > WIDE_BOARD_WIDTH` → 场外不挨打
 	if get_zombie_rect().position.x > BOARD_WIDTH:
 		return false
-	return true
+	## 原版结尾两条：飞行伤害只认 `IsFlying()`，地面伤害只认「没飞、没潜、没钻地」
+	if (damage_flags & DamageRangeFlags.FLYING) != 0 and is_flying():
+		return true
+	return (damage_flags & DamageRangeFlags.GROUND) != 0 and not is_flying() \
+			and not is_submerged()
 
 
 ## 爆炸前把部件全打飞（原版 `Zombie::DropAllParticles(true)`）：只补手臂与头
@@ -1651,10 +1962,19 @@ func take_body_damage(amount: int, damage_type: StringName = DamageKeys.TYPE_LOS
 ## 受伤修饰（继承钩子）：护盾 → 头盔 → 本体，返回真正打到本体血量的量
 ##
 ## 原版 `Zombie::TakeDamage()` 的扣除顺序；`BYPASSES_SHIELD` 直接打本体，
-## `HITS_SHIELD_AND_BODY` 让护盾与本体各吃满额（铁网门 / 烧死的 18U）。飞行血还没接。
+## `HITS_SHIELD_AND_BODY` 让护盾与本体各吃满额（铁网门 / 烧死的 18U）。
+## 气球在飞行段先吃 20 点飞行血，溢出才落到本体。
 ## 护甲把这一发吃干净（返回 0）时本体血量不动，也不会掉胳膊 / 掉头 —— 那在 `_on_damaged()` 里判。
 func _modify_damage(damage: Dictionary) -> int:
 	var amount := DamageKeys.amount(damage)
+	## 气球：先吃气球血（原版 `TakeDamage()` 里 `if (IsFlying()) TakeFlyingDamage()` 排在最前）
+	if balloon != null and balloon.is_flying_phase():
+		var remaining_fly := balloon.take_flying_damage(amount)
+		if remaining_fly < amount:
+			DamageKeys.add_hit_layer(damage, &"balloon")
+		amount = remaining_fly
+		if amount <= 0:
+			return 0
 	if DamageKeys.has_flag(damage, Entity.DamageFlag.BYPASSES_SHIELD):
 		return amount
 	var remaining := amount

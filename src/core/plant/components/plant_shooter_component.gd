@@ -145,6 +145,14 @@ var _fume_damage := 20
 var _scaredy := false
 ## 三重射手：同一次开火往本行 + 上下各一行各出一颗（原版 `LaunchThreepeater()`）
 var _three_rows := false
+## 杨桃：一次 5 颗、五个方向（原版 `StarFruitFire()`）
+var _star := false
+## 双向射手：前脑打前方、后脑打后方（原版 `SEED_SPLITPEA` 的两套索敌）
+var _split_pea := false
+## 双向射手后脑的出膛点（原版 `(mX + aOffsetX - 67, mY + aOffsetY - 33)`）
+const SPLIT_PEA_BACK_MUZZLE := Vector2(-29.4, 15.7)
+## 杨桃的索敌半径（5 个方向最远打到的距离；原版逐个方向判，这里合成一个圆）
+const STAR_RANGE := 480.0
 var _scare_state := ScareState.READY
 ## 趴下 / 起身的兜底计时（动画缺失时也能走完）
 var _scare_left := 0.0
@@ -152,6 +160,8 @@ var _scare_left := 0.0
 var _reload := 0.0
 ## 本轮的待发子弹（还剩多少秒出膛，按先后顺序）
 var _pending: Array[float] = []
+## 与 `_pending` 一一对应：true = 双向射手后脑的后向弹
+var _pending_back: Array[bool] = []
 var _rng := RandomNumberGenerator.new()
 
 ## 胆小菇姿势（原版 `STATE_SCAREDYSHROOM_*`）
@@ -177,6 +187,8 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_fume_damage = int(param(&"damage", 20))
 	_scaredy = bool(param(&"scaredy", false))
 	_three_rows = bool(param(&"three_rows", false))
+	_star = bool(param(&"star", false))
+	_split_pea = bool(param(&"split_pea", false))
 	_rng.randomize()
 
 
@@ -256,6 +268,16 @@ func _fire_beat() -> void:
 	_reload = ticks_to_seconds(float(rate - _rng.randi_range(0, 15)))
 	if _scaredy and _scare_state != ScareState.READY:
 		return
+	if _split_pea:
+		_begin_split_pea_shot()
+		return
+	if _star:
+		if not _has_star_target():
+			return
+		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+		_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
+		_pending_back.append(false)
+		return
 	if _three_rows:
 		## 原版 `LaunchThreepeater()`：本行看得到僵尸就三颗一起打（上下两行同行有僵尸才打，
 		## 但**动画**是三个头一起播 —— 这里同样一次播三个头的射击）
@@ -271,6 +293,29 @@ func _fire_beat() -> void:
 		if _burst > 1:
 			delay = ticks_to_seconds(float(BURST_FIRST_SHOT_TICKS)) + index * _burst_interval
 		_pending.append(delay)
+		_pending_back.append(false)
+
+
+## 双向射手：前 / 后两个头各判各的目标、各播各的射击
+##
+## 原版 `UpdateShooter()` 的 `SEED_SPLITPEA` 分支：前脑在第 26 tick、后脑在第 1 / 26 tick 各开一次火；
+## 这里按一拍各出一颗（前向一颗、后向一颗），差异记在 `docs/模块/植物.md`。
+func _begin_split_pea_shot() -> void:
+	var forward := find_zombie_in_rect(get_attack_rect(), _damage_flags) != null
+	var backward := find_zombie_in_rect(get_back_attack_rect(), _damage_flags) != null
+	if not forward and not backward:
+		return
+	if forward:
+		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+	if backward:
+		plant.play_back_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+	var delay := ticks_to_seconds(float(_first_shot_ticks))
+	if forward:
+		_pending.append(delay)
+		_pending_back.append(false)
+	if backward:
+		_pending.append(delay)
+		_pending_back.append(true)
 
 
 ## 推进待发子弹：到点就出一颗
@@ -281,16 +326,25 @@ func _advance_pending(delta: float) -> void:
 		_pending[index] -= delta
 		if _pending[index] > 0.0:
 			continue
+		var back := _pending_back[index] if index < _pending_back.size() else false
 		_pending.remove_at(index)
-		_spawn_bullet()
+		if index < _pending_back.size():
+			_pending_back.remove_at(index)
+		_spawn_bullet(back)
 
 
 ## 出一颗子弹：挂到植物同一层（战场层），同一行里后加的节点画在上面
 ##
 ## 出膛这一刻照原版 `Plant::Fire()`：算当前豌豆口 → `FOLEY_THROW` → 寒冰再加
 ## `FOLEY_SNOW_PEA_SPARKLES` + 枪口白雾 → 生成子弹。双发的第二颗同样走这里。
-func _spawn_bullet() -> void:
+func _spawn_bullet(back: bool = false) -> void:
 	if not is_active():
+		return
+	if _star:
+		_spawn_stars()
+		return
+	if back:
+		_spawn_back_pea()
 		return
 	if _three_rows:
 		_spawn_three_rows()
@@ -377,6 +431,67 @@ func _spawn_three_rows() -> void:
 			bullet.set_motion_override(&"threepeater")
 			direction = 0 if offset < 0 else 1
 		bullet.launch(muzzle, direction)
+
+
+## 杨桃：五个方向各一颗（原版 `StarFruitFire()`），出膛点 `(mX + 25, mY + 25)`
+##
+## 斜飞的星星会换行：把战场格高传给子弹，让它每帧按 y 反算 `lane`。
+func _spawn_stars() -> void:
+	var parent := plant.get_parent()
+	if parent == null:
+		return
+	var muzzle := plant.position + _muzzle
+	var map := plant.find_battle_map()
+	_play_throw_sound()
+	for index in 5:
+		var bullet := BulletRegistry.create(ModLoader.registries, _bullet_id,
+			Entity.Faction.PLANT, plant)
+		if bullet == null:
+			Log.warn("杨桃：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
+			return
+		bullet.set_cell(plant.lane)
+		parent.add_child(bullet)
+		if map != null:
+			bullet.set_star_grid(map.grid_to_pixel(0, 0).y, map.cell_height, map.rows)
+		bullet.launch(muzzle, index)
+
+
+## 双向射手后脑：往左打的一颗（原版 `WEAPON_SECONDARY` 的出膛点 = 豌豆口向左 91 px）
+func _spawn_back_pea() -> void:
+	var parent := plant.get_parent()
+	if parent == null:
+		return
+	var muzzle := plant.position + plant.get_attachment_offset(SPLIT_PEA_BACK_MUZZLE)
+	_play_throw_sound()
+	var bullet := BulletRegistry.spawn(ModLoader.registries, _bullet_id,
+		muzzle, Entity.Faction.PLANT, plant)
+	if bullet == null:
+		Log.warn("双向射手：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
+		return
+	bullet.set_cell(plant.lane)
+	bullet.set_motion_override(&"backwards")
+	parent.add_child(bullet)
+	bullet.launch(muzzle)
+
+
+## 杨桃的索敌：本行 ±2、半径内任意僵尸（原版逐个方向判，这里合成一个圆）
+func _has_star_target() -> bool:
+	var center := plant.position + Vector2(40.0, 40.0)
+	for zombie in get_zombies():
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		if absi(zombie.lane - plant.lane) > 2 and not zombie.is_boss():
+			continue
+		if distance_to_rect(center, zombie.get_zombie_rect()) > STAR_RANGE:
+			continue
+		return true
+	return false
+
+
+## 后向攻击框：从植物左侧 [param _attack_left] 一直延伸到棋盘左沿
+func get_back_attack_rect() -> Rect2:
+	return Rect2(plant.position + Vector2(-(BOARD_WIDTH - _attack_left), 0.0),
+		Vector2(BOARD_WIDTH - _attack_left, CELL_HEIGHT))
 
 ##
 ## 2U = `HITS_SHIELD_AND_BODY`：铁网门和本体各吃满额，所以气泡能穿门。
