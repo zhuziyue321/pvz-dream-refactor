@@ -74,8 +74,31 @@ const BULLETS: Array[Dictionary] = [
 		"damage": 20,
 		"motion": &"puff",
 		"speed": 3.33,
-		"reanim": "res://assets/reanim/projectiles/puff/Puff.tscn",
-		"animation": &"Puff_puff",
+		## 原版 `Projectile::Draw()` 的 `PROJECTILE_PUFF` 分支：静态图
+		## `IMAGE_PUFFSHROOM_PUFF1`，出场 30 tick 内从 0.3 线性放到 1.0
+		## （`TodAnimateCurveFloat(0, 30, mProjectileAge, 0.3, 1.0, LINEAR)`）
+		"texture": "res://pak/particles/PuffShroom_puff1.png",
+		"scale_from": 0.3,
+		"scale_ramp": 0.3,
+		## 原版构造函数里 `AttachParticle(..., mPosX + 13, mPosY + 13, PARTICLE_PUFFSHROOM_TRAIL)`
+		"trail": {
+			"texture": "res://pak/particles/PuffShroom_puff2.png",
+			"spawn_rate": 20.0,
+			"duration_min": 20.0,
+			"duration_max": 20.0,
+			"system_duration": 20,
+			"radius_min": 0.0,
+			"radius_max": 10.0,
+			"speed_min": 10.0,
+			"speed_max": 10.0,
+			"accel_y": 5.0,
+			"random_launch_spin": true,
+			"spin_min": -600.0,
+			"spin_max": 600.0,
+			"scale_track": [[0.3, 0.0, "linear"], [1.0, 0.1], [1.0, 0.7], [0.0, 1.0]],
+			"alpha_track": [[1.0, 0.0, "linear"], [1.0, 0.4], [0.0, 0.8]],
+		},
+		"trail_offset": [13.0, 13.0],
 		## 原版 `Projectile::CheckForCollision()`：`MOTION_PUFF` 到 75 tick 就消失（3.33 px/tick ≈ 3 格）
 		"lifetime": 0.75,
 		"flags": {},

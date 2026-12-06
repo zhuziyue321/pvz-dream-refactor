@@ -34,6 +34,14 @@ var spin_min: float = 0.0
 var spin_max: float = 0.0
 ## 贴图缩放（原版 `aScaleX/aScaleY`）
 var scale_factor: float = 1.0
+## 出场时的缩放（原版孢子 0.3 → 1.0）；<= 0 = 不渐变
+var scale_from: float = 0.0
+## 从 `scale_from` 长到 `scale_factor` 的秒数（原版孢子 30 tick）
+var scale_ramp: float = 0.0
+## 拖尾粒子参数表（原版 `AttachParticle()` 的 `PARTICLE_*`）；空 = 没有拖尾
+var trail: Dictionary = {}
+## 拖尾相对弹体原点的偏移（原版 `AttachParticle(..., 13, 13)`）
+var trail_offset: Vector2 = Vector2.ZERO
 ## 子弹自己的场景（`res://src/core/bullet/scenes/<id>.tscn`），注册表按它实例化
 var scene_path: String = ""
 ## 静态贴图（`res://`）；与 `reanim_path` 二选一
@@ -72,6 +80,14 @@ static func from_dict(data: Dictionary) -> BulletDef:
 	def.spin_min = float(data.get("spin_min", 0.0))
 	def.spin_max = float(data.get("spin_max", 0.0))
 	def.scale_factor = float(data.get("scale", 1.0))
+	def.scale_from = float(data.get("scale_from", 0.0))
+	def.scale_ramp = float(data.get("scale_ramp", 0.0))
+	var trail_data: Variant = data.get("trail", {})
+	if trail_data is Dictionary:
+		def.trail = (trail_data as Dictionary).duplicate()
+	var trail_at: Variant = data.get("trail_offset", [])
+	if trail_at is Array and (trail_at as Array).size() >= 2:
+		def.trail_offset = Vector2(float(trail_at[0]), float(trail_at[1]))
 	def.scene_path = String(data.get("scene", ""))
 	def.texture_path = String(data.get("texture", ""))
 	def.reanim_path = String(data.get("reanim", ""))

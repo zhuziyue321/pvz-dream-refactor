@@ -49,7 +49,11 @@ var pierce_left: int = 0
 
 ## 静态贴图子弹的 `Sprite` 子节点（与 `Animator` 二选一）
 var _sprite: Sprite2D = null
+## 贴图原始尺寸（未乘缩放）：`centered` 精灵按它补到中心
+var _cel_size: Vector2 = Vector2.ZERO
 var _base_size: Vector2 = Vector2.ZERO
+## 拖尾粒子（原版 `AttachParticle()`）：跟着弹体走，播完自毁
+var _trail: TodParticle = null
 var _spin_deg: float = 0.0
 var _spin_rate_deg: float = 0.0
 var _accel_y: float = 0.0
@@ -99,7 +103,8 @@ func _setup_visual() -> bool:
 		_sprite.texture = texture
 		_sprite.centered = true
 		_sprite.scale = Vector2(definition.scale_factor, definition.scale_factor)
-		_base_size = texture.get_size() * definition.scale_factor
+		_cel_size = texture.get_size()
+		_base_size = _cel_size * definition.scale_factor
 		return true
 	if definition.reanim_path != "":
 		if animator == null:
@@ -237,22 +242,64 @@ func _steer(delta: float) -> void:
 func _update_visual() -> void:
 	if _sprite != null:
 		## 原版贴图按左上角画在 (mPosX, mPosY)，这里把子节点补到中心
-		_sprite.position = _base_size * 0.5
+		_sprite.position = _cel_size * 0.5
 		_sprite.rotation = deg_to_rad(_spin_deg)
+		## 出场缩放：原版孢子 `TodAnimateCurveFloat(0, 30, age, 0.3, 1.0, LINEAR)`
+		var factor := definition.scale_factor
+		if definition.scale_from > 0.0 and definition.scale_ramp > 0.0:
+			factor = lerpf(definition.scale_from, definition.scale_factor,
+					clampf(age / definition.scale_ramp, 0.0, 1.0))
+		_sprite.scale = Vector2(factor, factor)
 	if animator != null:
 		animator.position = definition.reanim_offset
 #endregion
 
 
+#region 拖尾
+func _ready() -> void:
+	super._ready()
+	_spawn_trail()
+
+
+## 拖尾：原版 `Projectile::Projectile()` 里 `AttachParticle(mAttachmentID, ..., 13, 13)`；
+## 跟着弹体走，参数表的 `follow` 由这里补（相对草坪层的坐标）
+func _spawn_trail() -> void:
+	if definition == null or definition.trail.is_empty() or _trail != null:
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	var offset := definition.trail_offset
+	var host: Node2D = self
+	var trail_def := definition.trail.duplicate()
+	trail_def["follow"] = func() -> Vector2: return host.position + offset
+	_trail = TodParticle.spawn(parent, position + offset, trail_def)
+#endregion
+
+
 #region 命中
 ## 碰撞矩形（原版 `Projectile::GetProjectileRect()`）；位置口径与原版一致：`position` 是 40x40 框左上角
+##
+## 原版只给几种弹型开特例，其余都是 `Rect(mX, mY, mWidth=40, mHeight=40)`：
+##   · 豌豆 / 寒冰 / 僵尸豌豆：`(mX-15, mWidth+15=55)`；
+##   · 西瓜 / 冰西瓜：`(mX+20, 60)`；尖刺：`(mX-25, 65)`；火豌豆：`(mWidth-10=30)`
+##     （火豌豆的贴图比 40 宽，原版按 40 的框打，别拿贴图尺寸算）；
+##   · 玉米炮：以画面中心为心的 `230x230`（原版 `mWidth/mHeight` 是贴图尺寸）；
+##   · **孢子（puff）走 default 40x40**，不享受豌豆的加宽。
 func get_collision_rect() -> Rect2:
 	if definition == null:
 		return Rect2(position, Vector2(40.0, 40.0))
-	match definition.motion:
-		BulletDef.MOTION_STRAIGHT, BulletDef.MOTION_BACKWARDS, BulletDef.MOTION_PUFF:
-			## 豌豆类：`Rect(mX - 15, mY, mWidth + 15, mHeight)`
+	match definition.id:
+		&"pvz:pea", &"pvz:snowpea", &"pvz:zombie_pea":
 			return Rect2(position + Vector2(-15.0, 0.0), Vector2(55.0, 40.0))
+		&"pvz:melon", &"pvz:wintermelon":
+			return Rect2(position + Vector2(20.0, 0.0), Vector2(60.0, 40.0))
+		&"pvz:spike":
+			return Rect2(position + Vector2(-25.0, 0.0), Vector2(65.0, 40.0))
+		&"pvz:fireball":
+			return Rect2(position, Vector2(30.0, 40.0))
+		&"pvz:cobbig":
+			return Rect2(position + _base_size * 0.5 - Vector2(115.0, 115.0), Vector2(230.0, 230.0))
 		_:
 			return Rect2(position, Vector2(40.0, 40.0))
 
