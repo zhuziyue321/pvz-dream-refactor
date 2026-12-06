@@ -63,6 +63,10 @@ const BELT_FRAME_TIME := 0.04
 ## `DrawImageCel(IMAGE_CONVEYORBELT, 90, 63, ...)`）
 const BELT_BACKDROP_POS := Vector2(83.0, 0.0)
 const BELT_POS := Vector2(90.0, 63.0)
+## 卡片裁剪区（原版 `SeedBank::Draw()`：画完底板 / 皮带后 `SetClipRect(90, 0, 501, BOARD_HEIGHT)`，
+## 画完卡再 `ClearClipRect()`）。新卡从 x≈600 滑进来，不裁就会飘在右边草坪上。
+const CONVEYOR_CLIP_POS := Vector2(90.0, 0.0)
+const CONVEYOR_CLIP_SIZE := Vector2(501.0, 87.0)
 #endregion
 
 ## 本栏显示的逻辑状态
@@ -80,6 +84,8 @@ var _sun_alert: bool = false
 
 ## 传送带视觉层（底板 + 皮带）
 var _conveyor_layer: Control = null
+## 传送带卡片裁剪层（`clip_contents`；卡面挂这里面，x 以裁剪区左沿为 0）
+var _conveyor_clip: Control = null
 ## 皮带图集（每帧只改 `region.y`，6 帧竖排）
 var _belt_texture: AtlasTexture = null
 var _belt_time := 0.0
@@ -171,6 +177,17 @@ func _setup_conveyor() -> void:
 		belt.size = BELT_FRAME_SIZE
 	_conveyor_layer.add_child(belt)
 	_belt_time = 0.0
+
+	## 卡面单独放一层裁掉右半边：原版在画卡之前 SetClipRect(90, 0, 501, ...)，
+	## 还没滑到皮带上的新卡只露已进入区域的那条，不会整张悬在草坪上
+	_conveyor_clip = Control.new()
+	_conveyor_clip.name = "ConveyorClip"
+	_conveyor_clip.position = CONVEYOR_CLIP_POS
+	_conveyor_clip.size = CONVEYOR_CLIP_SIZE
+	_conveyor_clip.clip_contents = true
+	_conveyor_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_conveyor_clip)
+
 	_rebuild_conveyor_packets()
 	_refresh()
 
@@ -186,10 +203,10 @@ func _rebuild_conveyor_packets() -> void:
 		if widget == null:
 			Log.error("SeedBankWidget：传送带第 %d 张卡的卡面场景建不起来" % i)
 			continue
-		_packet_layer.add_child(widget)
+		_conveyor_clip.add_child(widget)
 		widget.setup(i, card)
 		widget.set_conveyor_mode()
-		widget.position = Vector2(bank.get_conveyor_offset(i), 8.0)
+		widget.position = Vector2(bank.get_conveyor_offset(i) - CONVEYOR_CLIP_POS.x, 8.0)
 		widget.clicked.connect(_on_packet_clicked)
 		_packets.append(widget)
 	_built_conveyor_version = bank.conveyor_version
@@ -209,10 +226,13 @@ func _process_conveyor(delta: float) -> void:
 	for i in _packets.size():
 		if i >= bank.get_count():
 			break
-		_packets[i].position.x = bank.get_conveyor_offset(i)
+		_packets[i].position.x = bank.get_conveyor_offset(i) - CONVEYOR_CLIP_POS.x
 
 
 func _clear_conveyor_ui() -> void:
+	if _conveyor_clip != null and is_instance_valid(_conveyor_clip):
+		_conveyor_clip.queue_free()
+	_conveyor_clip = null
 	if _conveyor_layer != null and is_instance_valid(_conveyor_layer):
 		_conveyor_layer.queue_free()
 	_conveyor_layer = null
@@ -226,6 +246,8 @@ func _clear_conveyor_ui() -> void:
 ## 选卡界面打开时：卡片由选卡界面自己画在卡槽位置上，这里先藏起来（底板 / 阳光数仍显示）
 func set_packets_visible(value: bool) -> void:
 	_packet_layer.visible = value
+	if _conveyor_clip != null and is_instance_valid(_conveyor_clip):
+		_conveyor_clip.visible = value
 
 
 ## 键盘选卡（默认数字 1~0）：走和点卡**完全相同**的一条路 ——
