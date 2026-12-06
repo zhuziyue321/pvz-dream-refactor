@@ -35,6 +35,12 @@ extends Node2D
 ##   · `additive`：原版 `Additive`，走加色混合；
 ##   · `tint`：原版 `ParticleRed/Green/Blue` 折成一个恒色（缺省白）。
 ##
+## 种子包拾取那支（`SeedPacketPickup.xml`）再补三样：
+##   · `spawn_min_active`：`SpawnMinActive 15,0 30,20 45,40` 这种「时间轴保底数量」，
+##     每个 tick 把存活数补到当前档位（原版就是一直补，不是一次性撒一把）；
+##   · `even_spacing`：原版 `EmitterType CircleEvenSpacing`，按槽位均匀分角度、再抖一点；
+##   · `particle_alpha_fade_in`：`ParticleAlpha 0 1,20 1,90 0` 开头的「淡入」段。
+##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
 
@@ -87,6 +93,8 @@ var _accum := 0.0
 var _origin := Vector2.ZERO
 ## SpawnRate 的未取整余量
 var _spawn_accum := 0.0
+## 均匀分角度已经用到第几个槽位（原版 `CircleEvenSpacing`）
+var _spawn_serial := 0
 
 
 #region 对外入口
@@ -152,6 +160,9 @@ func _setup_particles() -> bool:
 	if _definition.has("count_min") or _definition.has("count_max"):
 		count = randi_range(int(_definition.get("count_min", count)),
 				int(_definition.get("count_max", count)))
+	if _definition.has("spawn_min_active"):
+		## 有时间轴的那支从 0 起，交给 `_spawn_min_active()` 逐 tick 补
+		count = 0
 	for _i in count:
 		_particles.append(_make_particle())
 	queue_redraw()
@@ -167,6 +178,12 @@ func _make_particle() -> Particle:
 		float(_definition.get("angle_min", 0.0)), float(_definition.get("angle_max", 0.0))))
 	if bool(_definition.get("random_angle", false)):
 		angle = randf() * TAU
+	## 原版 `EmitterType CircleEvenSpacing`：按槽位均分一圈，每颗只抖一点点
+	var spacing := int(_definition.get("even_spacing", 0))
+	if spacing > 0:
+		angle = TAU * float(_spawn_serial % spacing) / float(spacing) \
+			+ randf_range(-0.08, 0.08)
+		_spawn_serial += 1
 	var direction := Vector2(sin(angle), cos(angle))
 	var radius := randf_range(
 		float(_definition.get("radius_min", 0.0)), float(_definition.get("radius_max", 0.0)))
@@ -227,6 +244,10 @@ func _process(delta: float) -> void:
 ## 推一 tick：系统进度前进、每颗粒子走一步、走完的摘掉，全没了就释放自己
 func _tick() -> void:
 	_system_age += 1
+	## 原版系统活到 `SystemDuration` 就整个删掉（此时 `SystemAlpha` 一般已淡到 0）
+	if _system_age >= maxi(int(_definition.get("system_duration", 1)), 1):
+		queue_free()
+		return
 	_alpha = _evaluate_alpha()
 	_apply_system_position()
 	var alive: Array[Particle] = []
@@ -235,10 +256,19 @@ func _tick() -> void:
 			alive.append(particle)
 	_particles = alive
 	_spawn_by_rate()
-	if _particles.is_empty():
+	_spawn_min_active()
+	## 还有「按时间轴要补」的发射器（比如第 10 tick 才出第一颗）不能因为一时空着就自毁
+	if _particles.is_empty() and not _has_pending_spawn():
 		queue_free()
 		return
 	queue_redraw()
+
+
+## 系统还没到寿命、且后面还有粒子要补
+func _has_pending_spawn() -> bool:
+	if not _definition.has("spawn_rate") and not _definition.has("spawn_min_active"):
+		return false
+	return _system_age < maxi(int(_definition.get("system_duration", 1)), 1)
 
 
 ## 推进一颗粒子（顺序照原版 `TodParticleEmitter::UpdateParticle()`）；
@@ -323,6 +353,22 @@ func _apply_system_position() -> void:
 		lerpf(float(pos_y[0]), float(pos_y[1]), t))
 
 
+## 原版 `SpawnMinActive` 时间轴：`[[15, 0], [30, 20], [45, 40]]` 就是「第 0 tick 起存活 15 个，
+## 第 20 tick 起 30 个，第 40 tick 起 45 个」；每个 tick 把不足的补出来
+func _spawn_min_active() -> void:
+	if not _definition.has("spawn_min_active"):
+		return
+	var track: Array = _definition.get("spawn_min_active", [])
+	var target := 0
+	for entry: Array in track:
+		if entry.size() < 2:
+			continue
+		if _system_age >= int(entry[1]):
+			target = maxi(target, int(entry[0]))
+	while _particles.size() < target:
+		_particles.append(_make_particle())
+
+
 ## 原版 `SpawnRate`：每秒粒子数 ×0.01 积到每 tick；`200 100` 就是 2→1 个/tick
 func _spawn_by_rate() -> void:
 	if not _definition.has("spawn_rate"):
@@ -351,12 +397,16 @@ func _draw() -> void:
 	var tint: Color = _definition.get("tint", Color.WHITE)
 	var particle_fade_from := clampf(
 		float(_definition.get("particle_alpha_fade_from", 1.0)), 0.0, 1.0)
+	var particle_fade_in := maxi(int(_definition.get("particle_alpha_fade_in", 0)), 0)
 	for particle: Particle in _particles:
 		var particle_alpha := 1.0
 		if particle_fade_from < 1.0:
 			var life := clampf(float(particle.age) / float(maxi(particle.duration, 1)), 0.0, 1.0)
 			particle_alpha = 1.0 if life <= particle_fade_from else \
 				1.0 - (life - particle_fade_from) / (1.0 - particle_fade_from)
+		## 原版 `ParticleAlpha 0 1,20 ...`：开头这段从 0 淡进来
+		if particle_fade_in > 0:
+			particle_alpha *= clampf(float(particle.age) / float(particle_fade_in), 0.0, 1.0)
 		var color := tint
 		color.a = system_alpha * particle_alpha
 		draw_set_transform(particle.offset, particle.spin,

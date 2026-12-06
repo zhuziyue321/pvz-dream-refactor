@@ -923,9 +923,13 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
 	if def == null or _ui_layer == null:
 		return
 	LootEffects.burst(_ui_layer, at, LootDrop.Z_INDEX + 1)
-	## 纸条在星爆之外再补一层「拆礼物」的大星（原版 `COIN_NOTE` 那支）
+	## 纸条在星爆之外再补一层「拆礼物」的大星（原版 `if (mType == COIN_NOTE)`）
 	if def.award == LootDef.Award.NOTE or def.award == LootDef.Award.CREDITS_NOTE:
 		LootEffects.present_pickup(_ui_layer, at, LootDrop.Z_INDEX + 1)
+	else:
+		## 其余奖励（钱袋 / 奖杯 / 向日葵 / 铁铲 / 种子包…）从中心喷一圈小僵尸头，
+		## 原版挂在奖励中心、`renderOrder - 1`，所以压在奖励下面
+		LootEffects.seed_packet_pickup(_ui_layer, at, LootDrop.Z_INDEX - 1)
 	var plan := LootAwards.fan_out(def.award)
 	if plan.is_empty():
 		return
