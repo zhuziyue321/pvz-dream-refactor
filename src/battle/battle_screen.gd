@@ -1592,7 +1592,7 @@ func _can_drop_loot() -> bool:
 
 
 ## 是不是「小烦恼」关（原版 `IsLittleTroubleLevel()`）：冒险 3-5 / 迷你游戏「小小大僵尸」。
-## 关卡脚本写了 `is_little_trouble` 就算；冒险 3-5 还没接这个标记，按关卡号兜底。
+## 关卡脚本写了 `is_little_trouble` 就算；冒险 3-5 也写了标记，关卡号兜底留给旧存档。
 func _is_little_trouble_level() -> bool:
 	if _level_def != null and _level_def.is_little_trouble:
 		return true

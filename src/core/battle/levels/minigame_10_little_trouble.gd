@@ -11,7 +11,7 @@ extends BattleLevel
 ##   · 全关僵尸缩到 0.5：本体 / 头盔 / 护盾血量 ÷4、走路动画帧率翻倍、掉钱只有 1/4。
 ##
 ## 冒险 3-5 是同一套玩法（原版 `LawnApp::IsLittleTroubleLevel()` 的冒险分支 = 第 25 关），
-## 那条还写在 `adventure_03_05.gd`（小僵尸那一段还没接，见 `docs/备忘.md`）。
+## 那份写在 `adventure_03_05.gd`（20 波 + 2 秒首波 + 7.5 秒波间隔 + 戴夫 701 开场）。
 
 func _init() -> void:
 	adventure_level = 0
@@ -24,6 +24,7 @@ func _init() -> void:
 	can_choose_cards = false
 	starting_sun = 0
 	drop_sky_sun = false
+	conveyor_mode = true
 	## 原版 `IsLittleTroubleLevel() || IsWallnutBowlingLevel()` 的 `aZombiePoints *= 4`
 	zombie_points_multiplier = 4.0
 	## 原版 `ZombieInitialize()` 的 `mScaleZombie = 0.5f`
