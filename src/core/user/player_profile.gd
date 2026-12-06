@@ -31,6 +31,9 @@ const CARD_SLOT_UPGRADE_PRICES: Array[int] = [75, 500, 2000, 8000]
 ## 玩家连续拒绝戴夫推销的上限（原版 `mDidntPurchasePacketUpgrade < 2` 才继续推销）
 const MAX_CARD_SLOT_DECLINES := 2
 
+## 泳池清洁车价格（原版 `StoreScreen::GetItemCost(STORE_ITEM_POOL_CLEANER)` = 100 内部币 → $1,000）
+const POOL_CLEANER_PRICE := 100
+
 var id := 0
 var name := ""
 ## 下一关序号（1 = 1-1，50 = 5-10；通关 5-10 后回到 1 并累加周目）
@@ -40,6 +43,8 @@ var coins := 0
 var card_slot_upgrades := 0
 ## 玩家拒绝戴夫推销的累计次数（原版 `mDidntPurchasePacketUpgrade`；到 2 就不再推销）
 var card_slot_declines := 0
+## 泳池清洁车（原版 `STORE_ITEM_POOL_CLEANER`）：买过之后泳池行的推车换成会吸僵尸的清洁车
+var pool_cleaner := false
 ## 已通关冒险模式周目数
 var finished_adventure := 0
 ## 三个模式的解锁标记：原版由关卡里的「礼物」掉落设置，不是只看 level
@@ -72,6 +77,7 @@ func to_dict() -> Dictionary:
 		"coins": coins,
 		"card_slot_upgrades": card_slot_upgrades,
 		"card_slot_declines": card_slot_declines,
+		"pool_cleaner": pool_cleaner,
 		"finished_adventure": finished_adventure,
 		"has_unlocked_minigames": has_unlocked_minigames,
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
@@ -96,6 +102,7 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.card_slot_upgrades = clampi(int(data.get("card_slot_upgrades", 0)), 0,
 		CARD_SLOT_UPGRADE_PRICES.size())
 	profile.card_slot_declines = clampi(int(data.get("card_slot_declines", 0)), 0, 99)
+	profile.pool_cleaner = bool(data.get("pool_cleaner", false))
 	profile.finished_adventure = maxi(int(data.get("finished_adventure", 0)), 0)
 	profile.has_unlocked_minigames = bool(data.get("has_unlocked_minigames", false))
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
@@ -137,6 +144,19 @@ func add_card_slot_upgrade() -> bool:
 	if is_card_slot_upgrade_max():
 		return false
 	card_slot_upgrades += 1
+	return true
+
+
+## 有没有买过泳池清洁车（创造模式不白送，留出「没买」和「买了」两种状态可测）
+func owns_pool_cleaner() -> bool:
+	return pool_cleaner
+
+
+## 记下泳池清洁车（不动钱；扣费由调用方做）。已经有了返回 false
+func grant_pool_cleaner() -> bool:
+	if pool_cleaner:
+		return false
+	pool_cleaner = true
 	return true
 
 

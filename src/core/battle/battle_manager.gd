@@ -285,6 +285,9 @@ func get_zombies() -> Array[Zombie]:
 var _mowers: Array[LawnMower] = []
 ## 车是否已经建过（惰性：关卡流程第一次调 `play_lawn_mower_intro()` 时才建）
 var _mowers_built := false
+## 是否买过泳池清洁车（`BattleScreen` 在建管理器时按当前用户档写入；
+## 泳池行的推车据此换成 `PoolCleaner`，原版 `LawnMowerInitialize()` 同口径）
+var pool_cleaner_owned := false
 ## 各行推车触发时所在的波（原版 `mWaveRowGotLawnMowered`，出怪选行读它做丢车保护）
 var _mower_wave_by_lane: Dictionary = {}
 
@@ -1162,16 +1165,20 @@ func _create_mowers() -> void:
 			if instance != null:
 				instance.free()
 			continue
+		## 泳池行且买过清洁车 → 换成 `PoolCleaner`（原版 `LawnMowerInitialize` 同一分支）
+		var as_pool_cleaner := pool_cleaner_owned and map != null and map.is_pool_row(lane)
 		var y := 0.0
 		if map != null:
 			y = map.get_zombie_y(LawnMower.STAND_X + 40.0, lane) + 23.0
 		else:
 			y = float(lane) * 100.0 + BattleMap.LAWN_YMIN + 23.0
-		mower.setup(self, lane, y)
+		mower.setup(self, lane, y, as_pool_cleaner)
 		get_battlefield().add_child(mower)
 		mower.triggered.connect(_on_mower_triggered)
 		_mowers.append(mower)
-	Log.info("战斗管理器：小推车就绪（%d 辆 / 行 %s）" % [_mowers.size(), str(lanes)])
+	Log.info("战斗管理器：小推车就绪（%d 辆 / 行 %s / 清洁车 %s）" % [
+		_mowers.size(), str(lanes), str(pool_cleaner_owned),
+	])
 #endregion
 
 

@@ -16,8 +16,9 @@ extends Node2D
 ##   · 影子（`Draw()` 的 `IMAGE_PLANTSHADOW`，草地车偏移 `(-7, 47)`、缩放 1.0）；
 ##   · 入场：起点 `-80`、250 ms、曲线 `CURVE_EASE_IN_OUT`（= `S(S(t))`），见 `CutScene::AnimateBoard()`；
 ##   · chomp 减速：待命时碾到第一只是 25 tick、冲刺中再碾到是 50 tick（`MowZombie()`）；
-##   · 草坪车冲上泳池行（`mPosX > 50`）溅水自毁时播 `SOUND_ZOMBIE_ENTERING_WATER`
-##     （`zombiesplash.ogg`；水池清洁车本作没商店，泳池行一律跑草坪车这条分支）。
+##   · 泳池行有两条分支：没买泳池清洁车时是草坪车冲上水面（`mPosX > 50`）溅水自毁；
+##     买过之后换成 `PoolCleaner`（`mMowerType == LAWNMOWER_POOL`），会沉进水里、吸走僵尸、
+##     从池子另一头爬上岸，永不溺水（见 `_update_pool_height()` / `mow_zombie()`）。
 
 ## 触发（传入行号；宿主据此标记该行推车已用）
 signal triggered(lane: int)
@@ -25,6 +26,8 @@ signal triggered(lane: int)
 signal finished(lane: int)
 
 enum State { ROLLING_IN, READY, TRIGGERED, DONE }
+## 清洁车的四种高度（原版 `MowerHeight`）：陆地 / 下沉中 / 水里 / 上浮中
+enum PoolHeight { LAND, DOWN, IN_POOL, UP }
 
 ## 待命 x（原版滚进来到 `mPosX = -21`，reanim 原点再按贴图偏移画）
 const STAND_X := -21.0
@@ -70,6 +73,30 @@ const EXIT_X := 940.0
 const ANIM_SCENE := "res://assets/reanim/mowers/lawn_mower/LawnMower.tscn"
 ## 正常车动作（原版 `SetFramesForLayer("anim_normal")`）
 const ANIM_NORMAL := &"LawnMower_normal"
+## 泳池清洁车（`pak/reanim/PoolCleaner.reanim` → `-om auto`）
+const POOL_ANIM_SCENE := "res://assets/reanim/mowers/pool_cleaner/PoolCleaner.tscn"
+const POOL_ANIM_LAND := &"PoolCleaner_land"
+const POOL_ANIM_WATER := &"PoolCleaner_water"
+const POOL_ANIM_SUCK := &"PoolCleaner_suck"
+const POOL_ANIM_LANDSUCK := &"PoolCleaner_landsuck"
+## 清洁车 reanim 缩放：原版 `LawnMowerInitialize()` 对它 `OverrideScale(0.8, 0.8)`
+const POOL_ANIM_SCALE := 0.8
+## 清洁车触发后的 reanim 倍率：原版 `StartMower()` 写 `mAnimRate = 35`（reanim 12 fps）
+const POOL_ANIM_SPEED := 35.0 / 12.0
+## 清洁车待命 / 冲刺时的 reanim 落点：原版 `Draw()` 在 (6,18) 上再 `-33` / `(-10,-7)`
+const POOL_READY_OFFSET := Vector2(6.0, -15.0)
+const POOL_TRIGGERED_OFFSET := Vector2(-4.0, 11.0)
+## 清洁车在水里的影子偏移（原版 `Draw()` 对 POOL 再 `(-17,-8)`）
+const POOL_SHADOW_OFFSET := Vector2(-24.0, 39.0)
+## 泳池清洁车速度：原版 `Update()` 对 `LAWNMOWER_POOL` 用 `aSpeed = 2.5`（250 px/s）
+const POOL_SPEED := 250.0
+## 下水 / 上岸的垂直速度：原版 `mAltitude ±= 2` / tick（120 px/s）
+const POOL_SINK_SPEED := 120.0
+## 水里下沉深度（原版 `mAltitude <= -28` 切 `MOWER_HEIGHT_IN_POOL`）
+const POOL_SINK_DEPTH := 28.0
+## 水面在棋盘坐标里的左右沿（原版 `UpdatePool()` 写死的 `mPosX > 26 && mPosX < 660`）
+const POOL_RANGE_MIN := 26.0
+const POOL_RANGE_MAX := 660.0
 ## 场景在车节点里的落点 / 缩放：原版 `LawnMower::Draw()` 把 reanim 画在
 ## `mPosX + 6`、`mPosY`，而 reanim 自身位置是 `AddReanimation(0, 18)`，
 ## 再叠 `OverrideScale(0.85, 0.85)` —— 合成后动画根偏移 (6, 18)、缩放 0.85
@@ -84,6 +111,11 @@ var lane: int = 0
 var state: State = State.ROLLING_IN
 ## 本场管理器（碾僵尸 / 通知用）
 var manager: BattleManager = null
+## 这辆是不是泳池清洁车（泳池行 + 买过 `STORE_ITEM_POOL_CLEANER`）
+var pool_cleaner := false
+## 清洁车当前高度 / 离地高度（原版 `mMowerHeight` / `mAltitude`）
+var _pool_height: PoolHeight = PoolHeight.LAND
+var _altitude := 0.0
 
 var _chomp_left := 0.0
 ## 入场插值（手写而非 `Tween`：原版曲线 `S(S(t))` 在 Godot 里没有对应的 ease/trans）
@@ -94,13 +126,18 @@ var _intro_seconds := ROLL_IN_SECONDS
 var _intro_start_x := 0.0
 ## 动画播放器（R2GA 烘焙场景）
 var _animator: ReanimAnimator = null
+## 影子（清洁车下水后要藏起来）
+var _shadow: ShadowSprite = null
 
 
 func _ready() -> void:
 	## 压在同一行的僵尸(30)之上、子弹(45)之下（Dream：`lane * 50 + 40`）
 	z_index = lane * Entity.Z_INDEX_STEP + 40
 	position.x = get_offscreen_x()
-	_setup_animator()
+	if pool_cleaner:
+		_setup_pool_animator()
+	else:
+		_setup_animator()
 	_setup_shadow()
 
 
@@ -128,17 +165,33 @@ func _setup_animator() -> void:
 	_animator.play_static(ANIM_NORMAL)
 
 
+## 清洁车：`PoolCleaner.reanim`，待命定格 `anim_land`，缩放 0.8、原点比草坪车再抬 33 px
+## （原版 `LawnMowerInitialize()` 的 `OverrideScale(0.8)` + `Draw()` 的 `mTransY -= 33`）
+func _setup_pool_animator() -> void:
+	_animator = ReanimAnimator.new()
+	_animator.name = "Animator"
+	_animator.position = POOL_READY_OFFSET
+	_animator.scale = Vector2(POOL_ANIM_SCALE, POOL_ANIM_SCALE)
+	if not _animator.setup_scene(POOL_ANIM_SCENE, "PoolCleaner"):
+		_animator.free()
+		_animator = null
+		return
+	add_child(_animator)
+	_animator.play_static(POOL_ANIM_LAND)
+
+
 ## 影子：原版 `LawnMower::Draw()` 先画 `IMAGE_PLANTSHADOW` 再画车，夜里换 `IMAGE_PLANTSHADOW2`；
 ## 车体 0.85 缩放不影响影子（原版影子 `aScale` 保持 1.0）
 func _setup_shadow() -> void:
 	var profile := ShadowProfile.new()
-	profile.offset = SHADOW_OFFSET
+	profile.offset = POOL_SHADOW_OFFSET if pool_cleaner else SHADOW_OFFSET
 	var shadow := ShadowSprite.new()
 	shadow.name = "Shadow"
 	add_child(shadow)
 	## 影子排在 Body 之前（同层兄弟按子节点顺序绘制，先加的是下面那层）
 	move_child(shadow, 0)
 	shadow.apply(profile)
+	_shadow = shadow
 	## 原版 `StageIsNight()` 选 `IMAGE_PLANTSHADOW2`；地图在推车之前装配好，这里直接问它
 	if manager != null:
 		var map := manager.get_map()
@@ -161,14 +214,21 @@ func _process(delta: float) -> void:
 				_chomp_left = maxf(_chomp_left - delta, 0.0)
 			position.x += speed * delta
 			_align_to_row()
+			if pool_cleaner:
+				_update_pool_height(delta)
 			_mow_in_lane()
-			var map := manager.get_map()
-			var in_pool := map != null and map.is_pool_row(lane)
-			## 原版 LAWNMOWER_LAWN 冲上水道会在 x>50 时溅水自毁（没买泳池清洁车）
-			if in_pool and position.x > 50.0:
-				_finish(true)
-			elif position.x >= EXIT_X:
-				_finish(false)
+			if pool_cleaner:
+				## 清洁车不溺水，从池子另一头上岸后一直冲到棋盘右沿
+				if position.x >= EXIT_X:
+					_finish(false)
+			else:
+				var map := manager.get_map()
+				var in_pool := map != null and map.is_pool_row(lane)
+				## 原版 LAWNMOWER_LAWN 冲上水道会在 x>50 时溅水自毁（没买泳池清洁车）
+				if in_pool and position.x > 50.0:
+					_finish(true)
+				elif position.x >= EXIT_X:
+					_finish(false)
 
 
 func _finish(drowned: bool = false) -> void:
@@ -185,9 +245,14 @@ func _finish(drowned: bool = false) -> void:
 
 #region 装配 / 入场
 ## 交给本场管理器，按行的 y 摆好；车先在屏幕外等 `play_intro()`
-func setup(battle_manager: BattleManager, row: int, y: float) -> void:
+##
+## [param as_pool_cleaner] 泳池行且买过清洁车时为 true（必须在 `add_child()` 前设好，
+## `_ready()` 要按它选 `PoolCleaner` 场景）
+func setup(battle_manager: BattleManager, row: int, y: float,
+		as_pool_cleaner: bool = false) -> void:
 	manager = battle_manager
 	lane = row
+	pool_cleaner = as_pool_cleaner
 	position = Vector2(get_offscreen_x(), y)
 	state = State.ROLLING_IN
 	set_process(true)
@@ -260,10 +325,58 @@ func _on_rolled_in() -> void:
 ## 从 333 压到 100 再回到 333。窗口固定 50 tick，待命碾到第一只是从 25 tick 起算
 ## （t 从 0.5 开始，一上来就最慢），冲刺中再碾到才是完整的一趟减速
 func _chomp_speed() -> float:
+	var base_speed := POOL_SPEED if pool_cleaner else MOW_SPEED
 	if _chomp_left <= 0.0:
-		return MOW_SPEED
+		return base_speed
 	var t := 1.0 - clampf(_chomp_left / CHOMP_ON_TRIGGERED_SECONDS, 0.0, 1.0)
-	return lerpf(MOW_SPEED, CHOPPED_SPEED, _tod_bounce_slow_middle(t))
+	return lerpf(base_speed, CHOPPED_SPEED, _tod_bounce_slow_middle(t))
+
+
+## 清洁车的水面进出（原版 `UpdatePool()`）：进池下沉 28 px 换 `anim_water`，
+## 出池上浮换回 `anim_land`；水里不画影子。
+func _update_pool_height(delta: float) -> void:
+	var in_range := position.x > POOL_RANGE_MIN and position.x < POOL_RANGE_MAX
+	match _pool_height:
+		PoolHeight.LAND:
+			if in_range:
+				_play_pool_splash("res://pak/sounds/zombiesplash.ogg")
+				_pool_height = PoolHeight.DOWN
+		PoolHeight.DOWN:
+			_altitude = maxf(_altitude - POOL_SINK_SPEED * delta, -POOL_SINK_DEPTH)
+			if _altitude <= -POOL_SINK_DEPTH:
+				_altitude = -POOL_SINK_DEPTH
+				_pool_height = PoolHeight.IN_POOL
+				if _animator != null:
+					_animator.play(POOL_ANIM_WATER, true, POOL_ANIM_SPEED)
+		PoolHeight.IN_POOL:
+			if not in_range:
+				_altitude = -POOL_SINK_DEPTH
+				_pool_height = PoolHeight.UP
+				_play_pool_splash("res://pak/sounds/plant_water.ogg")
+				if _animator != null:
+					_animator.play(POOL_ANIM_LAND, true, POOL_ANIM_SPEED)
+		PoolHeight.UP:
+			_altitude = minf(_altitude + POOL_SINK_SPEED * delta, 0.0)
+			if _altitude >= 0.0:
+				_altitude = 0.0
+				_pool_height = PoolHeight.LAND
+	_apply_pool_draw()
+
+
+## 清洁车每帧的 reanim 落点：待命 / 冲刺两套偏移，再按 `mAltitude` 上下浮
+func _apply_pool_draw() -> void:
+	if _animator == null:
+		return
+	var base := POOL_TRIGGERED_OFFSET if state == State.TRIGGERED else POOL_READY_OFFSET
+	_animator.position = base + Vector2(0.0, -_altitude)
+	if _shadow != null:
+		_shadow.visible = _pool_height == PoolHeight.LAND
+
+
+func _play_pool_splash(path: String) -> void:
+	var stream := AssetRegistry.get_audio(path)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
 
 
 ## 车 y 跟着当前 x 重算（原版 `Update()`：`mPosY = GetPosYBasedOnRow(mPosX + 40, mRow) + 23`）。
@@ -302,12 +415,22 @@ func _begin_trigger() -> void:
 	state = State.TRIGGERED
 	_intro_running = false
 	triggered.emit(lane)
-	## 原版 `StartMower()`：`mAnimRate = 70`（轮子飞转）+ FOLEY_LAWNMOWER
-	if _animator != null:
-		_animator.play(ANIM_NORMAL, true, ANIM_SPEED)
-	var stream := AssetRegistry.get_audio("res://pak/sounds/lawnmower.ogg")
-	if stream != null:
-		SoundManager.play_sfx_with_pool(stream)
+	if pool_cleaner:
+		## 原版 `StartMower()`：清洁车 `mAnimRate = 35` + `FOLEY_POOL_CLEANER`；
+		## Draw 里冲刺帧再往左下挪 `(-10,-7)`
+		if _animator != null:
+			_animator.position = POOL_TRIGGERED_OFFSET
+			_animator.play(POOL_ANIM_LAND, true, POOL_ANIM_SPEED)
+		var cleaner_stream := AssetRegistry.get_audio("res://pak/sounds/pool_cleaner.ogg")
+		if cleaner_stream != null:
+			SoundManager.play_sfx_with_pool(cleaner_stream)
+	else:
+		## 原版 `StartMower()`：`mAnimRate = 70`（轮子飞转）+ FOLEY_LAWNMOWER
+		if _animator != null:
+			_animator.play(ANIM_NORMAL, true, ANIM_SPEED)
+		var stream := AssetRegistry.get_audio("res://pak/sounds/lawnmower.ogg")
+		if stream != null:
+			SoundManager.play_sfx_with_pool(stream)
 	set_process(true)
 
 
@@ -344,6 +467,9 @@ func _hits(zombie: Zombie, attack: Rect2) -> bool:
 ##
 ## 去重靠 `Zombie.is_mowed()`（原版判 `mZombiePhase != PHASE_ZOMBIE_MOWERED`），
 ## 不再自己存 instance_id —— 节点释放后 id 会被复用，字典会把新僵尸当旧的跳过。
+##
+## 清洁车不碾，是「吸」：原版 `MowZombie()` 对 `LAWNMOWER_POOL` 播 `anim_suck` /
+## `anim_landsuck` + `FOLEY_SHOOP`，然后 `DieWithLoot()`（直接死、照常掉钱）。
 func mow_zombie(zombie: Zombie) -> void:
 	if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
 		return
@@ -354,10 +480,28 @@ func mow_zombie(zombie: Zombie) -> void:
 	var was_ready := can_save()
 	if was_ready:
 		_begin_trigger()
+	if pool_cleaner:
+		_play_pool_suck()
+		zombie.set_death_cause(&"pool_cleaner")
+		## 原版 `DieWithLoot()`：整只被吸进去、立刻不见，但照常掉钱
+		zombie.die(DeathMethods.DEVOUR)
+		_chomp_left = CHOMP_ON_START_SECONDS if was_ready else CHOMP_ON_TRIGGERED_SECONDS
+		return
 	if not zombie.mow_down():
 		return
 	_play_splat()
 	_chomp_left = CHOMP_ON_START_SECONDS if was_ready else CHOMP_ON_TRIGGERED_SECONDS
+
+
+## 清洁车吸僵尸的动作：水里 `anim_suck`、岸上 `anim_landsuck`（原版播一次停住）
+func _play_pool_suck() -> void:
+	var suck_stream := AssetRegistry.get_audio("res://pak/sounds/shoop.ogg")
+	if suck_stream != null:
+		SoundManager.play_sfx_with_pool(suck_stream)
+	if _animator == null:
+		return
+	var anim := POOL_ANIM_SUCK if _pool_height == PoolHeight.IN_POOL else POOL_ANIM_LANDSUCK
+	_animator.play(anim, false, POOL_ANIM_SPEED)
 
 
 ## 原版 `MowZombie()` 的 `FOLEY_SPLAT`：每碾一只播一声，三份录音随机挑一条

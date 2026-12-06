@@ -2,8 +2,9 @@ extends Control
 ## 商店（原版 `StoreScreen`，实现见 `Lawn/Widget/StoreScreen.cpp`）
 ##
 ## **只上架已经能用的商品**：`STORE_CATALOG` 里没有的货，货架上就没有格子。
-## 现在只有「卡片槽扩充」一件（4 档，写 `PlayerProfile.card_slot_upgrades`）；
-## 植物升级 / 清洁车 / 钉耙 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
+## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）和
+## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）；
+## 植物升级 / 屋顶清洁车 / 钉耙 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
 ##
 ## 坐标照 C++：
 ##   · 背景 `Store_Background.jpg`（800x600）、车 `Store_Car.jpg` `(196,138)` 604x462、
@@ -35,18 +36,21 @@ const SLOT_STEP := 74.0
 ## 点击框（原版 `Rect(aItemX, aItemY, 50, 87)`）
 const CLICK_SIZE := Vector2(50.0, 87.0)
 
-## 商品 id（现在只有卡片槽，购买记录就是 `PlayerProfile.card_slot_upgrades`）
+## 商品 id（购买记录：卡片槽 = `PlayerProfile.card_slot_upgrades`，
+## 泳池清洁车 = `PlayerProfile.pool_cleaner`）
 const ITEM_PACKET_UPGRADE := &"packet_upgrade"
+const ITEM_POOL_CLEANER := &"pool_cleaner"
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
 ## 没进来的（原因详见 `docs/模块/商店.md`）：
 ##   · 9 张植物升级卡：plant 表有卡面，但行为没移植，买了也只是「能选一张不会动的卡」；
-##   · 泳池 / 屋顶清洁车、钉耙：没有 PoolCleaner / Rake 的烘焙场景，关卡里也没有对应实体；
+##   · 屋顶清洁车、钉耙：屋顶关没做，关卡里也没有钉耙实体 / 烘焙场景；
 ##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
 ##   · 坚果包扎术：坚果没有原版三段裂纹，包扎没有作用对象。
 const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PACKET_UPGRADE, "page": 0, "slot": 0},
+	{"id": ITEM_POOL_CLEANER, "page": 0, "slot": 1},
 ]
 
 ## 商品图标底图的透明度：原版 `SetColor(255,255,255,32)`（32/255）
@@ -181,6 +185,7 @@ func _clear_slots() -> void:
 ## 摆一件商品：图标（原版 packet upgrade 是半透明底图 + 槽数文字）、价签、
 ## 售罄字样、点击框。所有子节点按原版 `DrawItemIcon()` / `DrawItem()` 的偏移摆。
 func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> Control:
+	var item_id: StringName = item.get("id", &"")
 	var root := Control.new()
 	root.name = "Item_%s" % String(item.get("id", "unknown"))
 	root.size = SLOT_SIZE
@@ -188,7 +193,6 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 	root.mouse_filter = Control.MOUSE_FILTER_PASS
 
 	var icon := TextureRect.new()
-	icon.texture = AssetRegistry.get_texture("res://pak/images/Store_PacketUpgrade.png")
 	icon.position = Vector2(-7.0, 7.0)
 	icon.size = Vector2(65.0, 65.0)
 	icon.stretch_mode = TextureRect.STRETCH_KEEP
@@ -196,21 +200,30 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 	icon.modulate = Color(1.0, 1.0, 1.0, ICON_ALPHA)
 	root.add_child(icon)
 
-	## 原版 `[STORE_UPGRADE_SLOTS]` = "{SLOTS}\n卡片槽"，画的是「买完能到几格」
-	var slot_text := Label.new()
-	slot_text.text = "%d\n卡片槽" % mini(profile.get_card_slot_num() + 1,
-		PlayerProfile.MAX_CARD_SLOT_NUM)
-	slot_text.position = Vector2(0.0, 6.0)
-	slot_text.size = Vector2(55.0, 70.0)
-	slot_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	slot_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	slot_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slot_text.add_theme_font_override("font", AssetRegistry.get_font(UI_FONT))
-	slot_text.add_theme_font_size_override("font_size", 16)
-	slot_text.add_theme_color_override("font_color", Color.WHITE)
-	slot_text.add_theme_color_override("font_outline_color", Color(0.1, 0.1, 0.1, 1.0))
-	slot_text.add_theme_constant_override("outline_size", 3)
-	root.add_child(slot_text)
+	if item_id == ITEM_POOL_CLEANER:
+		## 原版 `DrawItemIcon()`：清洁车图标是实色，落点 `(aPosX + 1, aPosY + 7)`
+		icon.texture = AssetRegistry.get_texture("res://pak/images/icon_poolcleaner.png")
+		icon.position = Vector2(1.0, 7.0)
+		icon.size = Vector2(47.0, 64.0)
+		icon.modulate = Color.WHITE
+	else:
+		## 卡片槽：半透明种子包底图 + 「买完能到几格」
+		icon.texture = AssetRegistry.get_texture("res://pak/images/Store_PacketUpgrade.png")
+		## 原版 `[STORE_UPGRADE_SLOTS]` = "{SLOTS}\n卡片槽"，画的是「买完能到几格」
+		var slot_text := Label.new()
+		slot_text.text = "%d\n卡片槽" % mini(profile.get_card_slot_num() + 1,
+			PlayerProfile.MAX_CARD_SLOT_NUM)
+		slot_text.position = Vector2(0.0, 6.0)
+		slot_text.size = Vector2(55.0, 70.0)
+		slot_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		slot_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_text.add_theme_font_override("font", AssetRegistry.get_font(UI_FONT))
+		slot_text.add_theme_font_size_override("font_size", 16)
+		slot_text.add_theme_color_override("font_color", Color.WHITE)
+		slot_text.add_theme_color_override("font_outline_color", Color(0.1, 0.1, 0.1, 1.0))
+		slot_text.add_theme_constant_override("outline_size", 3)
+		root.add_child(slot_text)
 
 	var price_tag := TextureRect.new()
 	price_tag.texture = AssetRegistry.get_texture("res://pak/images/Store_PriceTag.png")
@@ -220,7 +233,7 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 	root.add_child(price_tag)
 
 	var price_label := Label.new()
-	price_label.text = BattleHud.format_money(_item_price(profile))
+	price_label.text = BattleHud.format_money(_item_price(profile, item_id))
 	price_label.size = price_tag.size
 	price_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	price_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -242,7 +255,7 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 	sold_out.add_theme_color_override("font_color", Color(1.0, 0.0, 0.0, 1.0))
 	sold_out.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 1.0))
 	sold_out.add_theme_constant_override("outline_size", 3)
-	sold_out.visible = _is_sold_out(profile)
+	sold_out.visible = _is_sold_out(profile, item_id)
 	root.add_child(sold_out)
 
 	var button := Button.new()
@@ -251,11 +264,15 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 	button.size = CLICK_SIZE
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	button.disabled = _is_sold_out(profile)
+	button.disabled = _is_sold_out(profile, item_id)
+	var hover_color := Color(1.0, 1.0, 1.0, ICON_ALPHA_HOVER) if item_id == ITEM_PACKET_UPGRADE \
+		else Color(1.15, 1.15, 1.15, 1.0)
+	var idle_color := Color(1.0, 1.0, 1.0, ICON_ALPHA) if item_id == ITEM_PACKET_UPGRADE \
+		else Color.WHITE
 	button.mouse_entered.connect(func() -> void:
-		icon.modulate = Color(1.0, 1.0, 1.0, ICON_ALPHA_HOVER))
+		icon.modulate = hover_color)
 	button.mouse_exited.connect(func() -> void:
-		icon.modulate = Color(1.0, 1.0, 1.0, ICON_ALPHA))
+		icon.modulate = idle_color)
 	button.pressed.connect(_on_item_pressed.bind(item))
 	root.add_child(button)
 	return root
@@ -267,15 +284,19 @@ func _slot_position(index: int) -> Vector2:
 	return SLOT_ROW2_ORIGIN + Vector2(SLOT_STEP * float(index - 4), 0.0)
 
 
-## 该商品当前价（内部币值，显示时 ×10）；已买满也停在最后一档（原版 `GetItemCost` 口径）
-func _item_price(profile: PlayerProfile) -> int:
+## 该商品当前价（内部币值，显示时 ×10）；卡片槽买满也停在最后一档（原版 `GetItemCost` 口径）
+func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
+	if item_id == ITEM_POOL_CLEANER:
+		return PlayerProfile.POOL_CLEANER_PRICE
 	var price := profile.get_card_slot_upgrade_price()
 	if price < 0:
 		return PlayerProfile.CARD_SLOT_UPGRADE_PRICES.back()
 	return price
 
 
-func _is_sold_out(profile: PlayerProfile) -> bool:
+func _is_sold_out(profile: PlayerProfile, item_id: StringName) -> bool:
+	if item_id == ITEM_POOL_CLEANER:
+		return profile.owns_pool_cleaner()
 	return profile.is_card_slot_upgrade_max()
 #endregion
 
@@ -285,22 +306,26 @@ func _on_item_pressed(item: Dictionary) -> void:
 	if _interact_locked:
 		return
 	var item_id: StringName = item.get("id", &"")
-	if item_id != ITEM_PACKET_UPGRADE:
-		Log.warn("商店：%s 还没有购买逻辑" % String(item_id))
-		return
 	var profile := UserManager.get_current_profile()
-	if profile == null or profile.is_card_slot_upgrade_max():
+	if profile == null:
 		return
-	var price := profile.get_card_slot_upgrade_price()
-	if price < 0:
+	var price := _item_price(profile, item_id)
+	if _is_sold_out(profile, item_id):
 		return
 	_play_sfx(SFX_TAP)
 	if profile.coins < price:
 		_show_message("金币不足", "你现在还无法购买这一物品。打倒更多僵尸，挣更多的钱吧！")
 		return
+	var on_yes := Callable()
+	if item_id == ITEM_PACKET_UPGRADE:
+		on_yes = _buy_packet_upgrade.bind(price)
+	elif item_id == ITEM_POOL_CLEANER:
+		on_yes = _buy_pool_cleaner.bind(price)
+	else:
+		Log.warn("商店：%s 还没有购买逻辑" % String(item_id))
+		return
 	_show_confirm("购买这件商品？",
-		"你确定要买这件商品吗？\n（花费 %s）" % BattleHud.format_money(price),
-		_buy_packet_upgrade.bind(price))
+		"你确定要买这件商品吗？\n（花费 %s）" % BattleHud.format_money(price), on_yes)
 
 
 ## 扣钱 + 记一档卡槽扩充 + 落盘；刷新货架并弹「更多卡片槽」
@@ -321,6 +346,25 @@ func _buy_packet_upgrade(price: int) -> void:
 	])
 	_show_message("更多卡片槽！",
 		"现在你可以在每个关卡选择 %d 种植物种子了！" % profile.get_card_slot_num())
+
+
+## 扣钱 + 记下泳池清洁车 + 落盘；之后所有泳池关的泳池行都换成清洁车
+func _buy_pool_cleaner(price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	if profile == null or price <= 0 or profile.owns_pool_cleaner():
+		return
+	if profile.coins < price:
+		return
+	if not profile.grant_pool_cleaner():
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	_refresh_page()
+	Log.info("商店：买下泳池清洁车（-%s，余额 %s）" % [
+		BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	])
+	_show_message("泳池清洁车！",
+		"现在你的泳池每一行都有清洁车了！它会吸走僵尸，而且不会沉。")
 #endregion
 
 
