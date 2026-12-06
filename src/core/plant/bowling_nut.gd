@@ -3,8 +3,9 @@ extends Node2D
 ## 坚果保龄球里滚出去的那颗坚果（原版 `Plant` 的 `WALLNUT_BOWLING` 分支）。
 ##
 ## 行为照 `../stabledecompile-master/Lawn/Plant.cpp` 的 `Plant::UpdateBowling()`：
-##   · 沿行向右滚（水平约 240 px/s），同时以约 200 px/s 在上下行之间往返；
-##   · 每到一个行的中心线才做一次判定：命中该行僵尸 → 扣血 / 爆炸，然后**反向弹到相邻行**；
+##   · 刚放出时是 `STATE_NOTREADY`：**只在点击的那一行里直线向右滚**（约 240 px/s），y 不动；
+##   · 撞到僵尸之后才切成 `STATE_BOWLING_UP/DOWN`，一边向右一边以约 200 px/s 往相邻行走（斜前方）；
+##   · 换行途中每到一个行的中心线做一次判定：命中该行僵尸 → 扣血 / 爆炸，然后**反向弹到相邻行**；
 ##   · 走到第 0 / 4 行边界会自己弹回来，不会跑出草坪；
 ##   · 飞出棋盘右沿就消失。
 ##
@@ -45,8 +46,8 @@ var explosive := false
 
 var _manager: Node = null
 var _max_lane := 4
-## 1 = 正在向下换行，-1 = 向上
-var _dir := 1
+## 1 = 正在向下换行，-1 = 向上，0 = 还没碰到僵尸（贴在本行直线滚）
+var _dir := 0
 var _running := false
 var _animator: PlantAnimator = null
 
@@ -91,14 +92,19 @@ func _process(delta: float) -> void:
 
 
 func _step(dt: float) -> void:
-	var old_y := position.y
 	position.x += ROLL_SPEED * dt
-	var target_lane := clampi(lane + _dir, 0, _max_lane)
-	var target_y := _lane_center_y(target_lane)
-	position.y += float(_dir) * LANE_SPEED * dt
 	if position.x > BattleMap.BOARD_SIZE.x + 40.0:
 		_finish()
 		return
+	## 原版刚放出的坚果是 `STATE_NOTREADY`：`mY` 不动，只在本行直线滚，
+	## 撞到僵尸才切到 `STATE_BOWLING_UP/DOWN` 开始往相邻行斜着走
+	if _dir == 0:
+		_check_straight_hit()
+		return
+	var old_y := position.y
+	var target_lane := clampi(lane + _dir, 0, _max_lane)
+	var target_y := _lane_center_y(target_lane)
+	position.y += float(_dir) * LANE_SPEED * dt
 	## 跨过「下一行」的中心线才算到站：这一步同时把 lane 改到新行，
 	## 再在新行做一次命中判定（原版先 `mRow--/++` 再 `FindTargetZombie(mRow)`）
 	if (old_y - target_y) * (position.y - target_y) <= 0.0:
@@ -107,9 +113,26 @@ func _step(dt: float) -> void:
 		_on_lane_center()
 
 
+## 直线滚阶段：每一步都看一眼本行。
+## 原版 `UpdateBowling()` 每 tick 都在行中心做 `FindTargetZombie(mRow)`，
+## 坚果还没换行时「行中心」就是它自己那一行，等价于逐步判定。
+func _check_straight_hit() -> void:
+	var target := _find_target_zombie()
+	if target == null:
+		return
+	if explosive:
+		_explode()
+		return
+	target.take_bowling_hit(self)
+	_play_sound(IMPACT_SOUND)
+	_turn_after_hit()
+
+
 ## 到达一行中心线：判定命中 → 扣血 / 爆炸；再决定下一次往哪一行走。
 ## 原版 `Plant::UpdateBowling()` 末尾的 `aNewState`：
-##   · 0 / 4 行固定往场内弹；中间行撞到僵尸后**随机**选上或下（不是简单反向）
+##   · 0 / 4 行固定往场内弹；
+##   · 还在走的时候撞到僵尸 → **一律反向**（来回弹）；
+##   · 只有直线滚阶段的第一次命中才 `Rand(2)` 随机上/下。
 func _on_lane_center() -> void:
 	var target := _find_target_zombie()
 	if target != null:
@@ -118,13 +141,27 @@ func _on_lane_center() -> void:
 			return
 		target.take_bowling_hit(self)
 		_play_sound(IMPACT_SOUND)
+		_turn_after_hit()
+	elif lane <= 0:
+		_dir = 1
+	elif lane >= _max_lane:
+		_dir = -1
+	z_index = lane * 50 + 35
+
+
+## 命中之后定方向（原版 `aNewState`）
+func _turn_after_hit() -> void:
 	if lane <= 0:
 		_dir = 1
 	elif lane >= _max_lane:
 		_dir = -1
-	elif target != null:
+	elif _dir == 0:
 		_dir = 1 if randi() % 2 == 0 else -1
-	z_index = lane * 50 + 35
+	else:
+		_dir = -_dir
+	## 只有一行时换不了行，继续直线滚
+	if _max_lane <= 0:
+		_dir = 0
 
 
 ## 找当前行里最靠前（x 最小）的可命中僵尸
