@@ -584,6 +584,18 @@ func get_mower_for_lane(lane: int) -> LawnMower:
 	return null
 
 
+## 场上还停在待命位的小推车（从上行往下找；原版 `GetBottomLawnMower()`）
+##
+## 过关后逐辆折金币用它：已触发 / 已报废 / 还在滚进来的车不算。
+func get_bottom_mower() -> LawnMower:
+	for mower: LawnMower in _mowers:
+		if mower == null or not is_instance_valid(mower):
+			continue
+		if mower.state == LawnMower.State.READY:
+			return mower
+	return null
+
+
 ## 这一行在哪一波丢了车（原版 `mWaveRowGotLawnMowered`；没丢过返回 -100）
 func get_mower_triggered_wave(lane: int) -> int:
 	return int(_mower_wave_by_lane.get(lane, -100))

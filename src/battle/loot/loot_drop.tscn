@@ -1,20 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://src/battle/loot/loot_drop.gd" id="1_script"]
-[ext_resource type="Texture2D" path="res://pak/images/Present.png" id="2_present"]
-[ext_resource type="Texture2D" path="res://pak/images/PresentOpen.png" id="3_present_open"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_click"]
 
 [node name="LootDrop" type="Node2D"]
 script = ExtResource("1_script")
-
-[node name="Present" type="Sprite2D" parent="."]
-texture = ExtResource("2_present")
-
-[node name="PresentOpen" type="Sprite2D" parent="."]
-visible = false
-texture = ExtResource("3_present_open")
 
 [node name="IconSlot" type="Node2D" parent="."]
 

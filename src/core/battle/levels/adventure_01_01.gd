@@ -77,7 +77,7 @@ func run_flow(host: Node) -> void:
 	await start_battle()
 	if _is_cancelled():
 		return
-	## 重打已通关的关只给奖杯（本项目没有掉落实体，`complete_loot` 只记日志）
+	## 掉本关奖励（`complete_loot` 只是显式覆盖；重打 / 二周目由宿主按原版规则改判）
 	await gain(complete_loot)
 
 

@@ -22,7 +22,10 @@
 param(
     [string]$Godot = '',
     ## --quit-after takes FRAMES, not seconds (60 frames ~= 1s at 60fps).
-    [int]$SmokeFrames = 60
+    ## 240 frames: title screen's own intro runs ~55 frames, then change_scene starts a
+    ## THREADED load of the start menu; quitting at 60 aborted that load mid-parse and
+    ## produced a bogus Parse Error: Failed (scene itself is fine).
+    [int]$SmokeFrames = 240
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,3 +110,5 @@ if ($smokeProblems.Count -gt 0) {
 
 Write-Host '[check] result=PASS  (compile + headless startup; does NOT prove the visuals)' -ForegroundColor Green
 exit 0
+
+

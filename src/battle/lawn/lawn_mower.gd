@@ -247,6 +247,13 @@ func trigger() -> bool:
 	return true
 
 
+## 原地报废（原版 `LawnMower::Die()`）：过关时没用掉的车逐辆折金币，走的就是这一下
+func die() -> void:
+	if state == State.DONE:
+		return
+	_finish(false)
+
+
 func _begin_trigger() -> void:
 	state = State.TRIGGERED
 	_intro_running = false

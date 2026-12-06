@@ -64,8 +64,8 @@ var is_final_boss: bool = false
 ## 本关通关掉落的战利品 id（`loot` 表：`sunflower_seed_packet` / `shovel` / `trophy` …，
 ## 见 `LootRegistry`）
 ##
-## 空串 = 掉默认奖杯；重玩已通关的关也一律掉奖杯（原版 `mIsReplay` 分支，
-## 判定在 `battle_screen.gain_level_loot()`）。
+## 空串 = 按 `LootAwards` 的关卡表算；这个字段只当**显式覆盖**（模组 / 特殊关），
+## 重打 / 二周目 / 挑战那几支由 `battle_screen._pick_level_loot()` 判（见 `模块/战利品.md` §3）。
 var complete_loot: String = ""
 ## 能不能选卡（原版传送带 / 预选卡填满的关卡不能选；`false` 时 `run_flow()` 整步跳过选卡）
 var can_choose_cards: bool = true

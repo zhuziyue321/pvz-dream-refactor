@@ -4,11 +4,12 @@ extends BattleTimelineEvent
 ##
 ## 顺序照原版 `Board::FadeOutLevel()` → `LawnApp::CheckForGameEnd()`：
 ##   1. 胜利后先把**本关战利品**掉在草坪上（`battle_screen.gain_level_loot()`）；
-##   2. 等玩家点开、播完「开盒 → 浮出 → 飞向屏幕中央」那串动画；
+##   2. 等玩家点开、战利品飞向棋盘中心、棋盘淡出（含推车换钱）；
 ##   3. 再交给宿主 `finish_level()` 结算（推进存档 / 弹结算面板）。
 ##
-## 战利品名字是关卡脚本 `complete_loot` 给的那个（`trophy` / `sunflower_seed_packet` / …，
-## 见 `LootRegistry`）；空串 = 掉默认奖杯。宿主自己判「重玩已通关的关只给奖杯」。
+## 战利品名字是关卡脚本 `complete_loot` 给的那个（`sunflower_seed_packet` / `shovel` / …，
+## 见 `LootRegistry`）；它只是**显式覆盖**，空串 = 按 `LootAwards` 的关卡表算。
+## 重打 / 挑战 / 里程碑那几支由宿主 `_pick_level_loot()` 判（规则见 `模块/战利品.md` §3）。
 ## 失败时整步空转：失败面板由宿主在战斗段结束后弹，流程不往「胜利收尾」走。
 
 var loot: String = ""

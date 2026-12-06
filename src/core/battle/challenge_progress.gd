@@ -15,6 +15,31 @@ const IMPLEMENTED_LEVELS: Dictionary = {
 }
 ## 挑战表总条数（原版 4 页 × 12 = 48；`PlayerProfile.challenge_records` 的下标范围）
 const CHALLENGE_COUNT := 48
+## 拿满金向日葵奖杯要几座奖杯（原版 `TrophiesNeedForGoldSunflower()` = 48 - 已拿）
+const GOLD_SUNFLOWER_TROPHIES := 48
+
+
+## 这一项是不是已经通关过（原版 `HasBeatenChallenge()`）
+static func is_cleared(challenge_index: int) -> bool:
+	var profile := UserManager.get_current_profile()
+	if profile == null or challenge_index < 0 or challenge_index >= CHALLENGE_COUNT:
+		return false
+	return profile.get_challenge_record(challenge_index) > 0
+
+
+## 还差几座奖杯才凑齐金向日葵（原版 `TrophiesNeedForGoldSunflower()`）
+##
+## 原版按 48 条挑战记录（生存 / 挑战 / 解谜三页）里「通关过」的条数算，
+## 本项目只有 `challenge_records` 这一份记录，口径一致。
+static func trophies_needed() -> int:
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return GOLD_SUNFLOWER_TROPHIES
+	var got := 0
+	for index in CHALLENGE_COUNT:
+		if profile.get_challenge_record(index) > 0:
+			got += 1
+	return maxi(GOLD_SUNFLOWER_TROPHIES - got, 0)
 
 
 ## 挑战表下标对应的关卡 id；没实现返回空
