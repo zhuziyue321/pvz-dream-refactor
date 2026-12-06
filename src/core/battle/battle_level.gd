@@ -98,6 +98,31 @@ var sod_rolls: Array[Dictionary] = []
 ## 草皮铺开的秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）
 var sod_reveal_seconds: float = 2.0
 
+#region 特殊模式开关（迷你游戏 / 传送带 / 保龄球）
+## 传送带卡槽（原版 `mSeedBank->mConveyorBelt`）：卡不从阳光买，按时间从右侧滑进来
+var conveyor_mode: bool = false
+## 传送带卡池（`card` 表 id）；空 = 用 `starting_cards`
+var conveyor_cards: Array[StringName] = []
+## 传送带抽卡权重（每项 `{card: StringName, weight: int}`；空 = 等概率）
+var conveyor_weights: Array[Dictionary] = []
+## 传送带开局已有的卡（原版坚果保龄球开局送一张坚果）
+var conveyor_initial_cards: Array[StringName] = []
+## 出怪点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球 / 小小大僵尸）
+var zombie_points_multiplier: float = 1.0
+## 随机抽怪是否受僵尸 `first_wave` 限制
+## （冒险关要限制；坚果保龄球这类挑战关原版允许列表里直接全开）
+var respect_zombie_first_wave: bool = true
+## 天空是否掉阳光（原版挑战 / 传送带关不掉）
+var drop_sky_sun: bool = true
+## 是否显示铲子（原版坚果保龄球不画铲子）
+var show_shovel: bool = true
+## 旗帜波之后是否用 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`（45 秒）当下一波间隔
+## （原版只在坚果保龄球 / Last Stand 用）
+var flag_wave_gap: bool = false
+## 坚果保龄球模式：手持卡点草坪不是种植，而是沿该行发射一颗保龄坚果
+var is_bowling: bool = false
+#endregion
+
 ## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
 
@@ -156,6 +181,33 @@ func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 		return cards
 	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
 		clampi(card_slot_count, 1, 10))
+
+
+## 传送带卡池（按 `conveyor_cards` 解析；空时退回 `starting_cards`）
+func get_conveyor_cards(registries: ModRegistries) -> Array[CardDef]:
+	var source := conveyor_cards if not conveyor_cards.is_empty() else starting_cards
+	var cards: Array[CardDef] = []
+	for card_id: StringName in source:
+		var card := CardRegistry.find(registries, card_id)
+		if card == null:
+			Log.error("BattleLevel(%s)：传送带卡池里的 %s 没有登记，已跳过"
+				% [String(level_id), String(card_id)])
+			continue
+		cards.append(card)
+	return cards
+
+
+## 传送带开局已有的卡（解析失败的那几张跳过）
+func get_conveyor_initial_cards(registries: ModRegistries) -> Array[CardDef]:
+	var cards: Array[CardDef] = []
+	for card_id: StringName in conveyor_initial_cards:
+		var card := CardRegistry.find(registries, card_id)
+		if card == null:
+			Log.error("BattleLevel(%s)：传送带初始卡 %s 没有登记，已跳过"
+				% [String(level_id), String(card_id)])
+			continue
+		cards.append(card)
+	return cards
 
 
 ## 选卡界面的候选池：固定卡组 = `starting_cards`（只让玩家在这几张里调整），
@@ -469,6 +521,7 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 		return
 	flow.setup(scene, adventure_level, round_index,
 		get_wave_count(round_index), get_first_wave_delay(round_index))
+	flow.use_flag_wave_gap = flag_wave_gap
 
 
 #region 流程钩子（子类按需覆写；默认什么都不做）

@@ -107,6 +107,8 @@ var wave_count: int = 10
 var wave: int = 0
 ## 首波延迟（秒）
 var first_wave_delay: float = float(ZOMBIE_COUNTDOWN_FIRST_WAVE) / TICKS_PER_SECOND
+## 旗帜波之后用 45 秒当下一波间隔（原版只给坚果保龄球 / Last Stand 用）
+var use_flag_wave_gap: bool = false
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
 var elapsed: float = 0.0
 ## 最后一波是否已经发完
@@ -344,7 +346,12 @@ func _spawn_next_wave() -> void:
 	_wave_health_start = _query_wave_health(wave)
 	var ratio := _rng.randf_range(HEALTH_TO_NEXT_WAVE_MIN, HEALTH_TO_NEXT_WAVE_MAX)
 	_health_to_next_wave = roundi(ratio * float(_wave_health_start))
-	_countdown_ticks = ZOMBIE_COUNTDOWN + _rng.randi_range(0, ZOMBIE_COUNTDOWN_RANGE)
+	## 原版：旗帜波发完（`IsFlagWave(mCurrentWave) && (IsWallnutBowlingLevel || IsLastStand)`）
+	## 直接把倒计时置成 45 秒，不走 25~31 秒的普通间隔。
+	if is_flag and use_flag_wave_gap:
+		_countdown_ticks = ZOMBIE_COUNTDOWN_BEFORE_FLAG
+	else:
+		_countdown_ticks = ZOMBIE_COUNTDOWN + _rng.randi_range(0, ZOMBIE_COUNTDOWN_RANGE)
 	_countdown_start_ticks = _countdown_ticks
 
 

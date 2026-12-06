@@ -130,7 +130,9 @@ func _build_wave_plan() -> void:
 		var is_flag := flow != null and flow.is_flag_wave(wave)
 		_wave_plan.append(ZombieWaves.build_wave(_registries, _allowed,
 			manager.level.adventure_level, manager.round_index,
-			wave, is_flag, total, _rng))
+			wave, is_flag, total, _rng,
+			manager.level.zombie_points_multiplier,
+			manager.level.respect_zombie_first_wave))
 
 
 func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
@@ -143,7 +145,9 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 		## 预生成失败 / 外部手工加波时退回现算，宁可出怪也不要静默少一波
 		ids = ZombieWaves.build_wave(_registries, _allowed,
 			manager.level.adventure_level, manager.round_index,
-			wave, is_flag, total, _rng)
+			wave, is_flag, total, _rng,
+			manager.level.zombie_points_multiplier,
+			manager.level.respect_zombie_first_wave)
 	spawn_wave(ids, wave, is_flag)
 #endregion
 

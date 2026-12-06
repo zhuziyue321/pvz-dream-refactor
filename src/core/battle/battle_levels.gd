@@ -25,6 +25,16 @@ const LEVELS_PER_AREA := 10
 ## 关卡 id 的命名空间前缀
 const ID_NAMESPACE := "pvz"
 
+## 迷你游戏 / 挑战关：`{id: {script, adventure_level, display_name}}`
+## 只登记已经能玩的；选关界面的入口表在 `ChallengeDefs.IMPLEMENTED_LEVELS`
+const MINIGAME_LEVELS: Dictionary = {
+	&"pvz:minigame_01_bowling": {
+		"script": "res://src/core/battle/levels/minigame_01_bowling.gd",
+		"adventure_level": 0,
+		"display_name": "坚果保龄球",
+	},
+}
+
 
 #region id / 路径
 ## 冒险序号 → 关卡 id（1 → `pvz:adventure_01_01`）
@@ -77,6 +87,11 @@ static func register_into(registries: ModRegistries) -> int:
 			"adventure_level": adventure_level,
 			"display_name": display_name_of(adventure_level),
 		}):
+			registered += 1
+	for key: Variant in MINIGAME_LEVELS:
+		var level_id := StringName(key)
+		var data: Dictionary = MINIGAME_LEVELS[level_id]
+		if registries.register(TABLE, level_id, data.duplicate()):
 			registered += 1
 	return registered
 

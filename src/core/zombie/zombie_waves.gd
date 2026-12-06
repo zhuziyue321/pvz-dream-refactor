@@ -58,17 +58,21 @@ const ROOF_BLOCKED_IDS: Array[StringName] = [&"pvz:zomboni", &"pvz:bobsled"]
 ##
 ## [param allowed] 本关允许的种类（关卡脚本的 `allowed_zombies`，已按登记顺序）；
 ## [param wave_number] 1 起（与 `BattleFlow.wave_started` 同口径）；
-## [param is_flag] 用流程给的判定，保证出怪内容与进度条 / 大波提示一致。
+## [param is_flag] 用流程给的判定，保证出怪内容与进度条 / 大波提示一致；
+## [param points_multiplier] 点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球等）；
+## [param respect_first_wave] 随机抽怪是否看僵尸的 `first_wave`（挑战关允许列表直接全开）。
 static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		adventure_level: int, round_index: int,
 		wave_number: int, is_flag: bool, total_waves: int,
-		rng: RandomNumberGenerator = null) -> Array[StringName]:
+		rng: RandomNumberGenerator = null, points_multiplier: float = 1.0,
+		respect_first_wave: bool = true) -> Array[StringName]:
 	var generator := rng
 	if generator == null:
 		generator = RandomNumberGenerator.new()
 		generator.randomize()
 	var wave_index := maxi(wave_number - 1, 0)
-	var points := base_wave_points(wave_index, round_index, adventure_level)
+	var points := roundi(float(base_wave_points(wave_index, round_index, adventure_level))
+		* maxf(points_multiplier, 0.0))
 	var ids: Array[StringName] = []
 
 	## 旗帜波：普僵 + 旗帜僵尸（原版先写死这两批，再让剩余点数随机）
@@ -103,7 +107,8 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 
 	## 剩余点数：按权重抽（先排掉买不起的，再抽 —— 原版 `PickZombieType()` 的做法）
 	while points > 0 and ids.size() < MAX_ZOMBIES_IN_WAVE:
-		var picked := _pick_type(registries, allowed, wave_index, points, generator)
+		var picked := _pick_type(registries, allowed, wave_index, points, generator,
+			respect_first_wave)
 		if picked == &"":
 			break
 		ids.append(picked)
@@ -200,7 +205,8 @@ static func _append_missing_types(registries: ModRegistries, allowed: Array[Stri
 
 ## 按权重抽一只「价值 ≤ 剩余点数」的僵尸；抽不到返回空
 static func _pick_type(registries: ModRegistries, allowed: Array[StringName],
-		wave_index: int, points: int, rng: RandomNumberGenerator) -> StringName:
+		wave_index: int, points: int, rng: RandomNumberGenerator,
+		respect_first_wave: bool = true) -> StringName:
 	var candidates: Array[StringName] = []
 	var weights: Array[int] = []
 	var total_weight := 0
@@ -208,7 +214,7 @@ static func _pick_type(registries: ModRegistries, allowed: Array[StringName],
 		var def := ZombieRegistry.find(registries, zombie_id)
 		if def == null or def.value <= 0 or def.value > points:
 			continue
-		if wave_index + 1 < def.first_wave:
+		if respect_first_wave and wave_index + 1 < def.first_wave:
 			continue
 		if not is_allowed(registries, allowed, zombie_id):
 			continue

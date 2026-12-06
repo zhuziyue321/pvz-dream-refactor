@@ -553,6 +553,26 @@ func take_damage(amount: int) -> int:
 	return left
 
 
+## 坚果保龄球命中（原版 `Plant::UpdateBowling()` 的 `FindTargetZombie` 分支）：
+##   · 铁网门 → 1800（直接穿门打本体，门和本体一起扣）；
+##   · 其他护盾（报纸 / 梯子）→ 只扣护盾 400；
+##   · 有头盔 → 只扣头盔 900（铁桶 1100 要撞两下才掉，第三次才死）；
+##   · 都没有 → 本体 1800。
+func take_bowling_hit() -> void:
+	if shield_health > 0:
+		if definition != null and definition.shield_kind == &"door":
+			take_damage(1800)
+		else:
+			_take_shield_damage(400)
+			_play_hit_flash(true, false, false)
+		return
+	if helmet_health > 0:
+		_take_helm_damage(900)
+		_play_hit_flash(false, true, false)
+		return
+	take_damage(1800)
+
+
 ## 按实际吃伤害的那一层点亮受击反馈（护甲吃干净时本体不亮）
 func _play_hit_flash(shield_hit: bool, helmet_hit: bool, body_hit: bool) -> void:
 	if hit_flash == null:

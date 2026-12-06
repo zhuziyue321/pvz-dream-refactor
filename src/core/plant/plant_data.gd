@@ -634,6 +634,33 @@ const PLANTS: Array[Dictionary] = [
 		"animations": [&"sprout", &"flower", &"idle", &"idle_noflower"],
 		"flags": {},
 	},
+	## 坚果保龄球专用卡：本体不落地，按下后由 `BowlingNut` 沿行滚出去（见 docs/模块/坚果保龄球.md）
+	{
+		"id": &"pvz:wall_nut_bowling",
+		"name": "坚果",
+		"sun": 0,
+		"refresh": 0.0,
+		"subclass": &"normal",
+		"launch_rate": 0,
+		"reanim": "Wallnut",
+		"scene": "res://assets/reanim/plants/wall_nut/Wallnut.tscn",
+		"animations": [&"idle", &"face", &"blink_twitch", &"blink_twice", &"blink_thrice"],
+		"health": 4000,
+		"flags": {"bowling_only": true},
+	},
+	{
+		"id": &"pvz:explode_o_nut",
+		"name": "爆炸坚果",
+		"sun": 0,
+		"refresh": 0.0,
+		"subclass": &"normal",
+		"launch_rate": 0,
+		"reanim": "Wallnut",
+		"scene": "res://assets/reanim/plants/wall_nut/Wallnut.tscn",
+		"animations": [&"idle", &"face", &"blink_twitch", &"blink_twice", &"blink_thrice"],
+		"health": 4000,
+		"flags": {"bowling_only": true},
+	},
 
 
 ]

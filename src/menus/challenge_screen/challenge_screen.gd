@@ -646,7 +646,16 @@ func _on_card_hover(index: int, entered: bool) -> void:
 func _on_card_pressed(index: int) -> void:
 	if _trophies_needed(index) > 0:
 		return
-	_show_hint("关卡玩法尚未移植")
+	var level_id := ChallengeProgress.get_level_id(index)
+	if level_id == &"":
+		_show_hint("关卡玩法尚未移植")
+		return
+	var entry := ChallengeProgress.build_entry(index, level_id)
+	if entry.is_empty():
+		_show_hint("关卡暂时进不去，详见日志")
+		return
+	if not BattleLauncher.enter(entry):
+		_show_hint("进关失败，详见日志")
 
 
 func _on_back_pressed() -> void:

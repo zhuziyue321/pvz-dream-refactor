@@ -31,18 +31,20 @@ static func prepare(entry: Dictionary) -> bool:
 		Log.error("BattleLauncher：进关参数为空，无法进入关卡")
 		return false
 	var level := int(entry.get("level", 0))
-	if level <= 0:
+	var is_challenge := entry.has("challenge_index")
+	if level <= 0 and not is_challenge:
 		Log.error("BattleLauncher：进关参数缺少有效 level（%s）" % str(entry.get("level")))
 		return false
+	var label := String(entry.get("challenge_name", "")) if is_challenge else "第 %d 关" % level
 	if StringName(entry.get("scene_id", &"")) == &"":
-		Log.error("BattleLauncher：第 %d 关缺少 scene_id" % level)
+		Log.error("BattleLauncher：%s 缺少 scene_id" % label)
 		return false
 	if StringName(entry.get("flow_id", &"")) == &"":
-		Log.error("BattleLauncher：第 %d 关缺少 flow_id" % level)
+		Log.error("BattleLauncher：%s 缺少 flow_id" % label)
 		return false
 	if int(entry.get("wave_count", 0)) <= 0:
-		Log.error("BattleLauncher：第 %d 关的 wave_count 非法（%s）"
-			% [level, str(entry.get("wave_count"))])
+		Log.error("BattleLauncher：%s 的 wave_count 非法（%s）"
+			% [label, str(entry.get("wave_count"))])
 		return false
 	_pending_entry = entry.duplicate(true)
 	return true
@@ -71,9 +73,9 @@ static func clear() -> void:
 static func enter(entry: Dictionary) -> bool:
 	if not prepare(entry):
 		return false
-	Log.info("BattleLauncher：进入第 %d 关（%s / %s）→ %s"
-		% [int(entry.get("level", 0)), String(entry.get("level_id", "")),
-		String(entry.get("scene_id", "")), BATTLE_SCENE_PATH])
+	Log.info("BattleLauncher：进入 %s（%s / %s）→ %s"
+		% [String(entry.get("challenge_name", "第 %d 关" % int(entry.get("level", 0)))),
+		String(entry.get("level_id", "")), String(entry.get("scene_id", "")), BATTLE_SCENE_PATH])
 	GlobalUtils.change_scene(BATTLE_SCENE_PATH)
 	return true
 

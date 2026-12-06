@@ -88,7 +88,10 @@ func _sync_target() -> void:
 	if cell.x < 0 or cell.y < 0:
 		visible = false
 		return
-	if not _manager.get_place_reject_reason(_card_index, cell.y, cell.x).is_empty():
+	var reason := _manager.get_place_reject_reason(_card_index, cell.y, cell.x)
+	if _manager.is_bowling_level():
+		reason = _manager.get_bowling_launch_reject_reason(_card_index, cell.y, cell.x)
+	if not reason.is_empty():
 		visible = false
 		return
 	position = _map.get_plant_anchor(cell.x, cell.y)
