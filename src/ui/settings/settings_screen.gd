@@ -136,7 +136,7 @@ func _build_pages() -> void:
 	_select_page(0)
 
 
-## 设置页：屏幕比例 + 收集开关（改动立即生效并落盘）
+## 设置页：屏幕比例 + 收集开关 + 操作提示（改动立即生效并落盘）
 ##
 ## 不写说明文字、不套页面标题 —— 标题在面板左上角（= 页签文字）。
 ## 只转交 `DisplaySettings` / `GameplaySettings`，真数据 / 落盘都在那两个 autoload 里。
@@ -148,18 +148,44 @@ func _build_display_page(page: SettingsPage) -> void:
 	row.add_control(_display_option)
 
 	var collect := page.add_section("收集")
-	collect.add_content(_collect_toggle("滑动收集掉落物", GameplaySettings.is_slide_collect(),
+	collect.add_content(_setting_toggle("滑动收集掉落物", GameplaySettings.is_slide_collect(),
 		Callable(GameplaySettings, "set_slide_collect")))
-	collect.add_content(_collect_toggle("自动收集阳光", GameplaySettings.is_auto_collect_sun(),
+	collect.add_content(_setting_toggle("自动收集阳光", GameplaySettings.is_auto_collect_sun(),
 		Callable(GameplaySettings, "set_auto_collect_sun")))
-	collect.add_content(_collect_toggle("自动收集钱币", GameplaySettings.is_auto_collect_coin(),
+	collect.add_content(_setting_toggle("自动收集钱币", GameplaySettings.is_auto_collect_coin(),
 		Callable(GameplaySettings, "set_auto_collect_coin")))
-	page.add_hint("滑动收集：按住左键划过阳光 / 钱币 / 战利品即可拾取。"
+	page.add_hint("滑动收集：鼠标划过阳光 / 钱币 / 战利品即可拾取，不用按键。"
 		+ "自动收集在落地后 0.3 秒左右飞走，与原版手感不同，默认关闭。")
+
+	var operation := page.add_section("操作")
+	operation.add_content(_setting_toggle("操作提示", GameplaySettings.is_operation_hint(),
+		Callable(GameplaySettings, "set_operation_hint")))
+	page.add_hint("操作提示：手持植物卡或铲子时，在场上所有能操作的格子四角画出绿色 L 形框，"
+		+ "以约 1.4 秒一轮放大缩小；格子能不能操作与点击时同一套校验。")
+
+	var battle_show := page.add_section("战斗显示")
+	battle_show.add_content(_setting_toggle("显示僵尸受伤", GameplaySettings.is_show_damage(),
+		Callable(GameplaySettings, "set_show_damage")))
+	page.add_hint("显示僵尸受伤：僵尸每次受伤都会在身上弹出红色伤害数字，"
+		+ "数字向四周散开后逐渐淡出；数值包含护盾 / 头盔吃掉的量，默认关闭。")
+
+	var debug_show := page.add_section("调试显示")
+	debug_show.add_content(_setting_toggle("显示植物血量", GameplaySettings.is_show_plant_health(),
+		Callable(GameplaySettings, "set_show_plant_health")))
+	debug_show.add_content(_setting_toggle("显示僵尸血量", GameplaySettings.is_show_zombie_health(),
+		Callable(GameplaySettings, "set_show_zombie_health")))
+	debug_show.add_content(_setting_toggle("显示植物碰撞箱", GameplaySettings.is_show_plant_box(),
+		Callable(GameplaySettings, "set_show_plant_box")))
+	debug_show.add_content(_setting_toggle("显示僵尸碰撞箱", GameplaySettings.is_show_zombie_box(),
+		Callable(GameplaySettings, "set_show_zombie_box")))
+	page.add_hint("碰撞箱：白色 1 像素方框，与吃植物 / 子弹命中 / 撑杆跳判定用的是同一份矩形。\n"
+		+ "血量：两段橙色半透明胶囊叠在框正中同一位置（长度约框宽七成）—— 整条的是血量上限，"
+		+ "压在上面、左起按比例的是当前血量；当前血量数字压在胶囊上，字号偏大加粗。"
+		+ "四项都只画不看，不影响战斗，改动立即生效。")
 
 
 ## 一行「名称 + 勾选框」，勾选结果交给 [param setter]（`GameplaySettings` 的 setter）
-func _collect_toggle(label_text: String, value: bool, setter: Callable) -> SettingsRow:
+func _setting_toggle(label_text: String, value: bool, setter: Callable) -> SettingsRow:
 	var row := SettingsRow.new()
 	row.setup(label_text)
 	var check := UiStyle.make_check_box("")

@@ -182,6 +182,10 @@ var _hud: BattleHud = null
 var _hand: HandSystem = null
 ## 目标格子上的半透明幽灵（挂在草坪层里，随鼠标格子走）
 var _placement_preview: PlantPlacementPreview = null
+## 手持物可操作格子的四角框提示（挂地形层，见 `OperationHintOverlay`）
+var _operation_hints: OperationHintOverlay = null
+## 调试显示：植物 / 僵尸的碰撞箱与血量条（挂草坪层最上面，见 `EntityDebugOverlay`）
+var _debug_overlay: EntityDebugOverlay = null
 ## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
 var _manager: BattleManager = null
 ## 出怪执行器（每场一个：订阅波次信号，把本波僵尸放进场）
@@ -226,13 +230,18 @@ var _chooser: SeedChooserScreen = null
 var _tutorial_advice: TutorialAdvice = null
 ## 展示僵尸阶段摆在街道上的预览群（相机归位时清掉）
 var _zombie_preview: ZombiePreview = null
+## 坚果保龄球发射红线（首周目 1-5 要等戴夫说到保龄球才显示）
+var _bowling_stripe: TextureRect = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 ## 教程等待条件用的计数：捡起的卡 / 收走的阳光
 var _taken_cards: Dictionary = {}
 var _sun_collect_count := 0
 var _last_sun_value := -1
-## 当前箭头指向（0 = 收起，1 = 卡，2 = 阳光）与目标
+## 铲子教学的计数：拿起过几次铲子 / 铲掉过几株植物（累计，教程只看增量）
+var _shovel_take_count := 0
+var _dug_plant_count := 0
+## 当前箭头指向（0 = 收起，1 = 卡，2 = 阳光，3 = 铲子）与目标
 var _arrow_target := 0
 var _arrow_plant_id: StringName = &""
 var _arrow_sun: Sun = null
@@ -276,6 +285,8 @@ func _ready() -> void:
 	_connect_sun_requests()
 	_create_hand()
 	_create_placement_preview()
+	_create_operation_hints()
+	_create_debug_overlay()
 	_place_layers()
 	get_viewport().size_changed.connect(_place_layers)
 	_create_house_name_notice()
@@ -334,19 +345,17 @@ func _can_pause_by_accept() -> bool:
 
 
 #region 滑动收集
-## 按住左键划过掉落物即拾取（设置页「滑动收集掉落物」，默认关）
+## 鼠标划过掉落物即拾取（设置页「滑动收集掉落物」，默认关）
 ##
+## 不要求按键：光标扫过去就捡，和「按住左键拖」无关。
 ## **不吞事件**：滑动只是「顺手捡」，这一下该种 / 该铲的点击仍按原优先级走；
 ## 已经捡到的掉落物自己会 `mark_picked()`，随后 Button 那一拍不会再结算一次。
 func _try_slide_collect(event: InputEvent) -> void:
 	if not GameplaySettings.is_slide_collect():
 		return
-	var dragging := false
-	if event is InputEventMouseMotion:
-		dragging = (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
-	elif event is InputEventMouseButton:
-		dragging = event.pressed and event.button_index == MOUSE_BUTTON_LEFT
-	if not dragging or not _can_slide_collect():
+	if not (event is InputEventMouseMotion):
+		return
+	if not _can_slide_collect():
 		return
 	_collect_drops_under_pointer()
 
@@ -453,9 +462,10 @@ func _create_hud() -> bool:
 	## 卡槽栏的出场照原版过场：进关时整条藏在屏幕上方，选卡那一刻 / 固定卡组关的开打前才落下
 	## （`CutScene::StartLevelIntro()` → `AnimateBoard()`，见 `模块/卡槽.md`）。
 	## 铲子要通关 1-4 才解锁（原版 `CutScene`：`mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画）；
-	## 非冒险模式（迷你游戏等）照原版直接画
+	## 本关本身就是 1-5 及以后时（调试直接跳关）按 `mBoard->mLevel > 4` 这一支照样画；
+	## 非冒险模式（迷你游戏等）也照原版直接画
 	_hud.set_shovel_enabled(_level_def.show_shovel and (_level_def.adventure_level <= 0 \
-		or AdventureProgress.is_shovel_unlocked()))
+		or _level_def.adventure_level > 4 or AdventureProgress.is_shovel_unlocked()))
 	_hud.packet_selected.connect(_on_packet_selected)
 	_hud.packet_deselected.connect(_on_packet_deselected)
 	_hud.packet_rejected.connect(_on_packet_rejected)
@@ -564,16 +574,20 @@ func _create_manager() -> bool:
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
 	## 战利品落在最后一只僵尸倒下的地方（原版 `last_battle_finish_glo_pos`）
 	_manager.zombie_died.connect(_on_zombie_died_for_loot)
+	## 铲子教学的「铲掉一株 / 铲光」按实际拔掉的植物计数
+	_manager.plant_removed.connect(_on_plant_removed_for_tutorial)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
 	## 进关落在原版过场起点（底图最左侧的房子）再右移看僵尸
 	if _camera != null:
-		_camera.bind(_map)
+		_camera.bind(_map, _level_def != null and _level_def.starts_at_camera_home)
 	return true
 
 
 ## 坚果保龄球的发射红线（原版 `Challenge::Draw()`：`IMAGE_WALLNUT_BOWLINGSTRIPE` 画在 (268, 77)）
 ##
 ## 只做视觉提示，不参与判定；判定用 `BattleManager.BOWLING_MAX_COL = 2`。
+## 首周目 1-5 的红线要等戴夫在惊喜台词里说到「我们去玩保龄球！」才出现
+## （原版 `mShowBowlingLine` 由那句台词的 on_talk_event 打开）；重打 / 迷你游戏一进关就有。
 func _create_bowling_markers() -> void:
 	if _level_def == null or not _level_def.is_bowling or _map == null:
 		return
@@ -588,9 +602,17 @@ func _create_bowling_markers() -> void:
 	stripe.size = texture.get_size()
 	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stripe.z_index = -1
+	stripe.visible = not (_level_def.adventure_level == 5 and not is_level_cleared())
+	_bowling_stripe = stripe
 	var lawn := _map.get_lawn()
 	lawn.add_child(stripe)
 	lawn.move_child(stripe, 0)
+
+
+## 显示 / 隐藏保龄球红线（1-5 戴夫台词「我们去玩保龄球！」念到时显示；幂等）
+func show_bowling_stripe(visible: bool = true) -> void:
+	if _bowling_stripe != null and is_instance_valid(_bowling_stripe):
+		_bowling_stripe.visible = visible
 
 
 ## 建出怪执行器：本关允许种类取 `_level_def.allowed_zombies`，每波由关卡的
@@ -711,6 +733,36 @@ func _create_placement_preview() -> void:
 func _clear_placement_preview() -> void:
 	if _placement_preview != null:
 		_placement_preview.clear()
+
+
+## 建「可操作格子」四角框提示：挂地形层（泳池水面之后、植物之下），坐标与地图同一套
+##
+## 开关在 `GameplaySettings` 里（默认关）；拿 / 放由它自己订阅 `HandSystem` 的信号驱动，
+## 宿主不用在每个入口再喊一遍。
+func _create_operation_hints() -> void:
+	if _manager == null or _manager.get_map() == null:
+		return
+	_operation_hints = OperationHintOverlay.new()
+	_operation_hints.name = "OperationHintOverlay"
+	_manager.get_map().get_terrain().add_child(_operation_hints)
+	if not _operation_hints.setup(_manager, _hand):
+		_operation_hints.queue_free()
+		_operation_hints = null
+
+
+## 建「碰撞箱 / 血量条」调试显示：挂草坪层末尾、`z_index` 压在实体之上
+##
+## 开关在 `GameplaySettings`（默认全关，设置页「调试显示」分组）；全关时不重画。
+## 放在 `_create_operation_hints()` 之后建，子节点顺序也在植物 / 僵尸之后，双保险压得住。
+func _create_debug_overlay() -> void:
+	if _manager == null or _manager.get_map() == null:
+		return
+	_debug_overlay = EntityDebugOverlay.new()
+	_debug_overlay.name = "EntityDebugOverlay"
+	_manager.get_map().get_lawn().add_child(_debug_overlay)
+	if not _debug_overlay.setup(_manager):
+		_debug_overlay.queue_free()
+		_debug_overlay = null
 
 
 ## 跑关卡流程（后台协程；`run_flow()` 自己 await 每一步，不阻塞 _ready）
@@ -1519,9 +1571,10 @@ func finish_level() -> void:
 ##
 ## 1-1 的教程排在开战之前，已经自己 `allow_operation()` 过，这里再调是幂等的；
 ## 其余关卡没有教程步骤，靠这一拍把卡槽 / 铲子 / 种植打开（原版过场结束后即可操作）。
+## 1-5 首周目教学期间 `allow_operation(false)` 只开了手、没放卡槽，这一拍必须再走一次
+## 把传送带整条放下来（`set_operation_allowed` 里的 `_reveal_seed_bank()` 是幂等的）。
 func _on_battle_started() -> void:
-	if not _operation_allowed:
-		set_operation_allowed(true)
+	set_operation_allowed(true)
 
 
 ## 阶段变了：胜利那一拍把场上剩下的阳光自动收走
@@ -1592,6 +1645,7 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 	item.payload = index
 	item.preview_node = _make_plant_preview(card)
 	item.cursor_offset = HAND_PREVIEW_OFFSET
+	item.hint_filter = _can_plant_hint.bind(index)
 	if _hand == null or not _hand.take(item):
 		if item.preview_node != null and is_instance_valid(item.preview_node):
 			item.preview_node.free()
@@ -1621,6 +1675,8 @@ func _on_packet_rejected(index: int, reason: String) -> void:
 func _on_shovel_toggled(held: bool) -> void:
 	if held and not _operation_allowed:
 		return
+	if held:
+		_shovel_take_count += 1
 	CoreEvents.emit(CoreEvents.HAND_SHOVEL_TOGGLED, {"held": held})
 	if held:
 		if _seed_bank != null:
@@ -1630,6 +1686,7 @@ func _on_shovel_toggled(held: bool) -> void:
 		if _hand != null:
 			var item := HeldItem.new()
 			item.setup(&"shovel", "铲子", _on_hand_dig)
+			item.hint_filter = _can_dig_hint
 			_hand.take(item)
 	else:
 		if _hand != null and _hand.get_item() != null and _hand.get_item().id == &"shovel":
@@ -1692,6 +1749,25 @@ func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
 		return false
 	_manager.remove_plant(plant)
 	return true
+
+
+## 操作提示：这一格现在能不能种下手里这张卡（与 `_on_hand_place_plant` 同一套只读校验）
+##
+## `card_index` 由 `HeldItem.hint_filter = _can_plant_hint.bind(index)` 补在参数末尾。
+func _can_plant_hint(cell: Vector2i, card_index: int) -> bool:
+	if _manager == null or not _operation_allowed or cell.x < 0:
+		return false
+	## 坚果保龄球：能点的是「前三列里任意一行」，框照点击判定画，不按格子占用算
+	if _manager.is_bowling_level():
+		return _manager.get_bowling_launch_reject_reason(card_index, cell.y, cell.x).is_empty()
+	return _manager.get_place_reject_reason(card_index, cell.y, cell.x).is_empty()
+
+
+## 操作提示：这一格有没有能铲的东西（与 `_on_hand_dig` 同一口径）
+func _can_dig_hint(cell: Vector2i) -> bool:
+	if _manager == null or not _operation_allowed or cell.x < 0:
+		return false
+	return _manager.get_plant_at(cell.y, cell.x) != null
 
 
 func _on_hand_item_taken(item: HeldItem) -> void:
@@ -1774,7 +1850,7 @@ func show_tutorial_hint(text: String) -> void:
 		_tutorial_advice.show_advice(text)
 
 
-## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光
+## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光，3 = 卡槽右边的铲子
 ##
 ## 指向某张卡时同时让那张卡按原版 `SeedPacket::Draw()` 的 PICK_UP 状态闪
 ## （`GetFlashingColor(mMainCounter, 75)`）；箭头移开 / 收起即停 —— 与原版
@@ -1800,6 +1876,14 @@ func spawn_tutorial_sun(position: Vector2, value: int) -> void:
 	if _sun_spawner == null:
 		return
 	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
+
+
+## 开局摆植物（原版 `Board::NewPlant()`）：关卡脚本给植物 id 与格子，这里转给管理器
+func spawn_system_plants(plant_id: StringName, cells: Array[Vector2i]) -> void:
+	if _manager == null:
+		return
+	for cell: Vector2i in cells:
+		_manager.spawn_plant_at(plant_id, cell.y, cell.x)
 
 
 ## 教程「种草」闪烁期开 / 关：这一段里**只要手里拿着教程那张卡**，草皮就一明一暗
@@ -1829,7 +1913,7 @@ func _is_holding_tutorial_card() -> bool:
 
 
 ## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
-## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额
+## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额，4 = 拿铲子，5 = 铲植物，6 = 铲光草坪
 func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
 	match kind:
 		0:
@@ -1847,6 +1931,12 @@ func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
 			return {"count": _sun_collect_count}
 		3:
 			return {"value": _seed_bank.sun if _seed_bank != null else 0}
+		4:
+			return {"count": _shovel_take_count}
+		5:
+			return {"count": _dug_plant_count}
+		6:
+			return {"count": 1 if _count_all_plants() == 0 else 0}
 	return {}
 
 
@@ -1860,15 +1950,39 @@ func _count_plants(plant_id: StringName) -> int:
 	return count
 
 
+## 草坪上还剩几株植物（铲子教学「铲光」用；不分种类）
+func _count_all_plants() -> int:
+	if _manager == null:
+		return 0
+	var count := 0
+	for plant: Plant in _manager.get_plants():
+		if plant != null and is_instance_valid(plant):
+			count += 1
+	return count
+
+
+## 铲子教学计数：只有「被铲掉」的植物才算（被吃 / 被炸不算，原版也只看铲子那一路）
+func _on_plant_removed_for_tutorial(plant: Plant) -> void:
+	if plant != null and plant.death_cause == &"shovel":
+		_dug_plant_count += 1
+
+
 ## 放开玩家操作（教程排在开战之前，靠这一步把草坪打开）
 ##
 ## 没有选卡界面的关卡（传送带 / 预选卡组）里，「卡槽栏落下」就排在这一拍：
 ## 原版固定卡组关卡把 `TimeSeedBankOnStart` 整体后移到草皮铺完、开打之前
 ## （`CutScene` 的 `aTimePrepareEnd`），正好是玩家能动手的那一刻。
-func set_operation_allowed(allowed: bool) -> void:
+##
+## [param reveal_seed_bank] 1-5 首周目铲子教学传 false：只放开手（能拿铲子 / 铲植物），
+## 传送带整条继续藏在屏幕上方 —— 原版教学期间卡槽不出现，铲子单独画。
+## 这种情况下 HUD 只把铲子放出来（`set_shovel_independent(true)`），开战那一拍再整条放下。
+func set_operation_allowed(allowed: bool, reveal_seed_bank: bool = true) -> void:
 	_operation_allowed = allowed
 	if allowed:
-		_reveal_seed_bank()
+		if _hud != null:
+			_hud.set_shovel_independent(not reveal_seed_bank)
+		if reveal_seed_bank:
+			_reveal_seed_bank()
 	Log.info("战斗场景：玩家操作已%s" % ("放开" if allowed else "锁住"))
 
 
@@ -1916,8 +2030,34 @@ func play_ready_set_plant() -> void:
 		animator.queue_free()
 
 
-## 相机归位：先 2 秒移回归位点（棋盘居中），镜头停稳后再收掉预览僵尸；已在归位点就直接返回
+## 播一段戴夫对话：挂到 UI 层，等他离场才返回（关卡流程 `await` 这段）
 ##
+## 台词每项 `{"text": String, "event": StringName}`；`event` 在念到那一句时发回本类，
+## 由 `_on_dave_talk_event()` 解释（1-5 的 `show_bowling_stripe`）。
+## 对话期间 `BattleCrazyDave` 自己铺一块全屏点击板，挡住草坪 / 卡槽的点击。
+func play_dave_dialog(lines: Array) -> void:
+	if _leaving or _ui_layer == null:
+		return
+	var dave := BattleCrazyDave.new()
+	dave.name = "CrazyDave"
+	_ui_layer.add_child(dave)
+	dave.talk_event.connect(_on_dave_talk_event)
+	dave.start(lines)
+	await dave.finished
+	if is_instance_valid(dave):
+		dave.queue_free()
+
+
+## 戴夫台词里的触发事件（只认 1-5 用到的这一条，别的一律告警）
+func _on_dave_talk_event(event_name: StringName) -> void:
+	match event_name:
+		&"show_bowling_stripe":
+			show_bowling_stripe(true)
+		_:
+			Log.warn("战斗场景：戴夫台词事件未处理（%s）" % String(event_name))
+
+
+## 相机归位：先 2 秒移回归位点（棋盘居中），镜头停稳后再收掉预览僵尸；已在归位点就直接返回
 ## 顺序照原版 `CutScene::Update()`：`RemoveCutsceneZombies()` 排在整段过场结束
 ## （`TimePanLeftEnd` 之后的草皮 / 推车 / 准备演出都播完）才调，镜头左移期间预览僵尸一直站在
 ## 街上跟着画面走。先清再移会让玩家在右侧画面里看着整排僵尸凭空消失。
@@ -1965,6 +2105,15 @@ func _update_tutorial_arrow() -> void:
 		## 阳光在世界画布上（受相机平移），先换成屏幕位置再进提示条
 		_tutorial_advice.point_at_sun(
 				_arrow_local(_arrow_sun.get_global_transform_with_canvas().origin))
+	elif _arrow_target == 3 and _hud != null:
+		## 铲子：原版 `TutorialArrowShow(shovelRect.x + w/2 - 25, shovelRect.y + h - 65)`
+		## （`Board::SetTutorialState` 的 TUTORIAL_SHOVEL_PICKUP 分支）
+		var rect := _hud.get_shovel_rect()
+		if rect.size.x <= 0.0:
+			return
+		var origin := Vector2(rect.position.x + rect.size.x * 0.5 - 25.0,
+			rect.position.y + rect.size.y - 65.0)
+		_tutorial_advice.point_at_shovel(_arrow_local(origin))
 
 
 ## 屏幕坐标 → 提示条控件的局部坐标
