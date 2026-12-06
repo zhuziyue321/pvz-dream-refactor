@@ -298,8 +298,17 @@ func _system_duration() -> float:
 
 
 ## 原版 `AttachParticle()`：整个系统跟着某个点走（战利品点开后飞向棋盘中心，光芒得跟着）
+##
+## 跟随者自己必须扛住「被跟随对象先没」：Lambda 里别直接捕获那个节点（节点释放后捕获值变
+## null，每帧报 `Lambda capture at index 0 was freed`），要么捕获 `WeakRef`、要么捕获一个
+## 记最后位置的数组（`Bullet._spawn_trail()` / `BattleScreen._follow_anchor()` 就是这套）。
+## 这里是第二道闸：绑定的对象已经释放的 Callable 直接丢掉，停在最后位置。
 func _sync_follow() -> void:
 	if not _follow.is_valid():
+		return
+	var bound: Object = _follow.get_object()
+	if bound != null and not is_instance_valid(bound):
+		_follow = Callable()
 		return
 	var point: Variant = _follow.call()
 	if point is Vector2:

@@ -948,6 +948,15 @@ func _run_level_flow() -> void:
 #endregion
 
 
+#region 调试 / 模组用的宿主能力
+## 本场战斗的管理器（模组没有场景引用，靠它拿 `get_zombies()` 这类公开接口）
+##
+## 玩法代码仍走各自注入的引用，不从这里取；`_manager` 建好之前返回 null。
+func get_battle_manager() -> BattleManager:
+	return _manager
+#endregion
+
+
 #region 流程事件用的宿主能力（`BattleLevel` 与 `timeline/` 只认这几个方法）
 ## 当前战斗段执行器
 func get_battle_flow() -> BattleFlow:
@@ -1233,13 +1242,18 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2, drop: Node2D = null) -> v
 
 ## 光芒的跟随着：战利品还活着就每帧读它的中心（原版 `AttachParticle()`），
 ## 飞完被释放后就停在最后一个位置（不要弹回点击点）
+##
+## 捕获 `WeakRef` 而不是 `drop` 本身：战利品释放后捕获值会变成 null，
+## GDScript 会每帧报 `Lambda capture ... was freed`，直接捕获节点的写法一律走这条。
 func _follow_anchor(at: Vector2, drop: Node2D) -> Callable:
 	if not is_instance_valid(drop):
 		return Callable()
-	var last: Array = [at]
+	var last: Array[Vector2] = [at]
+	var anchor: WeakRef = weakref(drop)
 	return func() -> Vector2:
-		if is_instance_valid(drop):
-			last[0] = drop.position
+		var node: Node2D = anchor.get_ref() as Node2D
+		if node != null and not node.is_queued_for_deletion():
+			last[0] = node.position
 		return last[0]
 
 

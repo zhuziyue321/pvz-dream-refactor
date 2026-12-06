@@ -289,9 +289,18 @@ func _spawn_trail() -> void:
 	if parent == null:
 		return
 	var offset := definition.trail_offset
-	var host: Node2D = self
+	## 别直接捕获 `self`：弹体先收场、拖尾粒子还活着的那几帧里，捕获的节点已经被释放，
+	## GDScript 每帧报 `Lambda capture at index 0 was freed`，接着取 `.position` 就在 Nil 上崩。
+	## 捕获 `WeakRef`（自己是 RefCounted，不跟着弹体死）+ 一个共享的「最后位置」数组：
+	## 弹体在就读它，弹体没了就停在最后位置（原版挂点失效后粒子也是原地飘完）。
+	var host: WeakRef = weakref(self)
+	var anchor: Array[Vector2] = [position]
 	var trail_def := definition.trail.duplicate()
-	trail_def["follow"] = func() -> Vector2: return host.position + offset
+	trail_def["follow"] = func() -> Vector2:
+		var node: Node2D = host.get_ref() as Node2D
+		if node != null and not node.is_queued_for_deletion():
+			anchor[0] = node.position
+		return anchor[0] + offset
 	_trail = TodParticle.spawn(parent, position + offset, trail_def)
 #endregion
 
