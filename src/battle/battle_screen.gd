@@ -23,7 +23,8 @@ extends Control
 ## `z_index` 只在同一个 CanvasLayer 内比较，跨层只看 `layer`。
 ##
 ## 战斗画面上不挂自造文字：原版只有卡槽数字 / 菜单木牌字 / `APPROACHING` `FinalWave` 图片，
-## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。
+## 所以本脚本不再往 HUD 甩「已拿起」「第 N 波」这类提示。唯一的一段文字是原版进关时的
+## `HOUSE_NAME` 档（「{用户名}的房子」，见 `_create_house_name_notice()`）。
 ##
 ## 出怪：`ZombieSpawner` 订阅管理器的 `wave_started`，按 `ZombieWaves` 算出的清单放僵尸；
 ## 清场判定归 `BattleManager`（最后一波发完 + 场上无存活僵尸 → `notify_battle_cleared()`）。
@@ -58,6 +59,10 @@ const SFX_FINAL_WAVE := "res://pak/sounds/finalwave.ogg"
 const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
 ## 教程提示条 / 箭头场景
 const TUTORIAL_ADVICE_SCENE := "res://src/battle/tutorial/tutorial_advice.tscn"
+## 进关「{用户名}的房子」白字（原版 `MessageWidget` 的 HOUSE_NAME 档）
+const HOUSE_NAME_NOTICE_SCENE := "res://src/battle/hud/house_name_notice.tscn"
+## 没有用户档时的兜底名字（与主菜单的同名常量同口径）
+const PLACEHOLDER_PLAYER_NAME := "玩家"
 ## 「准备…安放…植物」：原版 `REANIM_READYSETPLANT`（`pak/reanim/StartReadySetPlant.reanim`），
 ## 由 R2GA 烤成一条整轴动画，三张字卡的出现 / 弹跳 / 缩放全在轨道里
 ## （转换口径见 `docs/模块/植物.md` §3，产物与其他一次性特效同放 `assets/reanim/effects/`）
@@ -176,6 +181,7 @@ func _ready() -> void:
 	_create_placement_preview()
 	_place_layers()
 	get_viewport().size_changed.connect(_place_layers)
+	_create_house_name_notice()
 	_refresh_hud()
 	set_process(true)
 	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_ENTERED, {
@@ -325,6 +331,51 @@ func _place_layers() -> void:
 	if _hud != null:
 		_hud.place_at(origin)
 	_position_chooser(origin)
+
+
+## 进关的「{用户名}的房子」白字：原版 `CutScene::StartLevelIntro()` 在过场一开始就
+## `DisplayAdvice(aHouseMessage, MESSAGE_STYLE_HOUSE_NAME)`（2.5 秒后淡出，时长见 `HouseNameNotice`）。
+##
+## 只在**这一局的过场真播**时出：续玩快照跳过整段过场，按原版 `CutScene::CancelIntro()`
+## （`ClearAdvice` 掉 HOUSE_NAME）也不出。原版对生存 / 挑战模式改显挑战名，
+## 那些模式还没移植，这里先只做冒险关卡。
+func _create_house_name_notice() -> void:
+	if has_resume_snapshot() or _sun_layer == null:
+		return
+	if _level_def == null or _level_def.adventure_level <= 0:
+		return
+	var instance := AssetRegistry.instantiate(HOUSE_NAME_NOTICE_SCENE)
+	var notice := instance as HouseNameNotice
+	if notice == null:
+		Log.error("战斗场景：进关房屋名场景实例化失败（%s）" % HOUSE_NAME_NOTICE_SCENE)
+		if instance != null:
+			instance.free()
+		return
+	## 挂阳光层（世界层、坐标 = 原版 800x600 棋盘坐标）：镜头右移看僵尸时字跟着草坪走
+	_sun_layer.add_child(notice)
+	notice.show_house_name(_house_name_text())
+
+
+## 进关房屋名 = 当前用户名 + 场地后缀
+## （原版 `TodReplaceString(aHouseMessage, "{PLAYER}", mApp->mPlayerInfo->mName)`）
+func _house_name_text() -> String:
+	var profile := UserManager.get_current_profile()
+	var user_name := profile.name if profile != null else PLACEHOLDER_PLAYER_NAME
+	return user_name + _house_name_suffix()
+
+
+## 场地后缀照原版 `CutScene::StartLevelIntro()` 按背景类型选：
+## `[PLAYERS_HOUSE]`（前院）/ `[PLAYERS_BACKYARD]`（后院）/ `[PLAYERS_ROOF]`（屋顶）
+func _house_name_suffix() -> String:
+	if _scene_setting == null:
+		return "的房子"
+	match _scene_setting.stage:
+		BattleSceneSetting.Stage.POOL:
+			return "的后院"
+		BattleSceneSetting.Stage.ROOF:
+			return "的屋顶"
+		_:
+			return "的房子"
 
 
 ## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
