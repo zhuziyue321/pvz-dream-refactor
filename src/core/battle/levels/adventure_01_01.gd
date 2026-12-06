@@ -45,18 +45,14 @@ func run_flow(host: Node) -> void:
 	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
 	await preview_zombie(zombie_list)
 	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`：首周目 mLevel <= 7 为 false）：
-	## 卡槽由关卡直接设定，等铺完草皮再落下；重打 / 二周目才弹选卡界面。
-	var choosing := uses_seed_chooser()
-	if choosing:
-		await choose_card()
-	else:
-		await camera_back()
+	## 卡槽由关卡直接设定，等铺完草皮再落下。
+	## 这份脚本演的就是首周目那套 —— 一周目 / 二周目不共用关卡脚本，二周目另有一份（不在此分支）。
+	await camera_back()
 	## 铺草皮：原版镜头归位（TimePanLeftEnd）与起卷（TimeRollSodStart）同时刻，
 	## 2 秒铺完再让推车/教程继续（首周目只有中间一行）
 	await roll_sod()
 	## 铺完草皮才把卡槽放下来（原版固定卡组关的 TimeSeedBankOnStart 后移到 aTimePrepareEnd）
-	if not choosing:
-		await set_seed_bank()
+	await set_seed_bank()
 	## 小推车从屏幕外滚进来（不等到位，接着走教程）
 	await init_lawn_mover()
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪

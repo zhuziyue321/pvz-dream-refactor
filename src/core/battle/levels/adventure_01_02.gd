@@ -56,18 +56,13 @@ func run_flow(host: Node) -> void:
 	])
 
 	await preview_zombie(zombie_list)
-	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`）：卡槽由关卡直接设定，
-	## 选卡界面只在重打 / 二周目出现；两支都不需要再单独写 `camera_back()`
-	var choosing := uses_seed_chooser()
-	if choosing:
-		await choose_card()
-	else:
-		await camera_back()
+	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`）：卡槽由关卡直接设定。
+	## 这份脚本就是首周目那套 —— 一周目 / 二周目不共用关卡脚本，二周目另有一份（不在此分支）。
+	await camera_back()
 	## 铺三行草皮：原版镜头归位与起卷同时刻，2 秒铺完再放推车 / 教程
 	await roll_sod()
 	## 铺完草皮才把卡槽放下来（原版固定卡组关的 TimeSeedBankOnStart 后移到 aTimePrepareEnd）
-	if not choosing:
-		await set_seed_bank()
+	await set_seed_bank()
 	await init_lawn_mover()
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪
 	await allow_operation()

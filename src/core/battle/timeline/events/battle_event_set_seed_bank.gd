@@ -12,7 +12,8 @@ extends BattleTimelineEvent
 ## 与 `BattleEventShowSeedBank` 的区别：那一步只让**已经填好的**卡槽落下
 ## （传送带 / 1-5 用），本步还会按 [member cards] / 关卡卡组重填卡槽内容。
 ##
-## 能不能选卡不在这里判：关卡脚本照 `if uses_seed_chooser(): choose_card() else: set_seed_bank()` 写
+## 能不能选卡不在这里判：首周目 1-1~1-7 的关卡脚本直接写 `await set_seed_bank()`，
+## 1-8 及以后写 `await choose_card()` —— 一周目 / 二周目各有一份脚本，脚本里不写周目分支
 ## （见 `BattleLevel.uses_seed_chooser()`）。
 
 const HOST_METHOD := &"set_seed_bank"

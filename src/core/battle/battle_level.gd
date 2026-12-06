@@ -24,19 +24,16 @@ extends RefCounted
 ##   func run_flow(host: Node) -> void:
 ##       bind_host(host)
 ##       await preview_zombie()
-##       if uses_seed_chooser():
-##           await choose_card()
-##       else:
-##           await camera_back()
-##           await set_seed_bank()
+##       await choose_card()             ## 首周目 1-1~1-7 的脚本这一步写 `set_seed_bank()`
 ##       await init_lawn_mover()
 ##       await ready_set_plant()
 ##       await start_battle()
 ##       await gain()
 ##
-## `set_seed_bank()` 那支是**原版首周目 1-1~1-7**：这几关不弹选卡界面
-## （`Board::ChooseSeedsOnCurrentLevel()` 对「首周目 && mLevel <= 7」返回 false），
-## 卡槽由关卡直接设定（见 `uses_seed_chooser()`）。
+## **一周目 / 二周目不共用关卡脚本**：周目差异各写一份脚本，不在同一份里写 `if 周目` 分支。
+## 现役这份 `adventure_XX_YY.gd` 都是首周目那套；二周目需要另起一份（原版那几关二周目才弹选卡）。
+## 所以首周目 1-1~1-7 的脚本直接 `set_seed_bank()`（原版 `Board::ChooseSeedsOnCurrentLevel()`
+## 对「首周目 && mLevel <= 7」返回 false，卡槽由关卡直接设定），1-8 及以后直接 `choose_card()`。
 ##
 ## 有教程 / 铺草 / 戴夫 / 传送带 / 特殊节奏的关在这七步中间插自己的事件：
 ##
@@ -199,7 +196,8 @@ func has_camera_init_x() -> bool:
 ##   · **首周目 1-1~1-7**：原版这几关整段没有选卡，卡槽由 `Board::InitLevel()` 直接填。
 ## 冒险通关过一轮（`finished_adventure > 0`）后 1-1~1-7 恢复选卡。
 ##
-## 关卡脚本照它分两支：`if uses_seed_chooser(): await choose_card() else: await set_seed_bank()`。
+## 关卡脚本**不按它分支**（一周目 / 二周目各有一份脚本）：首周目 1-1~1-7 那份直接
+## `set_seed_bank()`，二周目那份走 `choose_card()`。本判据只给预览停留等宿主口径用。
 func uses_seed_chooser() -> bool:
 	if not can_choose_cards:
 		return false
@@ -334,7 +332,7 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
 ## **每一关都必须自己声明**（基类不再提供默认串）：一行一个事件，翻脚本就知道本关演了什么。
-## 正常冒险关照抄这七步（不选卡的关把 `choose_card()` 换成 `camera_back()`）：
+## 正常冒险关照抄这七步（首周目 1-1~1-7 把 `choose_card()` 换成 `camera_back()` + `set_seed_bank()`）：
 ##
 ##   func run_flow(host: Node) -> void:
 ##       bind_host(host)
@@ -376,7 +374,8 @@ func show_zombie(zombie_ids: Array[StringName] = []) -> void:
 
 ## 选卡：弹原版 `SeedChooserScreen` 让玩家挑卡组，确认后写回卡槽
 ##
-## 只在 `uses_seed_chooser()` 为 true 时调；首周目 1-1~1-7 换成 [method set_seed_bank]。
+## 1-8 及以后的关卡直接写这一步；首周目 1-1~1-7 的脚本换成 [method set_seed_bank]
+## （一周目 / 二周目不共用脚本，不在这里判周目）。
 func choose_card() -> void:
 	await _run_event(BattleEventChooseCard.new(), "选卡")
 

@@ -20,15 +20,13 @@ func _init() -> void:
 
 ## 流程：预览僵尸 → 设置卡槽（首周目没有选卡）→ 小推车 → 准备安放植物 → 开战 → 结算
 ## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+## 这份脚本就是首周目那套 —— 一周目 / 二周目不共用关卡脚本，二周目另有一份。
 func run_flow(host: Node) -> void:
 	bind_host(host)
 	await preview_zombie()
-	## 首周目 1-1~1-7 没有选卡：卡槽由关卡直接设定；重打 / 二周目才弹选卡界面
-	if uses_seed_chooser():
-		await choose_card()
-	else:
-		await camera_back()
-		await set_seed_bank()
+	## 首周目 1-1~1-7 没有选卡：卡槽由关卡直接设定，镜头归位后紧接卡槽落下
+	await camera_back()
+	await set_seed_bank()
 	await init_lawn_mover()
 	await ready_set_plant()
 	await start_battle()
