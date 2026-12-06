@@ -1,36 +1,90 @@
 extends BattleLevel
-## 冒险 2-5：前院·夜晚，10 波。
+## 冒险 2-5：前院·夜晚，**锤僵尸**（原版关号 15）。
 ##
-## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
-## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 这一关不是普通波次关：原版 `LawnApp::IsWhackAZombieLevel()` 对「冒险模式 && mLevel == 15」
+## 直接返回 true，整关换一套规则（`Challenge.cpp` 的 `WhackAZombieSpawning()`）：
+##   · `PickZombieWaves()` 写死 `mNumWaves = 8`，这一支排在「二周目 +10」之前，二周目也是 8；
+##   · 波 = 固定 20 秒窗口，没有旗帜波，也不按「本波打残」提前发波；
+##   · 僵尸不从上场右沿走进来，而是从**墓碑里冒**出来，走路比普通关快（0.5 ~ 1+2t²）；
+##   · 每波开头把墓碑补到至少 5 座；最后一波剩下的墓碑各冒一只路障 / 铁桶，上限 20；
+##   · 空手点草坪 = 挥锤：普通一锤倒，路障 / 铁桶第一锤只碎头盔（原版扣 900）；
+##   · 固定 3 格卡槽：土豆地雷 / 咬咬碑 / **樱桃炸弹**（冒险模式取樱桃炸弹，挑战模式才是冰川菇），
+##     不选卡；开局 0 阳光、夜晚不掉天空阳光、没有铲子；
+##   · 非滚动过场：一进关镜头就停在草坪，没有「看僵尸」那一段。
 ##
-## 原版第 15 关是夜晚里**唯一没有开场墓碑**的一关：
-## `Board::InitLevel()` 的 `AddGraveStones()` 在 `mLevel == 15` 走到 `TOD_ASSERT()`，
-## 实际一座也不摆（2-4 / 2-6 的 7 座墓碑是 `mLevel == 14 || 16` 那一支）。
-## 所以本关不写 `grave_stones`，`run_flow()` 里也不调 `spawn_graves()`；
-## 没有墓碑，自然也没有「最后一波之后从墓碑爬僵尸」的收尾。
+## 开局 9 座墓碑来自原版 `Board::InitLevel()` 里 `mLevel == 15` 那一支
+## （`WhackAZombiePlaceGraves(9)`：第 4~9 列随机）。所以「2-5 是唯一没有墓碑的夜晚关」
+## 是旧口径，翻原版时看到的是 `AddGraveStones()` 的 `TOD_ASSERT()` 兜底，不是这一关的真相。
 ##
-## 允许表照 `gZombieAllowedLevels` 第 15 关一行：普通 / 旗帜 / 路障 / 铁桶 / 撑杆跳 / 报纸。
-## 铁网门、橄榄球、舞王在这一关都是 0；报纸只在 11 / 12 / 15 三关出现。
-## 首通奖励是魅惑菇（`LootAwards.award_seed_index(15)` = 12）。
+## 放怪 / 补碑 / 锤击判定的实现与迷你游戏 15 共用一套（`WhackAZombieDirector` +
+## `HammerCursor`），细则记在 `docs/模块/打僵尸.md`；本文件只写这一关的参数与流程。
+## 首通奖励是魅惑菇（`LootAwards.award_seed_index(15)` = 12，不在本文件写死）。
+
+## 首周目开场 6 句（原版 `CRAZY_DAVE_401` 起，`CutScene` 的 `mCrazyDaveDialogStart = 401`；
+## 文本照 `../Dream` 的 `data/dave/dialog/adventure_02_05_opening.tres`：戴夫拿「打地鼠」作比）
+const DAVE_OPENING: Array = [
+	{"text": "你玩过“打僵尸”的游戏吗？"},
+	{"text": "这就像是玩打地鼠。"},
+	{"text": "你看，那些毛茸茸的小老鼠是在你的草坪里打洞吗？"},
+	{"text": "耶，就像那样，但不是鼹鼠，而是僵尸。"},
+	{"text": "而且不是铁锹，是木槌。"},
+	{"text": "当然不是我，是你！"},
+]
+
 
 func _init() -> void:
 	adventure_level = 15
 	display_name = "2-5"
 	scene_id = BattleScenes.FRONT_NIGHT
-	wave_count = 10
-	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 15 关一行；权重 0 的只由固定规则放）
-	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket",
-		&"pvz:pole_vaulter", &"pvz:newspaper"]
+	## 原版 `PickZombieWaves()` 的 `IsWhackAZombieLevel()` 分支：写死 8 组
+	## （`BattleLevel.convert_wave_count()` 对锤僵尸不加波，二周目仍是 8）
+	wave_count = 8
+	## 原版 `Challenge::StartLevel()` 对打僵尸把 `mZombieCountDown` 压到 200 tick = **2 秒**
+	## （挑战模式的打僵尸同口径），普通关才是 18 秒
+	first_wave_delay = 2.0
+	is_whack_a_zombie = true
+	## 最后一波由导演自己排（墓碑各冒一只），关掉夜晚关「墓碑里再爬一轮」
+	rise_zombies_from_graves = false
+	## 原版 `GetNumSeedsInBank()` 在这一关是 3：固定卡组，不弹选卡
+	can_choose_cards = false
+	card_slot_count = 3
+	starting_cards = [
+		&"pvz:potato_mine",
+		&"pvz:grave_buster",
+		&"pvz:cherry_bomb",
+	]
+	## 原版 `Board::InitLevel()`：打僵尸关 `mSunMoney = 0`（阳光靠锤死僵尸掉）
+	starting_sun = 0
+	drop_sky_sun = false
+	## 原版 `CutScene::ShowShovel()` 对打僵尸关直接 return：没有铲子
+	show_shovel = false
+	## 出怪表只当「允许名单」用；真正的放怪由 `WhackAZombieDirector` 从墓碑里做
+	allowed_zombies = [&"pvz:normal", &"pvz:cone", &"pvz:bucket"]
+	respect_zombie_first_wave = false
+	## 非滚动过场（原版 `CutScene::IsNonScrollingCutscene()`）：一进关镜头就停在草坪
+	camera_init_x = BattleCamera.CAM_POS_ORI
+	## 开局 9 座墓碑（原版 `WhackAZombiePlaceGraves(9)`）：第 4~9 列（0 起 3~8）随机立，
+	## 这里按列分配，行由管理器随机挑
+	grave_stones = [
+		{"col": 3, "count": 2},
+		{"col": 4, "count": 2},
+		{"col": 5, "count": 1},
+		{"col": 6, "count": 1},
+		{"col": 7, "count": 1},
+		{"col": 8, "count": 2},
+	]
 
 
-## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
-## 本关没有墓碑，所以没有 `spawn_graves()` 这一拍。
+## 流程（原版这一关没有「看僵尸」和「选卡」，也没有「准备…安放…植物」）：
+## 墓碑升起 → 卡槽落下 → 戴夫开场（仅首周目）→ 小推车 → 开打 → 结算
 func run_flow(host: Node) -> void:
 	bind_host(host)
-	await preview_zombie()
-	await choose_card()
+	## 原版墓碑在 `Board::InitLevel()` 就摆好，戴夫讲话时它们正在从土里升起来
+	await spawn_graves()
+	## 卡槽也在过场里落下（原版 `TimeSeedBankStart`），戴夫说话时三张卡已经挂在那儿
+	await show_seed_bank()
+	if not is_cleared():
+		await dave_dialog(DAVE_OPENING)
 	await init_lawn_mover()
-	await ready_set_plant()
 	await start_battle()
 	await gain()

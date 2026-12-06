@@ -31,9 +31,10 @@ func _init() -> void:
 		&"pvz:ice_shroom",
 	]
 	starting_sun = 50
-	## 原版这一关没有天降阳光（夜晚），但有铲子
+	## 夜晚不掉天降阳光
 	drop_sky_sun = false
-	show_shovel = true
+	## 原版 `CutScene::ShowShovel()` 对打僵尸关直接 return：没有铲子
+	show_shovel = false
 	## 出怪表只是给「允许名单」用；真正的放怪由导演从墓碑里做
 	allowed_zombies = [&"pvz:normal", &"pvz:cone", &"pvz:bucket"]
 	respect_zombie_first_wave = false
@@ -49,18 +50,6 @@ func _init() -> void:
 		{"col": 7, "count": 1},
 		{"col": 8, "count": 2},
 	]
-
-
-## 打僵尸的波次口径和普通关不同：固定 20 秒窗口、没有旗帜波、不提前发波
-func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: int = 1,
-		base_wave_override: int = -1) -> void:
-	super.configure_flow(flow, scene, round_index, base_wave_override)
-	if flow == null:
-		return
-	flow.use_flag_waves = false
-	flow.use_health_skip = false
-	flow.wave_interval_seconds = 20.0
-	flow.wave_interval_range_seconds = 0.0
 
 
 ## 入场：非滚动过场。墓碑先升起来 → 卡槽落下 → 小推车 → 开打 → 奖杯。
