@@ -72,6 +72,13 @@ const BATTLE_SUN_CHANGED := &"battle.sun_changed"
 ## 一株植物要冒阳光（向日葵 / 阳光菇）：`{position, value, plant}`
 ## `position` 是阳光根节点（reanim 原点）的板坐标，由植物自己算好；战斗场景交给阳光生成器
 const BATTLE_SUN_SPAWN_REQUESTED := &"battle.sun_spawn_requested"
+## 一株植物要冒钱（金盏花）：`{position, kind, plant}`
+## `position` 是钱的板坐标（60x60 框左上 = 格子左上附近），`kind` = `gold` / `silver`；
+## 战斗场景负责换算屏幕坐标、生成 `CoinBase` 并走 `COIN_MOTION_COIN`
+const BATTLE_COIN_SPAWN_REQUESTED := &"battle.coin_spawn_requested"
+## 一株吸金菇要吸一枚钱：`{position, plant}`
+## 战斗场景挑最近的、已经能捡的 `CoinBase` 让它飞进钱袋；吸到就回填 `found = true`
+const BATTLE_COIN_MAGNET_REQUESTED := &"battle.coin_magnet_requested"
 ## **可取消**：种植前（校验已通过、还没扣费）：`{card_index, lane, col, plant_id, sun_cost, cancelled}`
 const BATTLE_PLANT_PLACING := &"battle.plant_placing"
 ## 一株植物种下：`{plant, card_index, lane, col, plant_id}`

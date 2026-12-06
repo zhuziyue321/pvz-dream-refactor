@@ -49,6 +49,8 @@ const BIG_IDLE_RATE_MAX := 15.0
 const REANIM_FPS := 12.0
 
 var _sun_value := 25
+## 一次冒几颗（双胞向日葵 = 2，其余 1）
+var _sun_count := 1
 ## 长大后的面值（阳光菇 15 → 25）
 var _big_sun_value := 25
 ## 距长大还有多少秒（<= 0 = 不会长大）
@@ -66,6 +68,7 @@ var _rng := RandomNumberGenerator.new()
 func setup(host: Plant, def: PlantDef) -> void:
 	super.setup(host, def)
 	_sun_value = maxi(int(param(&"sun_value", 25)), 1)
+	_sun_count = maxi(int(param(&"sun_count", 1)), 1)
 	_big_sun_value = maxi(int(param(&"big_sun_value", _sun_value)), 1)
 	_grow_left = float(param(&"grow_time", 0.0))
 	_grown = _grow_left <= 0.0
@@ -167,13 +170,17 @@ func play_action(role: StringName, loop: bool, speed: float = 1.0,
 
 
 ## 冒一颗：位置是板坐标（阳光层的局部坐标与之一致），生成与入账归战斗场景
+##
+## 双胞向日葵照原版一次 `AddCoin` 两枚、**位置完全相同**（`COIN_MOTION_FROM_PLANT` 各给一套
+## 随机初速，两枚自然散开），所以这里也只循环发同一个点，不额外加偏移。
 func _produce() -> void:
 	## 原版 `UpdateProductionPlant()`：先 `PlayFoley(FOLEY_SPAWN_SUN)` 再生成
 	SoundManager.play_foley(AssetRegistry.get_audio(SPAWN_SUN_SOUND), 0.0, &"foley_spawn_sun")
-	CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
-		"position": plant.position + SUN_OFFSET,
-		"value": _sun_value,
-		"scale": 1.0 if _grown else 0.5,
-		"plant": plant,
-	})
+	for _index in _sun_count:
+		CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
+			"position": plant.position + SUN_OFFSET,
+			"value": _sun_value,
+			"scale": 1.0 if _grown else 0.5,
+			"plant": plant,
+		})
 #endregion

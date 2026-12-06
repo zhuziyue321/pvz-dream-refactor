@@ -5,8 +5,8 @@ extends Control
 ## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）、
 ## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）、
 ## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）和
-## 「机枪射手」（写 `PlayerProfile.upgrade_plants`，买过才能在选卡里选紫卡）；
-## 其余植物升级 / 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
+## **9 张植物升级卡**（写 `PlayerProfile.upgrade_plants`，买过才能在选卡里选紫卡）；
+## 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
 ##
 ## 坐标照 C++：
 ##   · 背景 `Store_Background.jpg`（800x600）、车 `Store_Car.jpg` `(196,138)` 604x462、
@@ -85,10 +85,8 @@ const GARDEN_ICONS: Dictionary = {
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
-## 没进来的（原因详见 `docs/模块/商店.md`）：
-##   · 9 张植物升级卡全部上架（机枪射手 / 双胞向日葵 / 多嘴小蘑菇 / 猫尾草 / 钢地刺 /
-##     吸金菇 / 冰西瓜 / 玉米加农炮 / 模仿者），货位照原版 `gStoreItemSpots`：
-##     第 1 页 4~7 格 + 第 2 页 0~4 格；
+## 9 张紫卡的货位照原版 `gStoreItemSpots`：第 1 页 4~7 格、第 2 页 0~4 格。
+## 还没上架的（原因详见 `docs/模块/商店.md`）：
 ##   · 屋顶清洁车：屋顶关没做，`RoofCleaner` 的场景也没烘焙；
 ##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
 ##   · 坚果包扎术（原版 `STORE_ITEM_FIRSTAID`）：坚果没有原版三段裂纹，包扎没有作用对象。

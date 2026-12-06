@@ -39,6 +39,14 @@ const RAKE_STOCK := 3
 ## 植物升级（紫卡）价格：原版 `StoreScreen::GetItemCost()`，内部币 ×10 = 美元
 const PLANT_UPGRADE_PRICES := {
 	"pvz:gatling_pea": 500,
+	"pvz:twin_sunflower": 500,
+	"pvz:gloom_shroom": 750,
+	"pvz:cattail": 1000,
+	"pvz:winter_melon": 1000,
+	"pvz:gold_magnet": 300,
+	"pvz:spike_rock": 750,
+	"pvz:cob_cannon": 2000,
+	"pvz:imitater": 3000,
 }
 
 var id := 0

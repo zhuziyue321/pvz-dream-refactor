@@ -9,7 +9,8 @@ extends PlantBehaviorComponent
 ##
 ## 开火（原版 `mShootingCounter`）：起手先播 `shooting` 动画，第一颗在 32 tick（0.32 秒）后
 ## 从豌豆口出来；双发是 51 tick 的计数器在第 26 / 1 tick 各出一颗（0.25s、0.50s）。
-## 本组件只发**同一行**的直线弹；三线 / 裂荚 / 投手另算（行为不同，未移植）。
+## 本组件只发**同一行**的直线弹；三线 / 裂荚在下面 / `split_pea` 分支，
+## 投手走 `_lobbed` 抛物线分支（`Bullet.launch_lobbed()`）。
 
 ## 首颗的出膛延迟（原版 `mShootingCounter = 33`，第 1 tick 开火 → 32 tick）
 const FIRST_SHOT_TICKS := 32
@@ -120,6 +121,9 @@ const FUME_CLOUD := {
 	"alpha_fade_from": 0.9,
 }
 
+## 多嘴小蘑菇四向浓烟的朝向（`FUME_CLOUD` 的 82~98° 各转一份）
+const GLOOM_CLOUD_ANGLES: Array[float] = [0.0, 90.0, 180.0, -90.0]
+
 var _bullet_id: StringName = &"pvz:pea"
 var _burst := 1
 ## 连发时每一颗的间隔（秒）；机枪射手 = 17 tick，双发 = 25 tick
@@ -146,6 +150,12 @@ var _foley := ""
 ## 雾状喷射（大喷菇）：不出子弹，开火那一拍直接结算一片矩形
 var _fume := false
 var _fume_damage := 20
+## 多嘴小蘑菇：3x3 一圈一起喷（原版 `DoRowAreaDamage(20, 2U)`）
+var _gloom := false
+## 多嘴小蘑菇的攻击框（相对植物原点；攻击框 `Rect(mX - 80, mY - 80, 240, 240)`）
+var _gloom_rect := Rect2(-80.0, -80.0, 240.0, 240.0)
+## 猫尾草：全场索敌、追踪弹（原版 `MOTION_HOMING`）
+var _homing := false
 ## 胆小菇：附近有僵尸就趴下
 var _scaredy := false
 ## 三重射手：同一次开火往本行 + 上下各一行各出一颗（原版 `LaunchThreepeater()`）
@@ -154,6 +164,12 @@ var _three_rows := false
 var _star := false
 ## 双向射手：前脑打前方、后脑打后方（原版 `SEED_SPLITPEA` 的两套索敌）
 var _split_pea := false
+## 投手：子弹走抛物线（原版 `motion = MOTION_LOBBED`，落点按目标僵尸现算）
+var _lobbed := false
+## 玉米投手 25% 概率换成黄油：另一套弹种 / 出膛点 / 伤害
+var _butter_bullet: StringName = &""
+var _butter_chance := 0.0
+var _butter_muzzle := Vector2.ZERO
 ## 双向射手后脑的出膛点（原版 `(mX + aOffsetX - 67, mY + aOffsetY - 33)`）
 const SPLIT_PEA_BACK_MUZZLE := Vector2(-29.4, 15.7)
 ## 杨桃的索敌半径（5 个方向最远打到的距离；原版逐个方向判，这里合成一个圆）
@@ -193,10 +209,23 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_foley = String(param(&"foley", ""))
 	_fume = bool(param(&"fume", false))
 	_fume_damage = int(param(&"damage", 20))
+	_gloom = bool(param(&"gloom", false))
+	var raw_gloom_rect: Variant = param(&"gloom_rect", null)
+	if raw_gloom_rect is Rect2:
+		_gloom_rect = raw_gloom_rect
+	_homing = bool(param(&"homing", false))
 	_scaredy = bool(param(&"scaredy", false))
 	_three_rows = bool(param(&"three_rows", false))
 	_star = bool(param(&"star", false))
 	_split_pea = bool(param(&"split_pea", false))
+	_lobbed = bool(param(&"lobbed", false))
+	var raw_butter: Variant = param(&"butter_bullet", null)
+	if raw_butter is StringName or raw_butter is String:
+		_butter_bullet = StringName(raw_butter)
+	_butter_chance = float(param(&"butter_chance", 0.0))
+	var raw_butter_muzzle: Variant = param(&"butter_muzzle", null)
+	if raw_butter_muzzle is Vector2:
+		_butter_muzzle = raw_butter_muzzle
 	_rng.randomize()
 
 
@@ -275,6 +304,22 @@ func _fire_beat() -> void:
 	var rate := definition.launch_rate if definition != null else 150
 	_reload = ticks_to_seconds(float(rate - _rng.randi_range(0, 15)))
 	if _scaredy and _scare_state != ScareState.READY:
+		return
+	if _gloom:
+		## 原版 `SEED_GLOOMSHROOM` 分支：3x3 圈里任一行有僵尸就喷
+		if not _has_gloom_target():
+			return
+		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+		_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
+		_pending_back.append(false)
+		return
+	if _homing:
+		## 原版香蒲不限行、不限前后：全场上只要还有能打的僵尸就发
+		if not _has_homing_target():
+			return
+		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+		_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
+		_pending_back.append(false)
 		return
 	if _split_pea:
 		_begin_split_pea_shot()
@@ -357,13 +402,23 @@ func _spawn_bullet(back: bool = false) -> void:
 	if _three_rows:
 		_spawn_three_rows()
 		return
+	if _lobbed:
+		_spawn_lobbed()
+		return
 	var parent := plant.get_parent()
 	if parent == null:
 		return
 	var muzzle := plant.position + (_muzzle if _muzzle_absolute
 			else plant.get_attachment_offset(_muzzle))
+	## 多嘴小蘑菇也带 `fume` 标记（浓烟系），判定必须排在 `_fire_fume` 之前，否则只会喷一行
+	if _gloom:
+		_fire_gloom(muzzle)
+		return
 	if _fume:
 		_fire_fume(muzzle)
+		return
+	if _homing:
+		_spawn_homing(muzzle)
 		return
 	_play_throw_sound()
 	if _bullet_id == &"pvz:snowpea":
@@ -379,6 +434,44 @@ func _spawn_bullet(back: bool = false) -> void:
 	## （`mShootingCounter` 走到 25 时又设一遍），所以有第二个前冲；单发不重播。
 	if _burst > 1 and _replay_burst_anim and not _pending.is_empty():
 		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+
+
+## 投手：出膛那一刻才找目标（原版 `Fire(nullptr)` → `FindTargetZombie()`），
+## 按目标框现算抛物线；玉米投手另有 25% 概率把这一发换成黄油。
+##
+## 落点只在这个瞬间定一次：目标之后往前走，弹也照旧落在原处（原版同样不追踪）。
+func _spawn_lobbed() -> void:
+	var target := find_zombie_in_rect(get_attack_rect(), _damage_flags)
+	if target == null:
+		return
+	var parent := plant.get_parent()
+	if parent == null:
+		return
+	var bullet_id := _bullet_id
+	var muzzle := plant.position + _muzzle
+	if _butter_bullet != &"" and _butter_chance > 0.0 and _rng.randf() < _butter_chance:
+		bullet_id = _butter_bullet
+		muzzle = plant.position + _butter_muzzle
+		## 原版黄油那一发先把玉米投手换成「举黄油」的脸，这里不切渲染组，只记在弹种上
+	_play_throw_sound()
+	var bullet := BulletRegistry.create(ModLoader.registries, bullet_id,
+		Entity.Faction.PLANT, plant)
+	if bullet == null:
+		Log.warn("投手：子弹 %s 建不出来（%s）" % [String(bullet_id), String(plant.id)])
+		return
+	bullet.set_cell(plant.lane)
+	parent.add_child(bullet)
+	var map := plant.find_battle_map()
+	var ground_delta := Callable()
+	if map != null:
+		var origin_ground := map.get_zombie_y(muzzle.x, plant.lane)
+		ground_delta = func(x: float) -> float:
+			return map.get_zombie_y(x, plant.lane) - origin_ground
+	## 抛物线要飞 1.2 秒，目标在这段时间里还在往左走：落点按「它的行走速度 × 飞行时间」
+	## 提前收到僵尸当前位置之前（原版 `ZombieTargetLeadX(50)` 只按 0.5 秒提前，屋顶上会偏）
+	var aim_rect := target.get_zombie_rect()
+	aim_rect.position.x -= target.get_walk_speed_per_second() * Bullet.LOB_FLIGHT_SECONDS
+	bullet.launch_lobbed(muzzle, aim_rect, ground_delta)
 
 
 ## 三重射手：本行 / 上一行 / 下一行里任一有目标就打（原版 `LaunchThreepeater()`）
@@ -518,6 +611,97 @@ func _fire_fume(_muzzle: Vector2) -> void:
 		zombie.take_damage(DamageKeys.create(_fume_damage, plant,
 				Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_NORMAL))
 	SoundManager.play_foley(AssetRegistry.get_audio(FUME_SOUND))
+
+
+#region 多嘴小蘑菇 / 猫尾草
+## 多嘴小蘑菇的 3x3 攻击框（板坐标）
+func get_gloom_attack_rect() -> Rect2:
+	return Rect2(plant.position + _gloom_rect.position, _gloom_rect.size)
+
+
+## 3x3 圈里（上下各一行）有没有能打的僵尸
+func _has_gloom_target() -> bool:
+	var rect := get_gloom_attack_rect()
+	for zombie in get_zombies():
+		if not zombie.is_boss() and absi(zombie.lane - plant.lane) > 1:
+			continue
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
+			continue
+		return true
+	return false
+
+
+## 多嘴小蘑菇开喷：四向浓烟 + 3x3 圈里每只 20（`2U` = 穿盾）
+func _fire_gloom(muzzle: Vector2) -> void:
+	var parent := plant.get_parent()
+	if parent != null:
+		_spawn_gloom_clouds(parent, muzzle)
+	var rect := get_gloom_attack_rect()
+	for zombie in get_zombies():
+		if not zombie.is_boss() and absi(zombie.lane - plant.lane) > 1:
+			continue
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
+			continue
+		zombie.take_damage(DamageKeys.create(_fume_damage, plant,
+				Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_NORMAL))
+	SoundManager.play_foley(AssetRegistry.get_audio(FUME_SOUND))
+
+
+## 四向浓烟：`FumeCloud.xml` 只有「向右 82~98°」一条，这里转四个方向各撒一把
+func _spawn_gloom_clouds(parent: Node, muzzle: Vector2) -> void:
+	for base_angle in GLOOM_CLOUD_ANGLES:
+		var data := FUME_CLOUD.duplicate()
+		data["angle_min"] = float(FUME_CLOUD["angle_min"]) + base_angle
+		data["angle_max"] = float(FUME_CLOUD["angle_max"]) + base_angle
+		data["box_x"] = [-10.0, 10.0]
+		data["box_y"] = [-10.0, 10.0]
+		TodParticle.spawn(parent, muzzle, data)
+
+
+## 香蒲：全场还有没有能打的僵尸（不限行）
+func _has_homing_target() -> bool:
+	for zombie in get_zombies():
+		if zombie.effected_by_damage(_damage_flags):
+			return true
+	return false
+
+
+## 香蒲挑目标：离出膛点最近的一只（原版全场索敌取最靠前，这里按距离更像「猫尾甩向最近」）
+func _find_homing_target(muzzle: Vector2) -> Zombie:
+	var best: Zombie = null
+	var best_distance := INF
+	for zombie in get_zombies():
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		var distance := distance_to_rect(muzzle, zombie.get_zombie_rect())
+		if distance < best_distance:
+			best_distance = distance
+			best = zombie
+	return best
+
+
+## 香蒲开火：发一颗追踪尖刺；`lane` 先按目标行摆，追踪途中会飞过去
+func _spawn_homing(muzzle: Vector2) -> void:
+	var target := _find_homing_target(muzzle)
+	if target == null:
+		return
+	var parent := plant.get_parent()
+	if parent == null:
+		return
+	_play_throw_sound()
+	var bullet := BulletRegistry.create(ModLoader.registries, _bullet_id,
+		Entity.Faction.PLANT, plant)
+	if bullet == null:
+		Log.warn("猫尾草：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
+		return
+	bullet.set_cell(target.lane)
+	parent.add_child(bullet)
+	bullet.launch(muzzle, 0, target)
+#endregion
 
 
 ## 开火音效（原版 `FOLEY_THROW` 四元素采样随机；小喷菇 / 大喷菇各用专属音效）

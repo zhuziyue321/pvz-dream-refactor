@@ -174,6 +174,22 @@ func ensure_thumbnail() -> void:
 	_spawn_thumbnail(card)
 
 
+## 换一张卡定义重画（模仿者在选卡界面定下模仿对象后，把卡面换成对方的灰版）
+##
+## 旧的卡面植物拆掉重建：底板帧 / 价格 / 卡面一起换，选卡界面的那张卡也就地变了。
+func apply_card(def: CardDef) -> bool:
+	if def == null:
+		return false
+	if _animator != null and is_instance_valid(_animator):
+		_animator.queue_free()
+		_animator = null
+	card = def
+	_background.texture = _make_packet_texture(def.get_packet_style())
+	_cost_label.text = str(def.sun_cost)
+	_spawn_thumbnail(def)
+	return true
+
+
 ## 选卡界面用：静态展示，不显示冷却遮罩 / 阳光不足压暗（选卡时还没有阳光账本）
 ##
 ## 卡槽栏的卡每帧走 [method refresh]；选卡界面的卡只调一次本方法，之后不再刷新。
@@ -314,6 +330,9 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	## 坚果保龄球的爆炸坚果：原版是 Wallnut 叠一层红色滤镜，卡面同样要红
 	if def.plant_id == &"pvz:explode_o_nut":
 		_animator.modulate = Color(1.0, 0.42, 0.42)
+	## 模仿者的复制卡：原版卡面按 `FILTERVARIATION_WASHED_OUT` 洗淡
+	if def.is_imitater_copy:
+		_animator.modulate = Color(0.62, 0.62, 0.62, 1.0)
 	_plant_layer.add_child(_animator)
 	## 原版卡面是静态缓存图：播到该动作首帧后定格（默认 `anim_idle`；
 	## 土豆地雷是 `anim_armed`；豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）

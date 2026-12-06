@@ -331,11 +331,27 @@ func get_wave_health(wave_number: int) -> int:
 
 
 ## 某一格最上面的植物（没有返回 null）
+##
+## 玉米加农炮占两格（`get_column_span() = 2`），只在左半格登记，所以右半格要回查
+## 「有没有一株的跨度盖住这一格」，否则右半格会被当成空格。
 func get_plant_at(lane: int, col: int) -> Plant:
 	var stack: Array = _plant_cells.get(cell_key(lane, col), [])
 	for index in range(stack.size() - 1, -1, -1):
 		var plant := stack[index] as Plant
 		if plant != null and is_instance_valid(plant):
+			return plant
+	return get_plant_spanning(lane, col)
+
+
+## 跨度盖住这一格的植物（只有占两格的玉米加农炮会命中；其它植物跨度为 1，不会走到这里）
+func get_plant_spanning(lane: int, col: int) -> Plant:
+	for plant: Plant in _plants:
+		if plant == null or not is_instance_valid(plant) or plant.lane != lane:
+			continue
+		if plant.definition == null:
+			continue
+		var span := plant.definition.get_column_span()
+		if span > 1 and col >= plant.col and col < plant.col + span:
 			return plant
 	return null
 
@@ -686,6 +702,10 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 			if get_grave_at(lane, next_col) != null:
 				return "玉米加农炮要占两格，右边有墓碑"
 	var top := get_plant_at(lane, col)
+	if top != null:
+		## 占两格的植物（玉米加农炮）右半格：不能再来一株
+		if top.definition != null and top.definition.get_column_span() > 1 and top.col != col:
+			return "玉米加农炮占着两格，这一格不能再种"
 	if top != null:
 		## 咖啡豆可以放在任何植物头上（包括莲叶）；莲叶之上可以再放一株；
 		## 其余情况格子已经占了（莲叶本身不能再叠一株莲叶）。

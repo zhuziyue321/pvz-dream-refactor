@@ -151,6 +151,14 @@ func _setup_behavior() -> void:
 			component = PlantCactusComponent.new()
 		PlantDef.BEHAVIOR_MAGNET:
 			component = PlantMagnetComponent.new()
+		PlantDef.BEHAVIOR_UMBRELLA:
+			component = PlantUmbrellaComponent.new()
+		PlantDef.BEHAVIOR_MARIGOLD:
+			component = PlantMarigoldComponent.new()
+		PlantDef.BEHAVIOR_COIN_MAGNET:
+			component = PlantCoinMagnetComponent.new()
+		PlantDef.BEHAVIOR_COB_CANNON:
+			component = PlantCobCannonComponent.new()
 		PlantDef.BEHAVIOR_HYPNOSIS, PlantDef.BEHAVIOR_LILY_PAD, PlantDef.BEHAVIOR_PUMPKIN:
 			## 没有每帧行为：迷糊菇等被吃、莲叶 / 南瓜头等别人叠上来
 			component = PlantBehaviorComponent.new()
@@ -323,6 +331,16 @@ func get_attachment_offset(point: Vector2) -> Vector2:
 func set_flash(amount: float) -> void:
 	_flash_amount = clampf(amount, 0.0, 1.0)
 	_apply_flash()
+
+
+## 模仿者复制出来的植株：原版画的时候挂 `FILTERVARIATION_WASHED_OUT`（洗淡）
+##
+## 这里用动画根节点的 `modulate` 近似压成灰；闪白 / 冰冻仍走 `Plant.set_flash()` 那套，
+## 两者叠着看问题不大（原版也是滤镜与 additive 叠加）。
+func set_imitater_copy(value: bool) -> void:
+	var tint := Color(0.62, 0.62, 0.62, 1.0) if value else Color.WHITE
+	if animator != null:
+		animator.modulate = tint
 
 
 ## 被僵尸咬一口：整株 additive 闪一下白 + 待机动画定住 0.5 秒
@@ -593,6 +611,11 @@ func is_carrier() -> bool:
 ## 地刺类（原版 `Plant::IsSpiky()`）：僵尸不啃、撑杆跳也不跳它
 func is_spiky() -> bool:
 	return definition != null and definition.behavior == PlantDef.BEHAVIOR_SPIKE
+
+
+## 大蒜（原版 `SEED_GARLIC`）：僵尸咬一口就被恶心到换行，不继续啃
+func is_garlic() -> bool:
+	return definition != null and definition.id == &"pvz:garlic"
 
 
 ## 僵尸能不能把这一株当啃食 / 撑杆跳目标（原版 `Zombie::CanTargetPlant()`）

@@ -99,6 +99,14 @@ var _scroll := 0.0
 var _confirmed := false
 ## 入场滑动中（原版滑入段 `mMouseVisible = false`，到位才 `StartSeedChooser()`）
 var _opening := false
+## 模仿者候选卡的下标（-1 = 本关候选里没有它）
+var _imitater_index := -1
+## 模仿者还没被选走时的原始卡（退回候选时要还原成这张）
+var _imitater_original: CardDef = null
+## 模仿者已经定下的模仿对象（候选下标；-1 = 还没定）
+var _imitater_source := -1
+## 正在等玩家点「要被模仿的那张卡」（原版 `ImitaterDialog` 的选种子态）
+var _imitater_picking := false
 
 
 func _ready() -> void:
@@ -119,6 +127,10 @@ func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardD
 	if _candidates.is_empty():
 		Log.warn("选卡界面：候选卡为空，界面没有内容")
 		return false
+	_imitater_index = _find_candidate_index(&"pvz:imitater")
+	_imitater_original = _candidates[_imitater_index] if _imitater_index >= 0 else null
+	_imitater_source = -1
+	_imitater_picking = false
 	var slots := clampi(slot_count, 1, 10)
 	_bank_indices.resize(slots)
 	_bank_indices.fill(-1)
@@ -259,6 +271,9 @@ func _show_grid_ghost(index: int) -> void:
 	var ghost := _get_grid_ghost(index)
 	if ghost == null:
 		return
+	## 模仿者换过模仿对象后，原地那张暗版卡也要跟着换（卡面 + 价格）
+	if ghost.card != _candidates[index]:
+		ghost.apply_card(_candidates[index])
 	ghost.position = _grid_position(index)
 	ghost.ensure_thumbnail()
 	ghost.visible = true
@@ -364,10 +379,43 @@ func _on_card_clicked(index: int) -> void:
 	if index < _candidate_widgets.size() \
 			and _candidate_widgets[index].get_parent() == _flying_layer:
 		return
+	if _imitater_picking:
+		_on_imitater_target_clicked(index)
+		return
+	## 模仿者：第一次点只是「去挑要模仿谁」，挑完才真正落进卡槽
+	if index == _imitater_index and _states[index] == State.IN_CHOOSER \
+			and _imitater_source < 0:
+		_imitater_picking = true
+		_play_sfx(SFX_TAP)
+		return
 	if _states[index] == State.IN_BANK:
 		_return_to_chooser(index)
 	else:
 		_place_in_bank(index)
+
+
+## 模仿者挑模仿对象：点谁就复制谁（原版 `ImitaterDialog` 里点种子）
+##
+## 规则照原版：不能模仿模仿者自己；被模仿的那张**已经进卡槽也照样能选**
+## （模仿者的意义就是带两张同样的卡）。
+func _on_imitater_target_clicked(index: int) -> void:
+	if index == _imitater_index:
+		_imitater_picking = false
+		_play_sfx(SFX_TAP)
+		return
+	if index < 0 or index >= _candidates.size():
+		return
+	_imitater_source = index
+	_imitater_picking = false
+	var copy := CardDef.make_imitater_copy(_candidates[index])
+	if copy == null:
+		return
+	_candidates[_imitater_index] = copy
+	var widget := _candidate_widgets[_imitater_index] \
+			if _imitater_index < _candidate_widgets.size() else null
+	if widget != null:
+		widget.apply_card(copy)
+	_place_in_bank(_imitater_index)
 
 
 ## 候选 → 卡槽：补到第一个空位（原版 `mSeedsInBank` 顺序）
@@ -401,6 +449,13 @@ func _return_to_chooser(index: int) -> void:
 	_update_bank_shadows()
 	_hide_grid_ghost(index)
 	var widget := _candidate_widgets[index] if index < _candidate_widgets.size() else null
+	## 模仿者退回候选：清掉模仿对象，卡面换回自己那张（下次要重新挑）
+	if index == _imitater_index and _imitater_original != null:
+		_candidates[index] = _imitater_original
+		_imitater_source = -1
+		_imitater_picking = false
+		if widget != null:
+			widget.apply_card(_imitater_original)
 	if widget != null:
 		_fly(widget, _candidate_layer, _grid_position(index), FLY_TIME)
 	_shift_bank_cards()

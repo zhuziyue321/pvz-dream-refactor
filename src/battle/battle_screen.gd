@@ -164,6 +164,8 @@ const ZOMBIE_COIN_SILVER_CHANCE := 2500
 const ZOMBIE_COIN_FIRST_LEVEL := 11
 const ZOMBIE_COIN_FIRST_WAVE := 5
 const ZOMBIE_COIN_FIRST_HIT := 1000
+## 雪人僵尸倒地必掉的钻石数（原版 `DropLoot()`：`COIN_DIAMOND` × 4）
+const YETI_DIAMOND_COUNT := 4
 ## 2-1 第一次捡到金 / 银币时的底部小提示（原版 `Coin::Collect()` 里的
 ## `DisplayAdvice(_S("[ADVICE_CLICKED_ON_COIN]"), MESSAGE_STYLE_HINT_FAST)`；
 ## 中文取自 `../Dream/data/strings/lawn_strings.txt`）
@@ -818,6 +820,8 @@ func _create_bullet_collision() -> void:
 ## 走事件而不是让植物直接找阳光层：植物不认识 UI 层，阳光层也不认识植物（红线 6）。
 func _connect_sun_requests() -> void:
 	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
 
 
 func _on_sun_spawn_requested(payload: Dictionary) -> void:
@@ -829,8 +833,74 @@ func _on_sun_spawn_requested(payload: Dictionary) -> void:
 		float(payload.get("scale", Sun.DEFAULT_SCALE)))
 
 
+## 金盏花产钱：板坐标 → 屏幕坐标，落一枚会弹跳的 `COIN_MOTION_COIN` 钱
+##
+## 与僵尸掉钱同一套落地 / 撞边 / 淡出（`CoinBase.setup_ground()`）；区别只是出生点来自植物。
+func _on_coin_spawn_requested(payload: Dictionary) -> void:
+	if _ui_layer == null or _manager == null:
+		return
+	var plant: Plant = payload.get("plant") as Plant
+	if plant != null and (not is_instance_valid(plant) or not plant.is_alive()):
+		return
+	var kind: StringName = StringName(payload.get("kind", &"silver"))
+	var scene := String(COIN_SCENES.get(kind, COIN_SCENES[&"silver"]))
+	var coin := AssetRegistry.instantiate(scene) as CoinBase
+	if coin == null:
+		Log.error("战斗场景：金盏花产钱场景实例化失败（%s）" % scene)
+		return
+	var raw_position: Variant = payload.get("position", Vector2.ZERO)
+	var board_at: Vector2 = raw_position if raw_position is Vector2 else Vector2.ZERO
+	var origin := Vector2.ZERO
+	if _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	var ground := clampf(board_at.y + COIN_GROUND_DROP + float(randi() % COIN_GROUND_JITTER),
+		COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
+	var half := 30.0
+	coin.setup_ground(origin.y + ground,
+		Rect2(origin.x + half, 0.0, BattleMap.BOARD_SIZE.x - half * 2.0, 1.0), false)
+	coin.scored.connect(_on_coin_scored)
+	coin.expired.connect(_on_coin_expired)
+	_ui_layer.add_child(coin)
+	coin.position = origin + board_at
+	_coins_in_flight += 1
+	Log.info("战斗场景：金盏花冒钱（%s）" % coin.get_label())
+
+
+## 吸金菇：挑离它最近的一枚「已经能捡」的钱，让它飞进钱袋
+##
+## 原版 `FindGoldMagnetTarget()`：全场找 `mCoinAge >= 50`、还没被收、值钱的最近一枚。
+## 本作的币挂在 `UILayer`（屏幕坐标，节点原点 = 币心），盘面坐标要减掉棋盘原点再比距离。
+## 吸到就回填 `found = true`，让植物那边播 `anim_attract`。
+func _on_coin_magnet_requested(payload: Dictionary) -> void:
+	if _ui_layer == null:
+		return
+	var plant: Plant = payload.get("plant") as Plant
+	if plant == null or not is_instance_valid(plant) or not plant.is_alive():
+		return
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	var center := origin + plant.position + Vector2(40.0, 40.0)
+	var best: CoinBase = null
+	var best_distance := INF
+	for child: Node in _ui_layer.get_children():
+		var coin := child as CoinBase
+		if coin == null or not coin.can_be_picked():
+			continue
+		var distance := center.distance_to(coin.position)
+		if distance < best_distance:
+			best_distance = distance
+			best = coin
+	if best == null:
+		return
+	best.request_collect()
+	payload["found"] = true
+
+
 func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
+	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
+	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
 	ModLoader.events.unsubscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
 	ModLoader.events.unsubscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
@@ -963,8 +1033,6 @@ func _can_show_hammer() -> bool:
 ##
 ## 用 `_unhandled_input`：卡槽 / 阳光 / 面板 / 草坪上的种子包先吃掉的点击不会落到这里。
 func _unhandled_input(event: InputEvent) -> void:
-	if _pots == null and _whack == null:
-		return
 	if not _operation_allowed or _leaving or _level_finished:
 		return
 	var button := event as InputEventMouseButton
@@ -986,10 +1054,76 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _pots.try_break_at(board_point):
 			accept_event()
 		return
-	if _hammer != null:
-		_hammer.play_swing()
-	_whack.whack_at(board_point)
-	accept_event()
+	if _whack != null:
+		if _hammer != null:
+			_hammer.play_swing()
+		_whack.whack_at(board_point)
+		accept_event()
+		return
+	## 玉米加农炮：空手点就绪的炮身 = 进入选目标（原版 `Board::MouseDown` 的 `mCobCannonPlant` 分支）
+	var cannon := _find_ready_cob_cannon(board_point)
+	if cannon != null and _begin_cob_aim(cannon):
+		accept_event()
+
+
+## 找落点处「已经就绪」的玉米加农炮（占两格，按 140 宽的碰撞框判，不按格找）
+func _find_ready_cob_cannon(board_point: Vector2) -> Plant:
+	if _manager == null:
+		return null
+	for plant in _manager.get_plants():
+		if plant == null or not is_instance_valid(plant) or not plant.is_alive():
+			continue
+		var behavior := plant.behavior as PlantCobCannonComponent
+		if behavior == null or not behavior.is_ready_to_fire():
+			continue
+		if plant.get_collision_rect().has_point(board_point):
+			return plant
+	return null
+
+
+## 把一株就绪的玉米加农炮端进手里：手持物换成「瞄准光标」，下一次点草坪就开炮
+func _begin_cob_aim(cannon: Plant) -> bool:
+	var behavior := cannon.behavior as PlantCobCannonComponent
+	if behavior == null or not behavior.try_begin_aim():
+		return false
+	if _hand == null:
+		return false
+	if _seed_bank != null:
+		_seed_bank.clear_selection()
+	var item := HeldItem.new()
+	item.setup(&"cob_cannon_target", "玉米加农炮", _on_hand_fire_cob)
+	item.payload = cannon
+	item.preview_node = _make_cob_target_preview()
+	return _hand.take(item)
+
+
+## 玉米炮的瞄准光标：原版 `IMAGE_COBCANNON_TARGET`（`CobCannon_target.png`）
+func _make_cob_target_preview() -> CanvasItem:
+	var sprite := Sprite2D.new()
+	sprite.texture = AssetRegistry.get_texture("res://pak/images/CobCannon_target.png")
+	sprite.centered = true
+	return sprite
+
+
+## 瞄准光标点草坪：按点中的位置开炮（落点取鼠标点，不吸附格心）
+func _on_hand_fire_cob(item: HeldItem, at: Vector2) -> bool:
+	if _manager == null or item == null or not _operation_allowed:
+		return false
+	var cannon := item.payload as Plant
+	if cannon == null or not is_instance_valid(cannon):
+		return false
+	var behavior := cannon.behavior as PlantCobCannonComponent
+	if behavior == null:
+		return false
+	var map := _manager.get_map()
+	if map == null:
+		return false
+	var cell := map.get_cell_at(at)
+	if cell.x < 0:
+		return false
+	var target := (at - map.get_battle_origin()).clamp(
+			Vector2(0.0, 0.0), BattleMap.BOARD_SIZE)
+	return behavior.fire_at(target, cell.y)
 
 
 ## 建「目标格子半透明幽灵」：挂进草坪层（与植物同一套 800x600 坐标），换卡 / 收起由卡的回调驱动
@@ -1607,6 +1741,10 @@ func _on_zombie_died_for_loot(zombie: Zombie) -> void:
 func _drop_zombie_coin(zombie: Zombie) -> void:
 	if _leaving or zombie.is_mowed():
 		return
+	## 雪人僵尸必掉 4 颗钻石（原版 `DropLoot()` 里 `ZOMBIE_YETI` 分支在 `CanDropLoot()` 之前）
+	if zombie.definition != null and zombie.definition.is_yeti() and not zombie.is_mind_controlled():
+		_drop_yeti_diamonds(zombie)
+		return
 	if _level_loot != null or _level_finished:
 		return
 	if not _can_drop_loot():
@@ -1654,6 +1792,35 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	_first_coin_dropped = true
 	Log.info("战斗场景：僵尸掉钱（%s / 价值 %d / 判定 %d）"
 		% [coin.get_label(), value, hit])
+
+
+## 雪人掉钻石：4 颗从倒地位置各自散开下落（原版 `DropLootPiece(COIN_DIAMOND, ...)` × 4）
+func _drop_yeti_diamonds(zombie: Zombie) -> void:
+	if _ui_layer == null:
+		return
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	var rect := zombie.get_zombie_rect()
+	var center := rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.25)
+	var board_at := center + ZOMBIE_COIN_OFFSET
+	var scene := String(COIN_SCENES[&"diamond"])
+	for index in YETI_DIAMOND_COUNT:
+		var coin := AssetRegistry.instantiate(scene) as CoinBase
+		if coin == null:
+			Log.error("战斗场景：钻石场景实例化失败（%s）" % scene)
+			return
+		var spawn := board_at + Vector2(float(index - 1) * 18.0, -float(index) * 8.0)
+		var ground := clampf(spawn.y + COIN_GROUND_DROP + float(randi() % COIN_GROUND_JITTER),
+			COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
+		coin.setup_ground(origin.y + ground,
+			Rect2(origin.x + 30.0, 0.0, BattleMap.BOARD_SIZE.x - 60.0, 1.0), false)
+		coin.scored.connect(_on_coin_scored)
+		coin.expired.connect(_on_coin_expired)
+		_ui_layer.add_child(coin)
+		coin.position = origin + spawn
+		_coins_in_flight += 1
+	Log.info("战斗场景：雪人掉钻石 ×%d" % YETI_DIAMOND_COUNT)
 
 
 ## 2-1 那枚「必掉」的资格：首周目、正在打的第 11 关、第 6 波之后、还没掉过
@@ -2031,6 +2198,9 @@ func _make_plant_preview(card: CardDef) -> CanvasItem:
 	var animator := PlantRegistry.create_animator(ModLoader.registries, card.plant_id)
 	if animator == null:
 		return null
+	## 模仿者的复制卡：跟手预览也照原版洗淡
+	if card.is_imitater_copy:
+		animator.modulate = Color(0.62, 0.62, 0.62, 1.0)
 	return animator
 
 
@@ -2243,6 +2413,13 @@ func _on_hand_item_cleared(previous: HeldItem) -> void:
 	if previous.id == &"shovel":
 		if _hud != null:
 			_hud.clear_shovel()
+	elif previous.id == &"cob_cannon_target":
+		## 取消瞄准（右键 / ESC / 换手）：把炮身上的提亮收回，炮回到待机
+		var cannon := previous.payload as Plant
+		if cannon != null and is_instance_valid(cannon):
+			var behavior := cannon.behavior as PlantCobCannonComponent
+			if behavior != null:
+				behavior.cancel_aim()
 	elif _seed_bank != null:
 		_seed_bank.clear_selection()
 	_clear_placement_preview()

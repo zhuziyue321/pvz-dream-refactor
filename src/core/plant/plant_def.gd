@@ -68,6 +68,14 @@ const BEHAVIOR_CACTUS := &"cactus"
 const BEHAVIOR_PUMPKIN := &"pumpkin"
 ## 磁力菇：吸走附近僵尸的铁桶 / 头盔 / 铁网门（`PlantMagnetComponent`）
 const BEHAVIOR_MAGNET := &"magnet"
+## 萝卜伞：保护 3×3 格不被蹦极 / 投石车抓走（`PlantUmbrellaComponent`）
+const BEHAVIOR_UMBRELLA := &"umbrella"
+## 金盏花：定时在自己脚下冒金币 / 银币（`PlantMarigoldComponent`）
+const BEHAVIOR_MARIGOLD := &"marigold"
+## 吸金磁：全场找最近的钱币吸过来入账（`PlantCoinMagnetComponent`）
+const BEHAVIOR_COIN_MAGNET := &"coin_magnet"
+## 玉米加农炮：装填 → 就绪闪玉米 → 点击选目标 → 发射一颗玉米炮弹（`PlantCobCannonComponent`）
+const BEHAVIOR_COB_CANNON := &"cob_cannon"
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 
@@ -161,6 +169,11 @@ func has_behavior() -> bool:
 ## 行为参数（没写用 [param fallback]）
 func get_param(key: StringName, fallback: Variant = null) -> Variant:
 	return params.get(key, fallback)
+
+
+## 占几列（原版玉米加农炮 `mWidth = 140`，横跨两格；其余植物 1）
+func get_column_span() -> int:
+	return maxi(int(get_param(&"columns", 1)), 1)
 
 
 ## 这个角色有没有可用动画（走别名表）

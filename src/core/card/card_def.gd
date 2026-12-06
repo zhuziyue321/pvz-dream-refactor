@@ -48,6 +48,10 @@ var source_scene: String = ""
 var thumbnail_animation: StringName = &""
 ## 来源植物定义（只读引用；模组卡可以没有）
 var plant_def: PlantDef = null
+## 模仿者复制的那张卡：非空 = 这是「模仿者卡」，`plant_id` 已经是被模仿的植物
+var imitater_target: StringName = &""
+## 模仿者复制出来的卡（卡面要洗淡、底板仍按普通卡画）
+var is_imitater_copy := false
 
 
 ## 从植物定义生成卡片（卡 id 与植物 id 同源）
@@ -83,17 +87,45 @@ static func _resolve_thumbnail_animation(def: PlantDef) -> StringName:
 
 
 ## 升级植物（紫卡）：原版卡面换紫色底板，开局带 35 秒冷却
+##
+## 模仿者的复制卡不算紫卡：原版它的 `mPacketType` 仍是 `SEED_IMITATER`（普通底板），
+## 只是卡面植物换成被模仿的那张、整张洗淡。
 func is_upgrade() -> bool:
-	return UPGRADE_PLANTS.has(plant_id)
+	return not is_imitater_copy and UPGRADE_PLANTS.has(plant_id)
 
 
 ## 开局自带的冷却（秒）；0 = 开局就能点
+##
+## 模仿者复制卡按**被模仿的那张**的规则算（原版 `SeedPacket::SetPacketType()` 用
+## `mImitaterType` 查 `Plant::GetRefreshTime()`）。
 func get_initial_cooldown() -> float:
-	if is_upgrade():
+	var source := imitater_target if is_imitater_copy else plant_id
+	if UPGRADE_PLANTS.has(source):
 		return UPGRADE_INITIAL
 	if roundi(refresh_seconds * 100.0) == SHORT_REFRESH_TICKS:
 		return SHORT_REFRESH_INITIAL
 	return 0.0
+
+
+## 造一张「模仿者复制卡」：卡面 / 价格 / 冷却全取被模仿的卡，只是 id 记成模仿者
+##
+## 原版 `SeedPacket` 拿 `mPacketType = SEED_IMITATER` + `mImitaterType` 两个字段画卡：
+## 底板仍按普通卡，卡面植物换成 `mImitaterType` 并洗淡，价格 / 冷却也取它。
+static func make_imitater_copy(target: CardDef) -> CardDef:
+	if target == null or target.plant_id == &"":
+		return null
+	var card := CardDef.new()
+	card.id = &"pvz:imitater"
+	card.plant_id = target.plant_id
+	card.display_name = target.display_name
+	card.sun_cost = target.sun_cost
+	card.refresh_seconds = target.refresh_seconds
+	card.source_scene = target.source_scene
+	card.thumbnail_animation = target.thumbnail_animation
+	card.plant_def = target.plant_def
+	card.imitater_target = target.plant_id
+	card.is_imitater_copy = true
+	return card
 
 
 ## 卡面底板样式：升级卡 1、普通卡 2（= `pak/images/seeds.png` 的帧号）

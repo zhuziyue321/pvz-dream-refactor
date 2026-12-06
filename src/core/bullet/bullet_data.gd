@@ -209,7 +209,7 @@ const BULLETS: Array[Dictionary] = [
 		"scene": "res://src/core/bullet/scenes/cobbig.tscn",
 		"name": "玉米加农炮",
 		## 原版 `KillAllZombiesInRadius(mRow, x, y, 115, 1, false, flags)`：圈内每只 1800、
-		## 半径 115、上下各扩一行。命中结算在 `Bullet._after_hit()` 里按这颗弹单独走（见那里）
+		## 半径 115、上下各扩一行。命中结算在同一颗弹落地时走（`Bullet._explode_cob()`）
 		"damage": 1800,
 		"motion": &"cob",
 		"speed": 5.6,

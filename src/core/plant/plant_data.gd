@@ -535,8 +535,8 @@ const PLANTS: Array[Dictionary] = [
 		"behavior": &"shooter",
 		## 原版 `Plant::Fire()`：出膛点 `mX + 5, mY - 12`，`mShootingCounter` 32 tick 播完、
 		## 到第 1 tick 才真正松手（所以 `first_shot_ticks` 取 31）；卷心菜 `PROJECTILE_CABBAGE` 走抛物线
-		"params": {"bullet": &"pvz:cabbage", "muzzle": Vector2(5.0, -12.0),
-			"shoot_fps": 12.0, "first_shot_ticks": 31},
+		"params": {"bullet": &"pvz:cabbage", "lobbed": true, "muzzle": Vector2(5.0, -12.0),
+			"shoot_fps": 35.0, "first_shot_ticks": 31},
 		"reanim": "Cabbagepult",
 		"scene": "res://assets/reanim/plants/cabbage_pult/Cabbagepult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -563,6 +563,13 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 7.5,
 		"subclass": &"shooter",
 		"launch_rate": 300,
+		"behavior": &"shooter",
+		## 原版 `Plant::Fire()`：玉米粒出膛 `(mX + 19, mY - 37)`、黄油 `(mX + 12, mY - 56)`；
+		## 每发 25% 换成黄油（`Rand(4) == 0`），黄油炸 4 秒定身
+		"params": {"bullet": &"pvz:kernel", "lobbed": true, "muzzle": Vector2(19.0, -37.0),
+			"shoot_fps": 35.0, "first_shot_ticks": 29,
+			"butter_bullet": &"pvz:butter", "butter_chance": 0.25,
+			"butter_muzzle": Vector2(12.0, -56.0)},
 		"reanim": "Cornpult",
 		"scene": "res://assets/reanim/plants/kernel_pult/Cornpult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"full_idle", &"face"],
@@ -605,6 +612,8 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 7.5,
 		"subclass": &"normal",
 		"launch_rate": 0,
+		"behavior": &"umbrella",
+		"params": {},
 		"reanim": "Umbrellaleaf",
 		"scene": "res://assets/reanim/plants/umbrella_leaf/Umbrellaleaf.tscn",
 		"animations": [&"blink", &"idle", &"block", &"face"],
@@ -618,6 +627,8 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 30.0,
 		"subclass": &"normal",
 		"launch_rate": 2500,
+		"behavior": &"marigold",
+		"params": {},
 		"reanim": "Marigold",
 		"scene": "res://assets/reanim/plants/marigold/Marigold.tscn",
 		"animations": [&"idle", &"blink", &"face"],
@@ -631,6 +642,10 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 7.5,
 		"subclass": &"shooter",
 		"launch_rate": 300,
+		"behavior": &"shooter",
+		## 原版 `Plant::Fire()`：出膛 `(mX + 25, mY - 46)`，`mShootingCounter` 36 → 第 1 tick 出膛
+		"params": {"bullet": &"pvz:melon", "lobbed": true, "muzzle": Vector2(25.0, -46.0),
+			"shoot_fps": 35.0, "first_shot_ticks": 35},
 		"reanim": "Melonpult",
 		"scene": "res://assets/reanim/plants/melon_pult/Melonpult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -661,6 +676,9 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"normal",
 		"launch_rate": 2500,
+		"behavior": &"sun_producer",
+		## 原版 `UpdateProductionPlant()`：双子一次 `AddCoin` 两枚（都在 `(mX, mY)`），各 25 阳光
+		"params": {"sun_value": 25, "sun_count": 2},
 		"reanim": "TwinSunflower",
 		"scene": "res://assets/reanim/plants/twin_sunflower/TwinSunflower.tscn",
 		"animations": [&"blink", &"blink2", &"idle", &"face2", &"face"],
@@ -674,6 +692,12 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"shooter",
 		"launch_rate": 200,
+		"behavior": &"shooter",
+		## 原版 `Plant::Fire()` 的 `SEED_GLOOMSHROOM` 分支 = `DoRowAreaDamage(20, 2U)`：
+		## 攻击框 `Rect(mX - 80, mY - 80, 240, 240)`、上下各扩一行，伤害 20 穿盾
+		"params": {"fume": true, "gloom": true, "damage": 20,
+			"damage_flags": 9, "gloom_rect": Rect2(-80.0, -80.0, 240.0, 240.0),
+			"muzzle": Vector2(40.0, 40.0), "first_shot_ticks": 50},
 		"reanim": "GloomShroom",
 		"scene": "res://assets/reanim/plants/gloom_shroom/GloomShroom.tscn",
 		"animations": [&"blink", &"idle", &"sleep", &"shooting", &"face"],
@@ -687,6 +711,11 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"shooter",
 		"launch_rate": 150,
+		"behavior": &"shooter",
+		## 原版 `FindTargetAndFire()` 对香蒲不限行（`mPlantCol = -1` 的全场索敌），
+		## 弹道是 `MOTION_HOMING` 的尖刺；伤害范围位 `GetDamageRangeFlags()` = 11（地 / 空 / 狗）
+		"params": {"bullet": &"pvz:cattail_spike", "homing": true, "damage_flags": 11,
+			"muzzle": Vector2(10.0, 5.0), "first_shot_ticks": 50, "shoot_fps": 30.0},
 		"reanim": "Cattail",
 		"scene": "res://assets/reanim/plants/cattail/Cattail.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -700,6 +729,11 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"shooter",
 		"launch_rate": 300,
+		"behavior": &"shooter",
+		## 照原版 `Plant::Fire()` 的 `SEED_WINTERMELON`：弹种换 `PROJECTILE_WINTERMELON`，
+		## 出膛点 / 射击帧率 / 首颗 tick 与西瓜投手同一套
+		"params": {"bullet": &"pvz:wintermelon", "lobbed": true, "muzzle": Vector2(25.0, -46.0),
+			"shoot_fps": 35.0, "first_shot_ticks": 35, "damage_flags": 13},
 		"reanim": "WinterMelon",
 		"scene": "res://assets/reanim/plants/winter_melon/WinterMelon.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -713,6 +747,10 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"normal",
 		"launch_rate": 0,
+		"behavior": &"coin_magnet",
+		## 原版 `UpdateGoldMagnetShroom()`：全场找最近的一枚钱（`mCoinAge >= 50`），
+		## 播 `anim_attract` 后让钱飞进钱袋；两次之间隔 200~300 tick
+		"params": {"scan_ticks": 50, "suck_seconds": 0.6},
 		"reanim": "GoldMagnet",
 		"scene": "res://assets/reanim/plants/gold_magnet/GoldMagnet.tscn",
 		"animations": [&"blink", &"idle", &"attract", &"face"],
@@ -726,6 +764,13 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"normal",
 		"launch_rate": 0,
+		"behavior": &"spike",
+		## 原版 `SpikeweedAttack()` 的 `SEED_SPIKEROCK` 分支：一轮 100 tick、第 33 / 69 tick 各扎 20；
+		## 扎到冰车 / 投石车改吃 1800，自己按 `SpikeRockTakeDamage()` 掉 50 血（450 血 = 三根钢刺）
+		"params": {"damage": 20, "attack_left": 20.0, "attack_width": 30.0,
+			"attack_ticks": 100, "hit_ticks": [33, 69], "damage_flags": 1,
+			"vehicle_damage": 1800, "vehicle_self_damage": 50,
+			"foley": "res://pak/sounds/throw.ogg"},
 		"reanim": "SpikeRock",
 		"scene": "res://assets/reanim/plants/spike_rock/SpikeRock.tscn",
 		"animations": [&"blink", &"idle", &"attack", &"face", &"eye_leftbrow", &"eye_rightbrow"],
@@ -740,6 +785,12 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 50.0,
 		"subclass": &"normal",
 		"launch_rate": 600,
+		"behavior": &"cob_cannon",
+		## 原版 `PlantInitialize()`：落地先空膛装填 500 tick；开一炮后 `UpdateShooter()` 回到装填 3000 tick；
+		## 装填完成播 `anim_charge` 才上膛。占两格（`mWidth = 140`），炮口 `(mX - 44, mY - 184)`
+		"params": {"columns": 2, "arm_ticks": 500, "reload_ticks": 3000,
+			"bullet": &"pvz:cobbig", "muzzle": Vector2(-44.0, -184.0),
+			"damage": 1800, "radius": 115.0, "row_range": 1},
 		"reanim": "CobCannon",
 		"scene": "res://assets/reanim/plants/cob_cannon/CobCannon.tscn",
 		"animations": [&"unarmed_idle", &"idle", &"shooting", &"charge", &"blink", &"face"],
