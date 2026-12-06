@@ -504,6 +504,11 @@ func _begin_blend(seconds: float) -> void:
 	if seconds <= 0.0 or not _manual_advance or _current_name == &"":
 		return
 	for sprite: Sprite2D in _sprites:
+		## 原版 `Reanimation::StartBlend()` 只给「当前不是空白帧」的轨道记混合起点：
+		## 这一帧不显示的部件坐标是没有意义的（例如戴夫 `talk_handing` 里藏起来的外手
+		## 烘在屏幕外 -575），拿它去插值会让手从屏幕外滑进来。只在两边都亮着时混合。
+		if not sprite.visible:
+			continue
 		_blend_pose[sprite] = {
 			"position": sprite.position,
 			"rotation": sprite.rotation,
