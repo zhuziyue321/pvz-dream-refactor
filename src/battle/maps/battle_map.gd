@@ -18,7 +18,7 @@ extends Control
 ##   屋顶 col < 5：y += (5 - col) * 20
 ##
 ## 四层，从下往上：
-##   `Background` 底图（1:1 画在棋盘左沿再往左 [constant BACKGROUND_OFFSET_X]）；
+##   `Background` 底图 + 首周目草皮（1:1 画在棋盘左沿再往左 [constant BACKGROUND_OFFSET_X]）；
 ##   `Terrain`    地形表现（泳池水面这类画在实体下面的东西），坐标 = 原版 800x600 棋盘；
 ##   `Lawn`       战场层（植物 / 僵尸 / 小推车 / 特殊机制），坐标同上；
 ##   `Effects`    天气 / 演出层（浓雾 / 雨雪 / 一次性特效），盖满整个视口。
@@ -120,6 +120,12 @@ var _origin := Vector2.ZERO
 var _cells: Dictionary = {}
 ## 雾层（只有 `setting.is_fog` 时存在）
 var _fog_overlay: ColorRect = null
+## 草皮的父画布：和底图同在 `BackgroundLayer`(-10)，压在底图之上、卡槽栏(-1)之下。
+##
+## 草皮是**底图的一部分**（原版 `Board::DrawBackdrop()` 里和背景一起画），不能挂在
+## `Terrain`(0) 上：1-4 的揭示层是整张 `background1.jpg` 的 600 高竖切，挂在世界层会把
+## 顶部 0~87 的卡槽整条盖掉（而且铺完后一直盖着）。放进背景层后与 HUD 的先后关系才对。
+var _sod_root: Control = null
 ## 首周目草皮的全部层节点（固定层 + 揭示层，重开 / 换关时一起清）
 var _sod_layer_nodes: Array[Control] = []
 ## 其中要「从左往右铺开」的层（`reveal = true`）与铺满后的宽度，一一对应
@@ -156,14 +162,35 @@ func _ready() -> void:
 ## 本节点（`BattleMap`）必须在视口原点：`relayout()` 写的 `background.position` 仍是 800x600 口径，
 ## 跨到 CanvasLayer 后按世界坐标解释（`follow_viewport_enabled` 的层变换恒等于相机变换）。
 func _isolate_background_layer() -> void:
-	if background == null or background.get_parent() is CanvasLayer:
-		return
-	var layer := CanvasLayer.new()
-	layer.name = "BackgroundLayer"
-	layer.layer = BACKGROUND_LAYER
-	layer.follow_viewport_enabled = true
-	add_child(layer)
-	background.reparent(layer)
+	if background != null and not background.get_parent() is CanvasLayer:
+		var layer := CanvasLayer.new()
+		layer.name = "BackgroundLayer"
+		layer.layer = BACKGROUND_LAYER
+		layer.follow_viewport_enabled = true
+		add_child(layer)
+		background.reparent(layer)
+	_ensure_sod_root()
+
+
+## 草皮的父画布（`BackgroundLayer` 里、底图之后的一块 800x600 空画布）
+##
+## 底图已经在 -10，草皮必须与它同层且排在它后面：否则 1-4 的整高揭示图会盖住卡槽栏。
+func _ensure_sod_root() -> Control:
+	if _sod_root != null and is_instance_valid(_sod_root):
+		return _sod_root
+	if background == null:
+		return null
+	var layer := background.get_parent() as CanvasLayer
+	if layer == null:
+		return null
+	_sod_root = Control.new()
+	_sod_root.name = "SodLayer"
+	_sod_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sod_root.size = BOARD_SIZE
+	layer.add_child(_sod_root)
+	## 紧跟在底图后面（同一 CanvasLayer 内按树序画）
+	layer.move_child(_sod_root, mini(background.get_index() + 1, layer.get_child_count() - 1))
+	return _sod_root
 
 
 #region 装配
@@ -234,7 +261,12 @@ func _apply_unsodded_background(level_def: BattleLevel) -> void:
 ## 固定层进关就是满宽；揭示层宽 0，只搭不起播，起播交给 `play_sod_reveal()`
 ## （原版 `TimeRollSodStart` 排在「预览 → 镜头归位」之后）。
 func _build_sod_layers(level_def: BattleLevel) -> void:
-	if terrain == null:
+	var parent := _ensure_sod_root()
+	if parent == null:
+		## 没有独立背景层时退回地形层（生成 / 探针等异常路径，正常游戏不会走）
+		parent = terrain
+		Log.warn("BattleMap：草皮没有背景层可挂，退回 Terrain")
+	if parent == null:
 		return
 	_sod_seconds = maxf(level_def.sod_reveal_seconds, 0.01)
 	_sod_roll_specs = level_def.get_sod_rolls()
@@ -253,7 +285,7 @@ func _build_sod_layers(level_def: BattleLevel) -> void:
 		clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		clip.position = layer.get("position", Vector2.ZERO)
 		clip.size = Vector2(0.0 if reveal else full_width, texture.get_height())
-		terrain.add_child(clip)
+		parent.add_child(clip)
 		var rect := TextureRect.new()
 		rect.texture = source
 		rect.stretch_mode = TextureRect.STRETCH_KEEP
@@ -290,11 +322,14 @@ func play_sod_reveal() -> void:
 		_sod_tween.tween_property(_sod_reveal_clips[i], "size:x", _sod_reveal_widths[i],
 			_sod_seconds)
 	## 原版同一时刻起卷 / 撒泥 / 响 digger（CutScene.cpp 的 TimeRollSodStart）：
-	## 1-1 单卷、1-2 / 1-4 各两卷，偏移与粒子落点由关卡参数给
+	## 1-1 单卷、1-2 / 1-4 各两卷，偏移与粒子落点由关卡参数给。
+	## 草皮卷也放背景层：1-4 顶上一卷正好从卡槽下沿滚过，挂在世界层会盖住卡片。
+	var roll_parent: Node = _sod_root if _sod_root != null and is_instance_valid(_sod_root) \
+		else terrain
 	for spec: Dictionary in _sod_roll_specs:
 		var offset: Vector2 = spec.get("offset", Vector2.ZERO)
 		var particle: Vector2 = spec.get("particle", SodRollEffect.PARTICLE_ORIGIN)
-		_sod_roll_effects.append(SodRollEffect.spawn(terrain, _sod_seconds, offset, particle))
+		_sod_roll_effects.append(SodRollEffect.spawn(roll_parent, _sod_seconds, offset, particle))
 	await _sod_tween.finished
 	_sod_tween = null
 
@@ -571,6 +606,8 @@ func relayout() -> void:
 			background.size = texture.get_size()
 	_place_layer(terrain)
 	_place_layer(lawn)
+	## 草皮画布跟着棋盘走（它在 BackgroundLayer 里，坐标仍是原版 800x600）
+	_place_layer(_sod_root)
 	## 天气层盖满整个视口（浓雾要罩住两侧的场景，不只棋盘）
 	if effects != null:
 		effects.position = Vector2.ZERO
