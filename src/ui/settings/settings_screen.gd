@@ -3,8 +3,9 @@ extends Control
 ## 设置面板的界面壳（由 autoload `SettingsPanel` 实例化并常驻）
 ##
 ## 样式：半透明黑底 + 白色边框 + 白字 + 圆角矩形（`UiStyle`）；
-## 页签贴在面板**右侧**、由上到下竖排：核心页「画面」「快捷键」「模组」，模组注册的页接在后面
+## 页签贴在面板**右侧**、由上到下竖排：核心页「设置」「快捷键」「模组」，模组注册的页接在后面
 ## （`SettingsPanel.register_page()` → `add_page()`，运行期追加，key 去重）。
+## 面板左上角的标题就是**当前页页签的文字**（换页跟着换），不再固定写「设置」。
 ##
 ## 只做「壳 + 页路由」，内容全在 `SettingsPage` 里拼，组件见 `src/ui/widgets/`：
 ##   SettingsPage / SettingsSection / SettingsRow / SettingsTabButton / KeyBindingRow / ModsBrowser
@@ -38,9 +39,10 @@ var _tab_buttons: Array[SettingsTabButton] = []
 var _binding_rows: Array[KeyBindingRow] = []
 ## 模组页内容（左侧列表 + 右侧详情）；打开面板时刷新一次
 var _mods_browser: ModsBrowser = null
-## 画面页的下拉框与「当前画面」说明（比例改了要跟着刷）
+## 面板左上角标题：显示当前页页签的文字（`_select_page()` 里刷新）
+var _title_label: Label = null
+## 设置页的下拉框（打开面板时对齐当前比例）
 var _display_option: OptionButton = null
-var _display_info: Label = null
 var _active_page := 0
 var _capturing_rows := 0
 
@@ -103,9 +105,10 @@ func _build_body() -> void:
 
 	var header := HBoxContainer.new()
 	column.add_child(header)
-	var title := UiStyle.label("设置", UiStyle.FONT_SIZE_TITLE)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
+	## 标题 = 当前页页签的文字，进 `_select_page()` 时改
+	_title_label = UiStyle.label("", UiStyle.FONT_SIZE_TITLE)
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_title_label)
 	var close_button := UiStyle.make_button("关闭")
 	close_button.pressed.connect(_on_close_pressed)
 	header.add_child(close_button)
@@ -127,39 +130,22 @@ func _build_tabs() -> void:
 
 
 func _build_pages() -> void:
-	_build_display_page(_add_page("画面", &"core.display"))
+	_build_display_page(_add_page("设置", &"core.display"))
 	_build_key_page(_add_page("快捷键", &"core.key_bindings"))
 	_build_mods_page(_add_page("模组", &"core.mods"))
 	_select_page(0)
 
 
-## 画面页：屏幕比例（4:3 ~ 16:9），改动立即生效并落盘
+## 设置页：只有一条「屏幕比例」（4:3 ~ 16:9），改动立即生效并落盘
 ##
+## 不写说明文字、不套分组标题、不放页脚按钮 —— 标题在面板左上角（= 页签文字），页里就一行。
 ## 只转交 `DisplaySettings`，真数据 / 落盘 / 改窗口都在那个 autoload 里。
 func _build_display_page(page: SettingsPage) -> void:
-	page.add_hint(("屏幕比例决定游戏画面（视口）的宽高比。视口高度固定 %d，改比例就是改宽度："
-		+ "4:3 对应原版 800 × 600，16:9 是项目基准的 1066 × 600。\n"
-		+ "窗口化时窗口会跟着改成这个比例（画面铺满、不留黑边）；"
-		+ "全屏或编辑器内嵌运行时窗口尺寸改不动，会补边显示所选比例。"
-		+ "改动立即生效并写入 %s。")
-		% [DisplaySettings.BASE_HEIGHT, DisplaySettings.SAVE_PATH])
-	var section := page.add_section("画面")
-	var row := SettingsRow.new()
-	row.setup("屏幕比例")
+	var row := page.add_row("屏幕比例")
 	_display_option = UiStyle.make_option_button(DisplaySettings.get_options())
 	_display_option.select(DisplaySettings.get_ratio_index())
 	_display_option.item_selected.connect(_on_ratio_selected)
 	row.add_control(_display_option)
-	section.add_content(row)
-
-	_display_info = UiStyle.label("", UiStyle.FONT_SIZE_SMALL, UiStyle.TEXT_MUTED)
-	_display_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	page.add_node(_display_info)
-	_update_display_info()
-
-	var reset := UiStyle.make_button("恢复默认")
-	reset.pressed.connect(_on_display_reset_pressed)
-	page.add_footer_node(reset)
 
 
 ## 模组页：左侧列表 + 右侧详情（`ModsBrowser`），开关只写配置、重启后生效
@@ -267,6 +253,9 @@ func _select_page(index: int) -> void:
 		_pages[i].visible = i == index
 	for i in _tab_buttons.size():
 		_tab_buttons[i].set_active(i == index)
+	## 标题跟着活动页走（文字取自页签，模组注册的页也一样）
+	if _title_label != null and index < _tab_buttons.size():
+		_title_label.text = _tab_buttons[index].text
 
 
 func _select_page_by_key(key: StringName) -> void:
@@ -290,45 +279,19 @@ func _update_layout() -> void:
 	_body.size = panel
 	_tabs.position = Vector2(panel.x - TAB_OVERLAP, 0.0)
 	_tabs.size = Vector2(TAB_WIDTH, panel.y)
-	## 视口尺寸变了，「当前画面」的实际尺寸也要跟着改（全屏 / 编辑器内嵌时会不一致）
-	_update_display_info()
 #endregion
 
 
-#region 画面页
+#region 设置页
 func _on_ratio_selected(index: int) -> void:
 	DisplaySettings.set_ratio_index(index)
-	_update_display_info()
 
 
-func _on_display_reset_pressed() -> void:
-	DisplaySettings.reset_ratio()
-	_sync_display_page()
-
-
-## 下拉框 / 说明文字对齐 `DisplaySettings` 的当前值（打开面板、恢复默认后调）
+## 下拉框对齐 `DisplaySettings` 的当前值（打开面板时调）
 func _sync_display_page() -> void:
 	if _display_option == null:
 		return
 	_display_option.select(DisplaySettings.get_ratio_index())
-	_update_display_info()
-
-
-## 「当前画面：16:9（1066 × 600）」；视口实际尺寸与所选比例不符时（全屏 / 编辑器内嵌）补一句
-func _update_display_info() -> void:
-	if _display_info == null:
-		return
-	var target := DisplaySettings.get_viewport_size()
-	var actual := Vector2i(get_viewport().get_visible_rect().size)
-	## 首帧视口还没算出来，别在这一帧就喊「不一致」
-	if actual.x <= 0 or actual.y <= 0:
-		actual = target
-	var text := "当前画面：%s（%d × %d）" % [DisplaySettings.get_ratio_label(),
-		target.x, target.y]
-	if actual != target:
-		text += "　实际视口 %d × %d（全屏或编辑器内嵌时视口随窗口，比例只在窗口化时生效）" % [
-			actual.x, actual.y]
-	_display_info.text = text
 #endregion
 
 
