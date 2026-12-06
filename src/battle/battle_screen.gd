@@ -340,7 +340,7 @@ func _place_layers() -> void:
 ## （`ClearAdvice` 掉 HOUSE_NAME）也不出。原版对生存 / 挑战模式改显挑战名，
 ## 那些模式还没移植，这里先只做冒险关卡。
 func _create_house_name_notice() -> void:
-	if has_resume_snapshot() or _sun_layer == null:
+	if has_resume_snapshot() or _ui_layer == null:
 		return
 	if _level_def == null or _level_def.adventure_level <= 0:
 		return
@@ -351,8 +351,9 @@ func _create_house_name_notice() -> void:
 		if instance != null:
 			instance.free()
 		return
-	## 挂阳光层（世界层、坐标 = 原版 800x600 棋盘坐标）：镜头右移看僵尸时字跟着草坪走
-	_sun_layer.add_child(notice)
+	## 挂 `UILayer`（屏幕坐标）：原版 `aRect.x = -mBoard->mX` 正好抵掉棋盘平移，
+	## 字钉在屏幕上，镜头右移看僵尸时不跟草坪跑（层级见 `HouseNameNotice.Z_INDEX`）
+	_ui_layer.add_child(notice)
 	notice.show_house_name(_house_name_text())
 
 
