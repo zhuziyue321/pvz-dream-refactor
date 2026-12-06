@@ -168,7 +168,10 @@ func play_open() -> void:
 ## `mMenuButton->Draw(&aBoardFrameG)`、`SEED_IN_BANK` 的卡 `aPosX -= mX - mWideScreenOffsetX`），
 ## 所以它们停在原位、不跟着面板下滑 —— 跟着滑会与 HUD 上同样的木牌 / 卡槽位重叠成两份。
 ## 这里用同一条曲线反向补间这两个子层，等于把它们钉在棋盘坐标上。
-func play_close() -> void:
+##
+## 返回 `Tween.finished` 而不是自己 await：原版这一段与镜头左移同拍（4500 tick）起、
+## 并行播，宿主需要「起滑出」但不必等它，所以调用点可以只存信号、稍后再 await。
+func play_close() -> Signal:
 	_confirmed = true
 	_start_button.disabled = true
 	_start_glow.hide()
@@ -184,7 +187,7 @@ func play_close() -> void:
 	tween.tween_property(_bank_layer, "position:y",
 		_bank_layer.position.y - SLIDE_OFFSET, SLIDE_TIME)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	await tween.finished
+	return tween.finished
 
 
 #region 建界面

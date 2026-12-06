@@ -41,6 +41,10 @@ const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
 const ALMANAC_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
 ## 选卡界面场景（原版 `SeedChooserScreen`，流程走到 `choose_card()` 时叠在 Overlay 上）
 const CHOOSER_SCENE := "res://src/battle/card/seed_chooser_screen.tscn"
+## 选卡确认 → 面板滑出 / 镜头左移开始之间的静止段（原版 `CutScene::EndSeedChooser()` 把过场时间
+## 设到 `TimeSeedChoserSlideOnEnd + 10` = 4260 tick，而滑出（`TimeSeedChoserSlideOffStart` = 4500）
+## 与左移（`TimePanLeftStart` = 4500）都要等到 4500 才起，差 240 tick = 0.24 秒）
+const CHOOSER_CLOSE_DELAY := 0.24
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 出错时停留多久再回主菜单（让玩家看到原因）
@@ -591,8 +595,8 @@ func _clear_zombie_preview() -> void:
 ## 选卡：弹原版 `SeedChooserScreen`，等玩家把卡槽填满后确认（`Let's Rock!`）
 ##
 ## 选完把卡组重填进 `SeedBank`（冷却从这里重新起算，与原版 `CloseSeedChooser()` 同口径），
-## 再对齐 Dream `choose_card_finish()`：镜头移回草坪、收掉预览僵尸，这样下一拍的开战演出
-## 不会还在右侧马路上。
+## 再对齐原版 `CutScene` 的收尾节奏：确认后画面再停 0.24 秒，然后**面板滑出与镜头左移并行**
+## （都是 `TimeSeedChoserSlideOffStart` = 4500 tick 起）—— 面板 0.25 秒滑完，镜头 1.5 秒停稳。
 func begin_choose_card() -> void:
 	if _leaving:
 		return
@@ -604,8 +608,6 @@ func begin_choose_card() -> void:
 		return
 	if chosen.is_empty():
 		Log.warn("战斗场景：选卡没有结果，沿用按解锁进度自动填好的卡组")
-		if _hud != null:
-			_hud.set_chooser_mode(false)
 	else:
 		_apply_chosen_cards(chosen)
 	var card_ids: Array[StringName] = []
@@ -616,14 +618,28 @@ func begin_choose_card() -> void:
 		"count": card_ids.size(),
 		"card_ids": card_ids,
 	})
-	## 保留一帧的事件边界，避免后续演出与展示僵尸挤在同一帧
-	await get_tree().process_frame
+	if _chooser != null:
+		## 原版 `EndSeedChooser()` 只把过场时间设到 4260 tick，滑出要等 4500 —— 中间静止
+		await get_tree().create_timer(CHOOSER_CLOSE_DELAY, false).timeout
+		if _leaving:
+			return
+	else:
+		## 没弹面板（没有可选卡）：只保留一帧的事件边界，别让后续演出挤在同一帧
+		await get_tree().process_frame
+		if _leaving:
+			return
+	var closing := _close_seed_chooser()
+	await play_camera_back()
 	if _leaving:
 		return
-	await play_camera_back()
+	await closing
+	_free_chooser()
 
 
 ## 弹选卡界面并等确认；返回按卡槽顺序排好的卡（空数组 = 没选出东西 / 界面起不来）
+##
+## 确认之后**不销毁面板**：滑出要等 0.24 秒才起、而且与镜头左移并行，
+## 收尾统一交给 `begin_choose_card()` 的 `_close_seed_chooser()` / `_free_chooser()`。
 func _run_seed_chooser() -> Array:
 	if _level_def == null:
 		return []
@@ -658,14 +674,26 @@ func _run_seed_chooser() -> Array:
 	if _leaving:
 		return []
 	var chosen: Array = await _chooser.confirmed
+	return chosen
+
+
+## 起选卡面板滑出，立刻返回「滑完」的信号（面板不在时给一个立刻完成的计时器信号）
+##
+## 原版滑出与镜头左移同拍起、并行播，所以这里不能自己 await 完再让宿主起左移。
+func _close_seed_chooser() -> Signal:
 	if _chooser != null and is_instance_valid(_chooser):
-		await _chooser.play_close()
+		return _chooser.play_close()
+	return get_tree().create_timer(0.0, false).timeout
+
+
+## 收掉选卡界面：卡片 / 铲子还给 HUD，Overlay 放开点击（面板滑完才调）
+func _free_chooser() -> void:
+	if _chooser != null and is_instance_valid(_chooser):
 		_chooser.queue_free()
-		_chooser = null
+	_chooser = null
 	if _hud != null:
 		_hud.set_chooser_mode(false)
 	_set_modal(false)
-	return chosen
 
 
 ## 把玩家选出的卡组写回 `SeedBank` 并重建 HUD 卡槽栏

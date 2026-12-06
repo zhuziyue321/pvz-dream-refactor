@@ -61,7 +61,11 @@ var first_wave_delay: float = DEFAULT_FIRST_WAVE_DELAY
 var is_mini_boss: bool = false
 ## 最终 boss 关（原版 5-10，僵王战）
 var is_final_boss: bool = false
-## 本关通关掉落的战利品 id（原版戴夫礼物；当前没有掉落系统，留空）
+## 本关通关掉落的战利品 id（`loot` 表：`sunflower_seed_packet` / `shovel` / `trophy` …，
+## 见 `LootRegistry`）
+##
+## 空串 = 掉默认奖杯；重玩已通关的关也一律掉奖杯（原版 `mIsReplay` 分支，
+## 判定在 `battle_screen.gain_level_loot()`）。
 var complete_loot: String = ""
 ## 能不能选卡（原版传送带 / 预选卡填满的关卡不能选；`false` 时 `run_flow()` 整步跳过选卡）
 var can_choose_cards: bool = true
@@ -234,20 +238,8 @@ func get_sod_rolls() -> Array[Dictionary]:
 ##       await wait_seconds(3.0)        ## 一关独有的演出
 ##       await start_battle()
 ##       await gain(level_complete_loot)
-##
-## 有续玩快照时跳过前置演出，直接从战斗段继续（续玩存的是波次状态，不是流程位置）。
 func run_flow(host: Node) -> void:
 	_host = host
-	if _has_resume_snapshot():
-		## 续玩的这一局推车已经待命过，直接落位，不再重播入场
-		await init_lawn_mover(true)
-		if _is_cancelled():
-			return
-		await start_battle()
-		if _is_cancelled():
-			return
-		await gain(complete_loot)
-		return
 	await show_zombie()
 	if _is_cancelled():
 		return
@@ -274,10 +266,15 @@ func run_flow(host: Node) -> void:
 	await gain(complete_loot)
 
 
-## 展示僵尸（原版开场预览：摆出怪表 + 镜头右移 2 秒）
+## 展示僵尸（原版开场预览：摆出怪表 + 停 1.5 秒 + 镜头右移 2 秒 + 停一下再看下一步）
+##
+## 右移到位后的停留按原版过场时间轴分两档：选卡关到选卡面板滑入（`TimePanRightEnd` 3500 →
+## `TimeSeedChoserSlideOnStart` 4000 = 0.5 秒）；不选卡的关直接等到左移开始（`TimePanLeftStart`
+## 4500 = 1.0 秒）。
 func show_zombie(zombie_ids: Array[StringName] = []) -> void:
 	var event := BattleEventShowZombie.new()
 	event.zombie_ids = zombie_ids
+	event.hold_seconds = 0.5 if can_choose_cards else 1.0
 	await _run_event(event, "展示僵尸")
 
 
@@ -291,7 +288,7 @@ func start_battle() -> void:
 	await _run_event(BattleEventStartBattle.new(), "开战")
 
 
-## 结算：本关通关掉落 + 收尾（没有掉落系统时 `loot` 只记日志）
+## 结算：先掉本关战利品、等玩家点开，再收尾（见 `BattleEventGain` / `模块/战利品.md`）
 func gain(loot: String = "") -> void:
 	var event := BattleEventGain.new()
 	event.loot = loot
@@ -312,19 +309,13 @@ func camera_back() -> void:
 
 
 ## 铺草皮（原版首周目 1-1：镜头归位后才起卷，2 秒铺完）
-## [param instant] 为 true 时直接铺满（续玩快照用）
-func roll_sod(instant: bool = false) -> void:
-	var event := BattleEventRollSod.new()
-	event.instant = instant
-	await _run_event(event, "铺草皮")
+func roll_sod() -> void:
+	await _run_event(BattleEventRollSod.new(), "铺草皮")
 
 
 ## 让小推车从屏幕外滚进来（不等到位，流程继续往下走）
-## [param instant] 为 true 时直接落位（续玩快照用）
-func init_lawn_mover(instant: bool = false) -> void:
-	var event := BattleEventInitLawnMover.new()
-	event.instant = instant
-	await _run_event(event, "初始化小推车")
+func init_lawn_mover() -> void:
+	await _run_event(BattleEventInitLawnMover.new(), "初始化小推车")
 
 
 ## 放开玩家操作（能种 / 收阳光，但还没开战）

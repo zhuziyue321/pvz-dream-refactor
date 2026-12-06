@@ -18,7 +18,11 @@ extends Camera2D
 ## HUD / Overlay / 手持物在独立 CanvasLayer（不跟随相机；跟手预览本来就是屏幕坐标的
 ## `CursorObject`，见 `HandSystem`），地图 / 阳光留在默认画布跟着走。
 
+## 右移看僵尸的时长（原版 `TimePanRightStart` 1500 → `TimePanRightEnd` 3500 = 2000 tick）
 const MOVE_SECONDS := 2.0
+## 归位左移的时长（原版 `TimePanLeftStart` 4500 → `TimePanLeftEnd` 6000 = 1500 tick）：
+## 原版回程比去程快，别把两段并成一个时长
+const BACK_SECONDS := 1.5
 ## 底图宽（原版 1400x600 宽屏图，与 `BattleMap.BACKGROUND_OFFSET_X` 配套）
 const BACKGROUND_WIDTH := 1400.0
 
@@ -61,9 +65,9 @@ func move_look_zombie() -> void:
 	await move_to(get_look_zombie_position())
 
 
-## 归位：已在原点就直接返回，1-1 的 CameraBack 事件不会白等一轮
+## 归位：已在原点就直接返回，1-1 的 CameraBack 事件不会白等一轮；不在就 1.5 秒滑回去
 func move_back_ori() -> void:
-	await move_to(get_home_position())
+	await move_to(get_home_position(), BACK_SECONDS)
 
 
 func move_to(target: Vector2, duration: float = MOVE_SECONDS) -> void:
