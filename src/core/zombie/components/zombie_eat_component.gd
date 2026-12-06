@@ -13,7 +13,8 @@ extends Node
 ## 攻击框只有 20 宽，等价于「攻击框整块落在植物水平范围内」。
 ##
 ## 冰冻已接：`Zombie.get_chill_speed_factor()` 把两口间隔拉长一倍。
-## 未接：坚果的软啃音效、魅惑僵尸啃同类。
+## 咬合演出（音效 / 坚果碎屑 / 被啃闪白）照原版跟着**啃食动画**走，见 `ZombieChewEffect`。
+## 未接：魅惑僵尸啃同类（`mMindControlled` 的软啃分支）。
 
 ## 原版逻辑帧率（100 tick/s）
 const TICKS_PER_SECOND := 100.0
@@ -30,12 +31,21 @@ const MIN_OVERLAP := 20.0
 ## 一帧最多补结算几口：卡顿（delta 变大）时不至于一口气咬穿整株
 const MAX_BITES_PER_FRAME := 4
 
+## 原版 `Zombie::Animate()` 的咬合时间点：啃食动画（`Zombie_eat`）一圈里
+## `ShouldTriggerTimedEvent(0.14f / 0.68f)` 各触发一次 `AnimateChewSound()` + `AnimateChewEffect()`。
+## 伤害仍每 4 tick 结一次 —— 音效 / 碎屑跟动画相位走，别挂到 `_bite()` 上。
+const CHEW_EVENT_PHASES: Array[float] = [0.14, 0.68]
+## 相位一次跨过半圈 = 重播 / 卡顿，这一圈不补音（免得连响好几声）
+const CHEW_PHASE_MAX_STEP := 0.5
+
 ## 当前正在啃的植物（可能已被吃掉，下一次判定会刷掉）
 var target: Plant = null
 
 var _zombie: Zombie = null
 ## 距离下一次判定还差多少秒
 var _countdown := 0.0
+## 上一帧在啃食动画里的归一化进度（< 0 = 还没接到这一圈）
+var _last_chew_phase := -1.0
 
 
 ## 绑定宿主。首帧就会判定一次（原版 `mZombieAge % 4 == 0` 在 age 0 即成立）
@@ -52,10 +62,12 @@ func _process(delta: float) -> void:
 	## 差异记在 `docs/模块/僵尸.md` §6。
 	if not _zombie.has_head():
 		_zombie.stop_eating()
+		_reset_chew_phase()
 		return
 	## 撑杆跳起跳前不啃植物：那一整段由 `ZombieVaultComponent` 接管
 	if _zombie.definition != null and _zombie.definition.is_pole_vaulter() \
 			and not _zombie.has_vaulted():
+		_reset_chew_phase()
 		return
 	## 冰冻：两口之间拉长一倍（原版 `mChilledCounter` 让啃食节拍变慢）
 	var interval := EAT_INTERVAL / _zombie.get_chill_speed_factor()
@@ -65,6 +77,8 @@ func _process(delta: float) -> void:
 		_countdown -= interval
 		bites += 1
 		_bite()
+	## 咬合演出跟动画相位走（伤害与音效是两套时钟，见 `ZombieChewEffect`）
+	_advance_chew_events()
 
 
 #region 内部
@@ -77,8 +91,50 @@ func _bite() -> void:
 	_zombie.start_eating()
 	target.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
 	if not target.is_alive():
-		## 这一口咬死了：清掉引用，下一次判定（≤ 4 tick 后）自动恢复走路
+		## 这一口咬死了：原版 `EatPlant()` 会 `PlaySample(SOUND_GULP)`，之后再切回走路
+		ZombieChewEffect.gulp()
 		target = null
+
+
+## 啃食动画里的两个咬合点：跨过 0.14 / 0.68 就响一声（原版 `ShouldTriggerTimedEvent`）
+##
+## 相位取「当前啃食动画的播放位置 / 动画长度」：冰冻改的是播放倍率，行进速度变了、
+## 时间点不变，所以这里不用再乘冰冻系数。
+func _advance_chew_events() -> void:
+	if not _zombie.is_eating():
+		_reset_chew_phase()
+		return
+	var animator := _zombie.animator
+	if animator == null:
+		return
+	var anim_name := animator.get_current_animation()
+	if anim_name == &"":
+		return
+	var length := animator.get_animation_length(anim_name)
+	var playback := animator.get_playback_position(anim_name)
+	if length <= 0.0 or playback < 0.0:
+		return
+	var phase := fmod(playback, length) / length
+	var previous := _last_chew_phase
+	_last_chew_phase = phase
+	if previous < 0.0:
+		return
+	var advance := phase - previous
+	if advance < 0.0:
+		advance += 1.0
+	if advance <= 0.0 or advance > CHEW_PHASE_MAX_STEP:
+		return
+	for threshold: float in CHEW_EVENT_PHASES:
+		var distance := threshold - previous
+		if distance < 0.0:
+			distance += 1.0
+		if distance < advance:
+			ZombieChewEffect.play(_zombie, _find_prey())
+
+
+## 换动作 / 停啃：下一圈从头记相位
+func _reset_chew_phase() -> void:
+	_last_chew_phase = -1.0
 
 
 ## 找同行、与攻击框重叠 ≥ 20 的植物（原版 `FindPlantTarget(ATTACKTYPE_CHEW)`）

@@ -9,11 +9,16 @@ extends PlantBehaviorComponent
 ##   SWALLOWING：`swallow` 播完回 `idle`，重新 READY。
 ##
 ## 原版的额外射程（目标正在啃植物时攻击框左扩 60）也保留：同行僵尸在啃东西时能被咬到。
-## 没接的细节：头盔 / 护盾 / 长杆 / 报纸的「先掉再吞」、巨人 / 冰车只咬 40 点、被吞僵尸的
-## 掉头演出 —— 这些要等护甲与特殊种落地，见 `docs/模块/植物.md`。
+## 咬合那一下照原版播 `FOLEY_BIGCHOMP`（咬空的也响）；被咬的如果是巨人 / 冰车那一类，
+## 原版只扣 40 点、另播 `FOLEY_SPLAT`、不吞 —— 这些类型还没落地，等它们的场景接上再补。
+## 没接的细节：头盔 / 护盾 / 长杆 / 报纸的「先掉再吞」、被吞僵尸的掉头演出，
+## 见 `docs/模块/植物.md`。
 
 ## 咬下去前的前摇（原版 `mStateCountdown = 70`）
 const BITE_TICKS := 70
+## 原版 `UpdateChomper()` 咬合时的 `FOLEY_BIGCHOMP`（`TodFoley.cpp` 记的 -2 dB）
+const BITE_FOLEY := "res://pak/sounds/bigchomp.ogg"
+const BITE_FOLEY_VOLUME_DB := -2.0
 ## 消化时间（原版 `mStateCountdown = 4000`）
 const CHEW_TICKS := 4000
 ## 原版各段动画帧率
@@ -66,12 +71,20 @@ func _process(delta: float) -> void:
 #region 内部
 ## 一口吞：目标还在就处决，然后切消化
 func _do_bite() -> void:
+	## 原版先 `PlayFoley(FOLEY_BIGCHOMP)`，再判目标 —— 咬空也响这一声
+	_play_sound(BITE_FOLEY, BITE_FOLEY_VOLUME_DB)
 	if _target != null and is_instance_valid(_target) and _target.is_alive():
 		_target.die()
 	_target = null
 	_state = State.DIGESTING
 	_countdown = ticks_to_seconds(CHEW_TICKS)
 	play_action(&"chew", true, CHEW_ANIM_FPS / REANIM_FPS)
+
+
+func _play_sound(path: String, volume_db: float = 0.0) -> void:
+	var stream := AssetRegistry.get_audio(path)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream, volume_db)
 
 
 ## `swallow` 播完回待机

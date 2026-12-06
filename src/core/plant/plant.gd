@@ -20,10 +20,24 @@ extends Entity
 ## 组件别再各存一份 `PLANT_RECT_SIZE`。
 const COLLISION_SIZE := Vector2(80.0, 80.0)
 
+## 原版逻辑帧率（100 tick/s）：闪白计数是 tick 口径
+const TICKS_PER_SECOND := 100.0
+## 被啃闪白的峰值与衰减（原版 `Zombie::AnimateChewEffect()` 每口顶到 25 tick，每 tick 掉 1）
+const EATEN_FLASH_TICKS := 25.0
+## 亮度 = 计数 × 3（原版 `ClampInt(mEatenFlashCountdown * 3, 0, 255)`）
+const EATEN_FLASH_GRAYNESS_PER_TICK := 3.0
+## additive 灰度的满值口径（原版 255）
+const FLASH_FULL_GRAYNESS := 255.0
+
 ## 本株在注册表里的定义（`setup()` 成功后才有）
 var definition: PlantDef = null
 ## 行为组件（射击 / 产阳光 / 爆炸 / 吞食；没有行为的植物为 null）
 var behavior: PlantBehaviorComponent = null
+
+## 外部给的闪白强度（0~1；产阳光的「憋亮」走这里）
+var _flash_amount := 0.0
+## 被啃闪白剩余 tick（原版 `mEatenFlashCountdown`）
+var _eaten_flash_ticks := 0.0
 
 
 ## 装配：`PlantDef` → 身份 / 血量（`PlantDef.health`，原版 `mPlantHealth`）+ 动画 + 行为组件
@@ -140,10 +154,36 @@ func play_blink() -> bool:
 
 ## 白闪（0 = 原样，1 = 最亮）：原版 `mEatenFlashCountdown` 折算的 additive 提亮
 ##
-## 产阳光植物「冒阳光前憋亮」就靠它（见 `PlantSunComponent`）；以后被啃的闪红 / 高亮也走这个口。
+## 产阳光植物「冒阳光前憋亮」就靠它（见 `PlantSunComponent`），被啃的白闪走
+## `flash_eaten()`；两条来源取**大值**（原版 `Plant::Draw()` 里是 else-if 互斥的同一份计数）。
 func set_flash(amount: float) -> void:
-	if animator != null:
-		animator.set_flash(amount)
+	_flash_amount = clampf(amount, 0.0, 1.0)
+	_apply_flash()
+
+
+## 被僵尸咬一口：整株 additive 闪一下白（原版 `Zombie::AnimateChewEffect()` 末尾
+## `aPlant->mEatenFlashCountdown = max(..., 25)`），由 `ZombieChewEffect` 每口调一次
+func flash_eaten() -> void:
+	if _eaten_flash_ticks >= EATEN_FLASH_TICKS:
+		return
+	_eaten_flash_ticks = EATEN_FLASH_TICKS
+	_apply_flash()
+
+
+func _process(delta: float) -> void:
+	if _eaten_flash_ticks <= 0.0:
+		return
+	_eaten_flash_ticks = maxf(_eaten_flash_ticks - delta * TICKS_PER_SECOND, 0.0)
+	_apply_flash()
+
+
+## 实际写进动画层：产阳光的白闪与被啃的白闪取较大值
+func _apply_flash() -> void:
+	if animator == null:
+		return
+	var eaten := clampf(_eaten_flash_ticks * EATEN_FLASH_GRAYNESS_PER_TICK / FLASH_FULL_GRAYNESS,
+			0.0, 1.0)
+	animator.set_flash(maxf(_flash_amount, eaten))
 #endregion
 
 

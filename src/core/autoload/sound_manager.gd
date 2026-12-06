@@ -13,6 +13,11 @@ const POOL_SIZE := 8
 const SAVE_PATH := "user://settings.cfg"
 const SECTION := "audio"
 
+## 原版 `TodFoley::PlayFoleyPitch()` 的 `SoundSystemHasFoleyPlayedTooRecently()`：
+## 同一个 FoleyType 在 10 cs（0.1 秒）内不重复播放（非循环音效不许叠）。
+## 几十只僵尸同时啃植物时，靠它把 chomp 压成「密但不糊」的一层。
+const FOLEY_MIN_INTERVAL := 0.1
+
 ## 音乐音量（0~1 线性）
 var music_volume := 0.65
 ## 音效音量（0~1 线性；1 = 不衰减）
@@ -20,6 +25,8 @@ var sfx_volume := 1.0
 
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
+## 限流键 → 上次播放的毫秒时间（`play_foley()` 用；见 `FOLEY_MIN_INTERVAL`）
+var _foley_last_played: Dictionary = {}
 
 
 func _ready() -> void:
@@ -43,6 +50,22 @@ func play_sfx_with_pool(stream: AudioStream, volume_db: float = 0.0) -> void:
 	player.volume_db = volume_db + _volume_db(sfx_volume)
 	player.play()
 	_emit_sound_played(player, stream)
+
+
+## 播一条「同族音效 0.1 秒内不叠加」的音效（原版 `TodFoley::PlayFoleyPitch()`）
+##
+## [param gate_key] 限流键：一个 FoleyType 的多个样本要传同一个 key
+## （`chomp.ogg` / `chomp2.ogg` 都是 `FOLEY_CHOMP`，见 `ZombieChewEffect`）；空 = 按音源路径。
+func play_foley(stream: AudioStream, volume_db: float = 0.0,
+		gate_key: StringName = &"") -> void:
+	if stream == null:
+		return
+	var key := gate_key if gate_key != &"" else StringName(stream.resource_path)
+	var now := Time.get_ticks_msec()
+	if now - int(_foley_last_played.get(key, -1000000)) < int(FOLEY_MIN_INTERVAL * 1000.0):
+		return
+	_foley_last_played[key] = now
+	play_sfx_with_pool(stream, volume_db)
 
 
 ## 循环播一段音效（原版 `PlayFoley()` 里带循环标记的那些），返回播放器句柄，
