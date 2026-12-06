@@ -62,7 +62,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:wall_nut",
-		"name": "坚果墙",
+		"name": "坚果",
 		"desc": "挡住僵尸，保护它背后的植物",
 		"sun": 50,
 		"refresh": 30.0,
@@ -76,7 +76,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:potato_mine",
-		"name": "土豆雷",
+		"name": "土豆地雷",
 		"desc": "炸飞碰到它的敌人，但安放后需要一定时间启动",
 		"sun": 25,
 		"refresh": 30.0,
@@ -121,7 +121,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:repeater",
-		"name": "双发射手",
+		"name": "双重射手",
 		"desc": "一次发射两颗豌豆",
 		"sun": 200,
 		"refresh": 7.5,
@@ -175,7 +175,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:grave_buster",
-		"name": "墓碑吞噬者",
+		"name": "咬咬碑",
 		"desc": "把它种植在墓碑上，它就能咬掉墓碑",
 		"sun": 75,
 		"refresh": 7.5,
@@ -188,7 +188,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:hypno_shroom",
-		"name": "魅惑菇",
+		"name": "迷糊菇",
 		"desc": "让一只僵尸为你作战",
 		"sun": 75,
 		"refresh": 30.0,
@@ -214,7 +214,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:ice_shroom",
-		"name": "寒冰菇",
+		"name": "冰川菇",
 		"desc": "暂时使画面中的全部僵尸都无法动弹",
 		"sun": 75,
 		"refresh": 50.0,
@@ -227,7 +227,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:doom_shroom",
-		"name": "毁灭菇",
+		"name": "末日菇",
 		"desc": "造成大范围毁灭效果，但会在原地留下无法进行种植的弹坑",
 		"sun": 125,
 		"refresh": 50.0,
@@ -240,7 +240,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:lily_pad",
-		"name": "睡莲",
+		"name": "莲叶",
 		"desc": "可以将非水生植物种植在莲叶上",
 		"sun": 25,
 		"refresh": 7.5,
@@ -266,7 +266,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:threepeater",
-		"name": "三线射手",
+		"name": "三重射手",
 		"desc": "一次射出三行豌豆",
 		"sun": 325,
 		"refresh": 7.5,
@@ -345,7 +345,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:sea_shroom",
-		"name": "海蘑菇",
+		"name": "水兵菇",
 		"desc": "发射短程孢子的水生蘑菇",
 		"sun": 0,
 		"refresh": 30.0,
@@ -397,7 +397,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:split_pea",
-		"name": "裂荚射手",
+		"name": "双向射手",
 		"desc": "同时向前后发射豌豆",
 		"sun": 125,
 		"refresh": 7.5,
@@ -410,7 +410,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:starfruit",
-		"name": "杨桃",
+		"name": "星星果",
 		"desc": "向五个方向发射小星星",
 		"sun": 125,
 		"refresh": 7.5,
@@ -516,7 +516,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:umbrella_leaf",
-		"name": "叶子保护伞",
+		"name": "萝卜伞",
 		"desc": "保护周围的植物，让蹦蹦僵尸和投石车僵尸无法伤害它们",
 		"sun": 100,
 		"refresh": 7.5,
@@ -568,7 +568,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:twin_sunflower",
-		"name": "双子向日葵",
+		"name": "双胞向日葵",
 		"desc": "为你提供两倍于普通向日葵的阳光",
 		"sun": 150,
 		"refresh": 50.0,
@@ -581,7 +581,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:gloom_shroom",
-		"name": "忧郁菇",
+		"name": "多嘴小蘑菇",
 		"desc": "向周围喷射大量浓烟",
 		"sun": 150,
 		"refresh": 50.0,
@@ -594,7 +594,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:cattail",
-		"name": "香蒲",
+		"name": "猫尾草",
 		"desc": "攻击所有方向上的僵尸和气球僵尸",
 		"sun": 225,
 		"refresh": 50.0,
@@ -620,7 +620,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:gold_magnet",
-		"name": "吸金磁",
+		"name": "吸金菇",
 		"desc": "收集硬币和钻石",
 		"sun": 50,
 		"refresh": 50.0,
@@ -633,7 +633,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:spike_rock",
-		"name": "地刺王",
+		"name": "钢地刺",
 		"desc": "能扎破多个轮胎，并刺伤踏在上面的僵尸",
 		"sun": 125,
 		"refresh": 50.0,
@@ -660,7 +660,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:imitater",
-		"name": "模仿者",
+		"name": "变身茄子",
 		"desc": "让你可以同时带上两份相同的植物",
 		"sun": 0,
 		"refresh": 7.5,
@@ -673,7 +673,7 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:sprout",
-		"name": "发芽",
+		"name": "幼苗",
 		"desc": "花园里的新芽，浇水施肥就会长大开花。",
 		"sun": 0,
 		"refresh": 30.0,
