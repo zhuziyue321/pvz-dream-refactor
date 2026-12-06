@@ -8,6 +8,10 @@ extends Control
 ## 提示条照原版 `MessageWidget::Draw()` 的 TUTORIAL_LEVEL1 档（1-1 用的就是这一档）：
 ## 通栏纯黑条钉在 `y = 400`、高 110（黑 alpha 128），文字 (253, 245, 173) 28 号、
 ## 在条内垂直居中再上移 4px（原版 `aTextOffsetY = -4`）；几何全在 tscn 里，本类不摆位。
+##
+## 另有一档底部小提示条（原版 `MESSAGE_STYLE_HINT_FAST`，2-1 第一次捡到钱时用）：
+## 同色同字号，条贴在 `y = 527`、高 55，`mDuration = 500` tick → 5 秒后自己收起
+## （[method show_fast_hint]）。两档各占一个 Panel，互不影响。
 ## 文字按原版 `AnimateCurve(75, 0, counter % 75, 192, 255, BOUNCE_SLOW_MIDDLE)` 呼吸。
 ## 文字外观：原版这一档也用 `FONT_HOUSEOFTERROR28`，黑描边与右下阴影是烤在位图字模里的
 ## （`pak/data/HouseofTerror28.png` 实测：黑边 上/左 3px、下 6px、右 5px）。`方正少儿_GBK`
@@ -44,6 +48,8 @@ enum Mode { NONE, CARD, SUN, SHOVEL }
 const PULSE_SECONDS := 0.75
 const ALPHA_MIN := 192.0
 const ALPHA_MAX := 255.0
+## 底部小提示条停多久（原版 `MessageWidget::SetLabel()`：HINT_FAST 的 `mDuration = 500` tick）
+const FAST_HINT_SECONDS := 5.0
 ## `SeedPacketPick.xml` 的发射器偏移（系统原点 = 种子包左上角）
 const CARD_ARROW_OFFSET := Vector2(25.0, 80.0)
 ## `Arrow` 发射器的粒子色（`ParticleRed 1` / `ParticleGreen .9` / `ParticleBlue .4`）
@@ -56,10 +62,14 @@ const SUN_ARROW_LIFT := 46.0
 
 @onready var _panel: PanelContainer = $HintPanel
 @onready var _label: Label = $HintPanel/HintLabel
+@onready var _fast_panel: PanelContainer = $FastHintPanel
+@onready var _fast_label: Label = $FastHintPanel/FastHintLabel
 @onready var _arrow: Control = $Arrow
 @onready var _tip: Sprite2D = $Arrow/Tip
 
 var _pulse: Tween = null
+## 底部小提示条的倒计时（`mDuration = 500` tick，到点自己收起）
+var _fast_tween: Tween = null
 ## 当前指向（NONE = 收起）
 var _mode: Mode = Mode.NONE
 ## 目标锚点（父节点局部坐标）：卡 = 种子包左上角，阳光 = 阳光中心
@@ -71,6 +81,7 @@ var _bob_elapsed := 0.0
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.hide()
+	_fast_panel.hide()
 	_arrow.hide()
 	_tip.modulate = ARROW_TINT
 	set_process(false)
@@ -78,6 +89,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_stop_pulse()
+	if _fast_tween != null and _fast_tween.is_valid():
+		_fast_tween.kill()
+	_fast_tween = null
 
 
 func _process(delta: float) -> void:
@@ -99,13 +113,52 @@ func show_advice(text: String) -> void:
 
 func hide_advice() -> void:
 	_panel.hide()
-	_stop_pulse()
+	_stop_pulse_if_idle()
+
+
+## 底部小提示条（原版 `MESSAGE_STYLE_HINT_FAST`）：显示一句；[param seconds] 到点自己收起
+## （原版 `mDuration = 500` tick）
+##
+## 用在「第一次捡到钱」这种战斗中临时插入的一句话：它不参与关卡流程，弹完就散，
+## 所以不占 `HintPanel` 那条通栏（那条由 1-1 的流程事件独占）。
+func show_fast_hint(text: String, seconds: float = FAST_HINT_SECONDS) -> void:
+	if text.is_empty():
+		hide_fast_hint()
+		return
+	if _fast_tween != null and _fast_tween.is_valid():
+		_fast_tween.kill()
+	_fast_label.text = text
+	_fast_panel.show()
+	_start_pulse()
+	advice_changed.emit(text)
+	_fast_tween = create_tween()
+	_fast_tween.tween_interval(maxf(seconds, 0.01))
+	_fast_tween.tween_callback(hide_fast_hint)
+
+
+func hide_fast_hint() -> void:
+	if _fast_tween != null and _fast_tween.is_valid():
+		_fast_tween.kill()
+	_fast_tween = null
+	_fast_panel.hide()
+	_stop_pulse_if_idle()
+
+
+## 底部小提示条现在开着没有（探针 / 调试用）
+func is_fast_hint_visible() -> bool:
+	return _fast_panel.visible
 
 
 func _start_pulse() -> void:
 	_stop_pulse()
 	_pulse = create_tween().set_loops()
 	_pulse.tween_method(_apply_pulse, 0.0, 1.0, PULSE_SECONDS)
+
+
+func _stop_pulse_if_idle() -> void:
+	if _panel.visible or _fast_panel.visible:
+		return
+	_stop_pulse()
 
 
 func _stop_pulse() -> void:
@@ -116,11 +169,13 @@ func _stop_pulse() -> void:
 
 
 func _apply_pulse(t: float) -> void:
-	if not is_instance_valid(_label):
+	if not is_instance_valid(_label) or not is_instance_valid(_fast_label):
 		return
 	var bounce := 1.0 - absf(2.0 * t - 1.0)
 	var warped := 2.0 * bounce - bounce * bounce
-	_label.modulate.a = lerpf(ALPHA_MIN, ALPHA_MAX, warped) / 255.0
+	var alpha := lerpf(ALPHA_MIN, ALPHA_MAX, warped) / 255.0
+	_label.modulate.a = alpha
+	_fast_label.modulate.a = alpha
 #endregion
 
 

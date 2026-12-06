@@ -159,6 +159,10 @@ const ZOMBIE_COIN_SILVER_CHANCE := 2500
 const ZOMBIE_COIN_FIRST_LEVEL := 11
 const ZOMBIE_COIN_FIRST_WAVE := 5
 const ZOMBIE_COIN_FIRST_HIT := 1000
+## 2-1 第一次捡到金 / 银币时的底部小提示（原版 `Coin::Collect()` 里的
+## `DisplayAdvice(_S("[ADVICE_CLICKED_ON_COIN]"), MESSAGE_STYLE_HINT_FAST)`；
+## 中文取自 `../Dream/data/strings/lawn_strings.txt`）
+const COIN_ADVICE_TEXT := "存钱来买更酷的道具吧！"
 ## 钱从僵尸胸前偏左冒出来（原版 `AddCoin(aCenterX - 40, aCenterY, ...)`）
 const ZOMBIE_COIN_OFFSET := Vector2(-40.0, 0.0)
 ## 掉在草坪上时落点高度的上下限（原版 `mGroundY` 钳在 80~521）
@@ -249,6 +253,8 @@ var _level_coins := 0
 var _coins_in_flight := 0
 ## 本关已经掉过僵尸钱（原版 `mDroppedFirstCoin`：2-1 那枚「必掉」只给一次）
 var _first_coin_dropped := false
+## 本关已经弹过「存钱来买更酷的道具吧！」（原版 `mHelpDisplayed[ADVICE_CLICKED_ON_COIN]`，一局一次）
+var _coin_advice_shown := false
 ## 最后一只僵尸倒下的位置（棋盘坐标；战利品就掉在那里，原版掉最后一只僵尸处）
 var _last_zombie_death := Vector2.ZERO
 ## 场上还没被点开的战利品（退出关卡时要一起清掉）
@@ -1305,6 +1311,34 @@ func _on_coin_expired() -> void:
 	_coins_in_flight = maxi(_coins_in_flight - 1, 0)
 
 
+## 2-1 第一次捡到僵尸掉的钱：底部弹一次「存钱来买更酷的道具吧！」
+##
+## 原版这条提示在 `Coin::Collect()` 末尾（`DisplayAdvice(..., ADVICE_CLICKED_ON_COIN)`）：
+## 条件 = 冒险首周目（`IsFirstTimeAdventureMode()` = 冒险模式且还没通关过）+ 第 11 关 +
+## 金 / 银币；`mHelpDisplayed[ADVICE_CLICKED_ON_COIN]` 保证一局只弹一次。
+## 所以它不是「钱一落地就弹」，而是「第一次把钱收进钱袋」才弹 —— 玩家没点那枚必掉的钱，
+## 后面捡别的金 / 银币也会补上；钻石不算。
+func _on_coin_advice_check(_value: int, coin: CoinBase) -> void:
+	if _coin_advice_shown or coin == null or not is_instance_valid(coin):
+		return
+	if coin.get_kind() != &"gold" and coin.get_kind() != &"silver":
+		return
+	if not _can_show_coin_advice():
+		return
+	_coin_advice_shown = true
+	show_tutorial_hint_fast(COIN_ADVICE_TEXT)
+	Log.info("战斗场景：2-1 第一次捡钱，弹教学提示")
+
+
+## 这条提示的关卡 / 周目门槛（见 `_on_coin_advice_check()`；原版 `IsFirstTimeAdventureMode()`）
+func _can_show_coin_advice() -> bool:
+	if _entry.has("challenge_index"):
+		return false
+	if int(_entry.get("level", 0)) != ZOMBIE_COIN_FIRST_LEVEL:
+		return false
+	return int(_entry.get("round", 1)) <= 1
+
+
 ## 等飞向钱袋的币全部落袋（结算前调，免得这几枚记在本关合计之外）
 func _wait_coins_settled() -> void:
 	if _coins_in_flight <= 0:
@@ -1516,6 +1550,7 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	coin.setup_ground(origin.y + ground,
 		Rect2(origin.x + half, 0.0, BattleMap.BOARD_SIZE.x - half * 2.0, 1.0), first)
 	coin.scored.connect(_on_coin_scored)
+	coin.scored.connect(_on_coin_advice_check.bind(coin))
 	coin.expired.connect(_on_coin_expired)
 	_ui_layer.add_child(coin)
 	coin.position = origin + board_at
@@ -2208,6 +2243,12 @@ func _create_tutorial_ui() -> void:
 func show_tutorial_hint(text: String) -> void:
 	if _tutorial_advice != null:
 		_tutorial_advice.show_advice(text)
+
+
+## 底部小提示条（原版 `MESSAGE_STYLE_HINT_FAST`）：5 秒后自己收起，不占流程
+func show_tutorial_hint_fast(text: String) -> void:
+	if _tutorial_advice != null and is_instance_valid(_tutorial_advice):
+		_tutorial_advice.show_fast_hint(text)
 
 
 ## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光，3 = 卡槽右边的铲子
