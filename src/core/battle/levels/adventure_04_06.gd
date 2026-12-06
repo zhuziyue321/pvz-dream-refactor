@@ -1,8 +1,15 @@
 extends BattleLevel
-## 冒险 4-6：后院·浓雾，10 波。
+## 冒险 4-6：后院·浓雾，10 波（原版第 36 关）。
 ##
-## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
-## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 雾从**第 5 列**起（原版 `Board::LeftFogColumn()` 第 36 关仍是 5，37 关才收到 4）。
+## 浓雾场的夜晚口径、逐格雾 / 清雾 / 吹雾见 `docs/模块/迷雾.md`，关卡不再重复。
+##
+## 新僵尸：**矿工僵尸**（`pvz:digger`，原版第 36 关起允许）。从右侧地下挖到草坪左边
+## （`x < 10`）才钻出来，愣两圈后掉头朝右、从背后啃植物；地下只吃
+## `DAMAGES_UNDERGROUND`（土豆雷 / 地雷），出土 1.3 秒只吃 `DAMAGES_OFF_GROUND`。
+##
+## 允许表：普 / 旗 / 路障 / 矿工 —— 铁桶从 4-7 起，别提前加。
+## 首通奖励是星星果种子包（`LootAwards` 按第 36 关算，不写 `complete_loot`）。
 
 func _init() -> void:
 	adventure_level = 36
@@ -14,7 +21,6 @@ func _init() -> void:
 
 
 ## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
-## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
 func run_flow(host: Node) -> void:
 	bind_host(host)
 	await preview_zombie()
