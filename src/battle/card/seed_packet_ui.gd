@@ -17,6 +17,7 @@ extends Control
 ##   · 拿在手上：原版 `SeedPacket::MouseDown` 成功那拍 `Deactivate()`（`mActive = false`、
 ##     `mRefreshTime = 0`），`Draw()` 算出 `aPercentDark = 1.0` → 整卡都是那层暗版（黑 75%）；
 ##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
+##     判据里带 `aDrawCost` —— 传送带 / 老虎机不画价格，整条压暗也就不生效；
 ##   · 刚能点：原版 `SeedPacket::FlashIfReady()` 贴一张 `IMAGE_SEEDPACKETFLASH` 白闪（`SeedPacketFlash.png`），
 ##     判据是 `CanPickUp()`（冷却完 + 阳光够），见 `flash_ready()`；
 ##   · 选卡界面里「已被选走」的格子：留一张整卡压暗的暗版卡（原版 grayness 55，见 `set_ghost_mode()`）。
@@ -107,6 +108,9 @@ var _tutorial_flash := false
 ## 上一帧这张卡是不是「能点」（原版 `SeedPacket::CanPickUp()`：冷却完 + 阳光够），
 ## 用来抓 `FlashIfReady()` 的上升沿
 var _pickable := false
+## 传送带上的卡（原版 `HasConveyorBeltSeedBank()`）：`Draw()` 里 `aDrawCost = false`，
+## 于是「阳光不够就压暗」那一支整条不生效，卡面永远是正常亮度
+var _conveyor := false
 
 var _animator: PlantAnimator = null
 ## 白闪层：`IMAGE_SEEDPACKETFLASH` 贴图（原版 `FlashIfReady()` 的粒子）
@@ -168,10 +172,16 @@ func set_chooser_mode() -> void:
 	self_modulate = Color.WHITE
 
 
-## 传送带上的卡：原版 `SeedPacket::Draw()` 的传送带分支不画价格
+## 传送带上的卡：原版 `SeedPacket::Draw()` 的传送带分支 `aDrawCost = false` —— 不画价格，
+## 也就不走 `CanTakeSunMoney()` 那条整卡压暗；`CanPickUp()` 同样不看钱。
 func set_conveyor_mode() -> void:
+	_conveyor = true
 	_cost_label.visible = false
 	_cooldown_mask.visible = false
+	modulate = Color.WHITE
+	self_modulate = Color.WHITE
+	## 传送带卡没有「刚能点」这一拍（钱那关本来就不判），先记成能点，免得第一帧刷出白闪
+	_pickable = true
 
 
 ## 选卡界面用：留在候选格里的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, theDrawCost = true)`）。
@@ -227,7 +237,9 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 		_cooldown_mask.size = Vector2(CARD_SIZE.x, float(roundi(MASK_HEIGHT * dark_ratio)) + 2.0)
 	else:
 		_cooldown_mask.visible = false
-	var affordable := available_sun >= card.sun_cost
+	## 原版 `SeedPacket::Draw()`：`(!CanTakeSunMoney(aCost) && aDrawCost) || ...` —— 传送带
+	## （`aDrawCost = false`）不参与这一支，卡面保持正常亮度
+	var affordable := _conveyor or available_sun >= card.sun_cost
 	## 原版 `SeedPacket::CanPickUp()`：冷却完 + 阳光够（拿在手上 = `Deactivate()` 后不算）
 	var pickable := not cooling and affordable
 	## 原版 `SeedPacket::FlashIfReady()`：卡从「不能点」变成「能点」那一拍贴一张白闪。
