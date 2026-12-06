@@ -16,9 +16,18 @@ class_name SettingsPanelClass
 ##      会抢在面板前面把场景切走；
 ##   2. 面板打开时把按键全部吃掉，避免穿透 —— 鼠标靠 `SettingsScreen` 铺满全屏的
 ##      `MOUSE_FILTER_STOP` 拦截。
+##
+## 唯一的例外是**输入框里的编辑键**：`_input` 早于 GUI（与 `new_user_dialog` 里那句注释同口径），
+## 面板如果连字符键一起吞，`LineEdit` 一个字节都收不到（模组设置项 / 调试页的输入框都在这条路上）。
+## `_is_text_editing_key()` 只给「打字 / 编辑」放行，功能键仍被吞掉，不会漏到下层界面。
 
 ## 画布层号：盖在所有场景与弹窗之上
 const LAYER := 128
+## 输入框里要放行的编辑键（字符键看 `unicode`，其余看这些键码）
+const TEXT_EDIT_KEYS := [KEY_BACKSPACE, KEY_DELETE, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END,
+	KEY_ENTER, KEY_KP_ENTER]
+## 输入框里要放行的 Ctrl / Cmd 组合键（复制 / 粘贴 / 剪切 / 全选 / 撤销）
+const TEXT_EDIT_MODIFIER_KEYS := [KEY_A, KEY_C, KEY_V, KEY_X, KEY_Z, KEY_Y]
 
 var screen: SettingsScreen
 
@@ -48,9 +57,28 @@ func _input(event: InputEvent) -> void:
 		toggle()
 		get_viewport().set_input_as_handled()
 		return
-	## 面板开着时吃掉其它按键，免得穿透到下层界面
+	## 面板开着时吃掉其它按键，免得穿透到下层界面；输入框有焦点时把编辑键让过去
 	if screen.visible:
+		if _is_text_editing_key(key):
+			return
 		get_viewport().set_input_as_handled()
+
+
+## 这一下按键该不该交给输入框（焦点在 `LineEdit` / `TextEdit` 里，且是打字 / 编辑键）
+##
+## 不是「有焦点就全放」：F1~F12、Esc 这类功能键仍由面板吞掉，
+## 否则会漏到下层（标题画面「任意键进主菜单」、战斗里的暂停 / 卡槽快捷键）。
+func _is_text_editing_key(key: InputEventKey) -> bool:
+	var focus := get_viewport().gui_get_focus_owner()
+	if not (focus is LineEdit or focus is TextEdit):
+		return false
+	if key.ctrl_pressed or key.meta_pressed:
+		return TEXT_EDIT_MODIFIER_KEYS.has(key.keycode)
+	if key.alt_pressed:
+		return false
+	if key.unicode > 0:
+		return true
+	return TEXT_EDIT_KEYS.has(key.keycode)
 
 
 #region 开关
