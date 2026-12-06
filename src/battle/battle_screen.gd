@@ -1541,7 +1541,8 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	var ground := clampf(board_at.y + COIN_GROUND_DROP
 		+ float(randi() % COIN_GROUND_JITTER),
 		COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
-	var half := 22.5
+	## 原版撞边是拿「60x60 的钱框」算的（`mPosX > BOARD_WIDTH - mWidth`），所以中心留 30
+	var half := 30.0
 	var scene := String(COIN_SCENES.get(kind, COIN_SCENES[&"gold"]))
 	var coin := AssetRegistry.instantiate(scene) as CoinBase
 	if coin == null:

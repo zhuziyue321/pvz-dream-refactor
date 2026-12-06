@@ -2,13 +2,18 @@ class_name DiamondCoin
 extends CoinBase
 ## 钻石：面值 100（原版 `Coin::GetCoinValue()` 的 `COIN_DIAMOND`）。
 ##
-## 原版是挂件动画，这里走 R2GA 转出来的 `Diamond.tscn` 循环播；
+## 外观是原版的挂件动画 `REANIM_DIAMOND`，这里走 R2GA 转出来的 `Diamond.tscn` 循环播；
+## 原版对钻石的两笔随机：`mAnimTime = RandRangeFloat(0, 0.99)`、
+## `mAnimRate = RandRangeFloat(50, 80)`（银 / 金是 `mAnimRate *= Rand(0.6, 1)`，见 `CoinBase`）。
 ## 落地后停 15 秒才淡出（`GetDisappearTime()` 对钻石翻倍）。
 
 const VALUE := 100
 const DIAMOND_SCENE := "res://assets/reanim/coins/diamond/Diamond.tscn"
-## 钻石动画名（R2GA 把整条时间轴叫 `ALL_ANIMS`）
-const DIAMOND_ANIM := &"ALL_ANIMS"
+## 判定框（原版钻石沿用 60x60，这里按贴图 68x52 报）
+const DIAMOND_SIZE := Vector2(68.0, 52.0)
+## 原版 `mAnimRate = RandRangeFloat(50, 80)`；reanim 的 `<fps>` 是 30，除回去就是播放速率
+const DIAMOND_RATE_MIN := 50.0 / 30.0
+const DIAMOND_RATE_MAX := 80.0 / 30.0
 
 
 func coin_value() -> int:
@@ -28,16 +33,4 @@ func disappear_seconds() -> float:
 
 
 func build_face() -> void:
-	var instance := AssetRegistry.instantiate(DIAMOND_SCENE)
-	var diamond := instance as Node2D
-	if diamond == null:
-		Log.error("钻石：场景实例化失败（%s）" % DIAMOND_SCENE)
-		if instance != null:
-			instance.free()
-		return
-	diamond.name = "Diamond"
-	add_child(diamond)
-	var player := diamond.get_node_or_null(^"AnimLib") as AnimationPlayer
-	if player != null:
-		player.play(DIAMOND_ANIM)
-	_size = Vector2(68.0, 52.0)
+	make_face_anim(DIAMOND_SCENE, DIAMOND_SIZE, DIAMOND_RATE_MIN, DIAMOND_RATE_MAX)

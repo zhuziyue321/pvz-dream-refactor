@@ -14,9 +14,12 @@ extends DropItem
 ## 发 [signal scored] 交给宿主记账、自己消失。飞行中也还能点（原版钱在收集前一直可点）。
 ##
 ## 子类只给「长什么样 / 值多少 / 多久消失」：
-##   · `GoldCoin`   金币 5，静态贴图 + `CoinGlow`，落地补一声闷响；
-##   · `SilverCoin` 银币 1，同款静态贴图；
+##   · `GoldCoin`   金币 5，R2GA 金币场景循环播转面，落地补一声闷响；
+##   · `SilverCoin` 银币 1，同款银色场景（转面动画）；
 ##   · `DiamondCoin` 钻石 100，R2GA 钻石场景循环播，停 15 秒。
+##
+## 三种币都是原版的挂件动画（`REANIM_COIN_SILVER` / `REANIM_COIN_GOLD` / `REANIM_DIAMOND`）：
+## 「转」不是贴图旋转，而是 reanim 里逐帧改横向 `sx`（立面绕竖轴翻），见 `Coin_silver.reanim`。
 ##
 ## 坐标：挂在战斗场景的 `UILayer`（屏幕坐标），节点原点 = 这枚币的中心；
 ## 钱袋落点、草坪高度、左右边界都由宿主按棋盘原点换算好传进来（[method setup] / [method setup_ground]）。
@@ -56,8 +59,13 @@ const ARROW_PERIOD_SECONDS := 1.0
 ## 压在战利品（4093）之上，仍让开白场（4095）
 const Z_INDEX := 4094
 
-## 金币 / 银币的贴图（子类用）
-const GLOW_TEXTURE := "res://pak/reanim/CoinGlow.png"
+## 金币 / 银币 / 钻石转面动画的动画名（R2GA 把整条时间轴叫 `ALL_ANIMS`）
+const COIN_ANIM := &"ALL_ANIMS"
+## 原版 `mAnimRate *= RandRangeFloat(0.6, 1.0)`：每枚币的转速略有差别
+const COIN_ANIM_RATE_MIN := 0.6
+const COIN_ANIM_RATE_MAX := 1.0
+## 原版钱的判定框（`mWidth = mHeight = 60`）：动画的柔光比它略宽，判定仍按这格算
+const COIN_BOX_SIZE := Vector2(60.0, 60.0)
 ## 点走的音效（原版钱是 `FOLEY_COIN`）
 const PICK_SOUND := "res://pak/sounds/coin.ogg"
 ## 点击框最小边长（原版钱的 `MouseHitTest()` 用 60x60 框 + `aExtraClickSize`）
@@ -88,12 +96,15 @@ var _arrow: Sprite2D = null
 var _armed := false
 ## 自动收集的倒计时（设置里开了「自动收集钱币」才走）
 var _auto_left := AUTO_COLLECT_DELAY
+## 转面动画（金币 / 银币才有；钻石的动画在自己那个场景里）
+var _anim_player: AnimationPlayer = null
 
 
 func _ready() -> void:
 	super()
 	set_process(_armed)
 	set_button_enabled(_armed)
+	_start_face_anim()
 
 
 ## 这一层的层号（原版钱在战利品之上、白场之下）
@@ -344,19 +355,43 @@ func _bob_arrow() -> void:
 
 
 #region 内部
-## 金币 / 银币的静态贴图 + 背后一圈柔光（原版 `IMAGE_REANIM_COINGLOW` + `*_DOLLAR`）
-func make_coin_face(texture_path: String) -> void:
-	var glow_texture := AssetRegistry.get_texture(GLOW_TEXTURE)
-	if glow_texture != null:
-		var glow := Sprite2D.new()
-		glow.name = "Glow"
-		glow.texture = glow_texture
-		glow.scale = Vector2(0.75, 0.75)
-		add_child(glow)
-	var sprite := add_sprite(texture_path)
-	if sprite != null:
-		sprite.name = "Face"
-		_size = sprite.texture.get_size()
+## 挂一段「挂件动画」：原版三枚币都不是静态贴图，而是 `Coin::CoinInitialize()` 里
+## 挂的 Reanimation（`REANIM_COIN_SILVER` / `REANIM_COIN_GOLD` / `REANIM_DIAMOND`）。
+## 这里放 R2GA 转出来的场景（`Coin_silver` / `Coin_gold` / `Diamond`，场景里要有 `AnimLib`）。
+##
+## **只摆位置、不在这里播**：`AnimationPlayer.play()` 要求节点已经入树，
+## 而 `setup()` / `setup_ground()` 都在 `add_child()` 之前调，播放在 [method _ready] 里做。
+##
+## [param face_size] 判定框（原版 `mWidth`/`mHeight`）；
+## [param rate_min] / [param rate_max] 播放速率的随机区间（原版 `mAnimRate` 的随机，见调用方）。
+func make_face_anim(scene_path: String, face_size: Vector2,
+		rate_min: float = COIN_ANIM_RATE_MIN, rate_max: float = COIN_ANIM_RATE_MAX) -> void:
+	_size = face_size
+	var instance := AssetRegistry.instantiate(scene_path)
+	var face := instance as Node2D
+	if face == null:
+		Log.error("钱币：挂件动画场景实例化失败（%s）" % scene_path)
+		if instance != null:
+			instance.free()
+		return
+	face.name = "Face"
+	add_child(face)
+	_anim_player = face.get_node_or_null(^"AnimLib") as AnimationPlayer
+	if _anim_player == null:
+		Log.error("钱币：挂件动画场景里没有 AnimLib（%s）" % scene_path)
+		return
+	_anim_player.speed_scale = randf_range(rate_min, rate_max)
+
+
+## 原版 `CoinInitialize()` 的另一笔随机：`mAnimTime = RandRangeFloat(0, 0.99)` ——
+## 一把币同时落地时不会整齐划一地转；转面 / 钻石这一段都在这里起播。
+func _start_face_anim() -> void:
+	if _anim_player == null or not is_instance_valid(_anim_player):
+		return
+	_anim_player.play(COIN_ANIM)
+	var length := _anim_player.current_animation_length
+	if length > 0.0:
+		_anim_player.seek(randf() * length, true)
 
 
 ## 原版 `UpdateCollected()` 的收走那一拍（点 / 扇开结束 / 推车 / 自动收集共用）
