@@ -34,6 +34,10 @@ const MOVE_SECONDS := 2.0
 const BACK_SECONDS := 1.5
 ## 底图宽（原版 1400x600 宽屏图，与 `BattleMap.BACKGROUND_OFFSET_X` 配套）
 const BACKGROUND_WIDTH := 1400.0
+## 原版 `Board::ShakeBoard()`：`mShakeCounter = 12` tick（0.12 秒），`CURVE_BOUNCE` 三角波
+const SHAKE_SECONDS := 0.12
+## X 方向每 tick 有 1/3 概率翻向（原版 `if (!Rand(3)) mShakeAmountX = -mShakeAmountX`）
+const SHAKE_FLIP_CHANCE := 1.0 / 3.0
 
 ## 当前停靠点：视口比例变了要按它重算（`move_*` 起手就改，不等补间跑完）
 enum Dock {
@@ -48,11 +52,42 @@ var _move_tween: Tween = null
 var _resize_pending := false
 ## 现在停在哪个停靠点
 var _dock := Dock.ENTRY
+## 震屏：剩余秒数 / 总秒数 / 幅度 / X 当前朝向
+var _shake_left := 0.0
+var _shake_total := 0.0
+var _shake_amount := Vector2.ZERO
+var _shake_x_sign := 1.0
 
 
 func _ready() -> void:
 	make_current()
 	get_viewport().size_changed.connect(_on_viewport_resized)
+
+
+func _process(delta: float) -> void:
+	if _shake_left <= 0.0:
+		return
+	_shake_left = maxf(_shake_left - delta, 0.0)
+	if _shake_left <= 0.0:
+		offset = Vector2.ZERO
+		return
+	## 原版：`TodAnimateCurve(12, 0, counter, 0, amount, CURVE_BOUNCE)`，
+	## `TodCurveBounce(t) = 1 - |2t - 1|`，峰值在中间
+	var age := 1.0 - _shake_left / _shake_total
+	var bounce := 1.0 - absf(2.0 * age - 1.0)
+	if randf() < SHAKE_FLIP_CHANCE:
+		_shake_x_sign = -_shake_x_sign
+	offset = Vector2(_shake_amount.x * bounce * _shake_x_sign, _shake_amount.y * bounce)
+
+
+## 原版 `Board::ShakeBoard(theShakeAmountX, theShakeAmountY)`：只晃棋盘（HUD 在 CanvasLayer 不跟着动）
+func shake(amount: Vector2, seconds: float = SHAKE_SECONDS) -> void:
+	if seconds <= 0.0:
+		return
+	_shake_amount = amount
+	_shake_total = seconds
+	_shake_left = seconds
+	_shake_x_sign = 1.0
 
 
 ## 绑定本场地图；进关落到「拍房子」的停靠点，续玩快照跳过整段过场则直接停在归位点

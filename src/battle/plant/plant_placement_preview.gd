@@ -7,7 +7,8 @@ extends Node2D
 ##   · 位置 = 那一格的植物锚点（`BattleMap.get_plant_anchor()`），与真正种下的植物是同一个点；
 ##   · 半透明：原版 `SetColorizeImages(true)` + `Color(255, 255, 255, 100)`，即白 ×100/255 ≈ 0.39；
 ##   · 姿势是**静态**图（原版 `Plant::DrawSeedType()` 画 `ReanimatorCache` 的缓存图，不播动画），
-##     取的是卡面同一个 idle 首帧，所以幽灵和卡面长得一模一样。
+##     取的是卡面同一条姿势的首帧（`CardDef.thumbnail_animation`，默认 `idle`、土豆地雷 `armed`），
+##     所以幽灵和卡面长得一模一样。
 ##
 ## 与跟手预览的分工：跟手那株（`HeldItem.preview_node`，对应原版 `CursorObject`）是不透明的、
 ## 跟着鼠标到处走；本节点只画「落在格子上」的那株。原版两个同时存在，这里也一样。

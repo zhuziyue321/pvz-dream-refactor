@@ -7,7 +7,8 @@ extends RefCounted
 ## 再加 `kind` 与各自的来源字段。
 ##
 ## 卡面：直接用植物动画场景 `source_scene`（R2GA 产物），播 `thumbnail_animation`
-## 那一帧的动画。原版卡面是静态缓存图，这里会动，见 `docs/模块/卡槽.md` 的差异一节。
+## 那一帧的动画。走哪条动作由植物表的 `card_pose` 决定（默认待机），对应原版
+## `ReanimatorCache` 的逐植物特判；原版卡面是静态缓存图，这里会动，见 `docs/模块/卡槽.md` 的差异一节。
 ##
 ## 初始冷却照原版 `SeedPacket::SetPacketType()`：
 ##   · 升级植物（机枪 / 双子 / 忧郁 / 香蒲 / 冰瓜 / 吸金磁 / 地刺王 / 玉米加农炮 / 模仿者）→ 35 秒；
@@ -60,9 +61,25 @@ static func from_plant_def(def: PlantDef) -> CardDef:
 	card.sun_cost = def.sun_cost
 	card.refresh_seconds = def.refresh_seconds
 	card.source_scene = def.scene_path
-	card.thumbnail_animation = def.get_animation_name(PlantDef.ROLE_IDLE)
+	card.thumbnail_animation = _resolve_thumbnail_animation(def)
 	card.plant_def = def
 	return card
+
+
+## 卡面定格在哪条动画：植物表 `card_pose` 点名的动作，没点名就是待机
+##
+## 原版卡面不是「植物当前状态」，而是 `ReanimatorCache` 挑好的一条定格（土豆地雷用
+## `anim_armed`，因为它的待机只有一撮土；阳光菇用大形态 `anim_bigidle`）。点名了但这条
+## 动作在这株植物上不存在时退回待机，别让卡面空着。
+static func _resolve_thumbnail_animation(def: PlantDef) -> StringName:
+	var pose := def.card_pose
+	if pose != &"" and pose != PlantDef.ROLE_IDLE:
+		var pose_anim := def.get_animation_name(pose)
+		if pose_anim != &"":
+			return pose_anim
+		Log.warn("CardDef：%s 没有卡面动作 %s，退回待机"
+			% [String(def.id), String(pose)])
+	return def.get_animation_name(PlantDef.ROLE_IDLE)
 
 
 ## 升级植物（紫卡）：原版卡面换紫色底板，开局带 35 秒冷却

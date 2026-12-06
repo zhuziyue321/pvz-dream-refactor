@@ -290,6 +290,21 @@ func get_playback_position(anim_name: StringName) -> float:
 	return -1.0
 
 
+## 某段动画按 1.0 倍速播完要多久（秒）；没这段动画返回 -1
+##
+## 倍速是「原版 `mAnimRate / FPS`」的比例，所以反算倍率（`length / 目标时长`）时要用它。
+func get_animation_length(anim_name: StringName) -> float:
+	if anim_name == &"":
+		return -1.0
+	for player: AnimationPlayer in _players:
+		if not player.has_animation(anim_name):
+			continue
+		var animation := player.get_animation(anim_name)
+		if animation != null:
+			return animation.length
+	return -1.0
+
+
 ## 把正在播的某段动画定位到指定秒（`update = true` 时立刻写属性）
 ##
 ## 手动推进的实例在 `play()` 之后不会马上写第一帧，分层播放靠它采样起始姿势

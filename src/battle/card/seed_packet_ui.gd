@@ -6,8 +6,9 @@ extends Control
 ## `DrawSeedPacket()`：
 ##   · 底板：普通卡是 `IMAGE_SEEDPACKET_LARGER`（100x140 的 2 倍图，缩一半画），
 ##     升级卡是 `seeds.png` 第 1 帧（原版的 `IMAGE_SEEDPACKETUPGRADE_LARGER` 本 pak 没有）；
-##   · 卡面：原版是 `ReanimatorCache` 的**静态缓存图**（`anim_idle`，豌豆系再叠一层
-##     `anim_head_idle` 的首帧），这里把 R2GA 场景播到 idle 第 0 帧后**定格**，不播动画；
+##   · 卡面：原版是 `ReanimatorCache` 的**静态缓存图**（轨道由 `MakeCachedPlantFrame()` 逐植物挑，
+##     默认 `anim_idle`、土豆地雷 `anim_armed`；豌豆系再叠一层 `anim_head_idle` 的首帧），
+##     这里把 R2GA 场景播到 `CardDef.thumbnail_animation` 第 0 帧后**定格**，不播动画；
 ##   · 卡面缩放 / 落点：照原版 `DrawSeedPacket()` 的 switch 表（默认 0.5、偏移 (5,9)）；
 ##   · 价格数字：右沿 `x = 32`、基线 `y = 64`（原版 `aTextOffsetX = 32 - StringWidth`、
 ##     `aTextOffsetY = ascent + 54` 是**基线**，`Pico129.txt` 的 `LayerSetAscent Main 10` →
@@ -63,12 +64,21 @@ const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
 ## 键 = 植物 id 去掉命名空间（`pvz:tall_nut` → `tall_nut`）；值 = [缩放, 像素偏移]。
 ## 偏移已经是原版 `aOffsetY + 1` 之后的值，坐标原点 = 植物动画的 (0,0)（R2GA 场景根）。
 ## 表里没有的植物按默认值（0.5 / (5,9)）——原版同样只有这些特例。
+##
+## 例外：原版 `MakeCachedPlantFrame()` 还会对个别植物再叠一层「缓存画布」（120x120 画布、
+## 额外的缩放与内缩）。只有土豆地雷现在画的是缓存里那条姿势（`card_pose = armed`），
+## 所以这一格是两层合成出来的值，不是 switch 表的原数，别照表回填。
 const THUMBNAIL_TABLE := {
 	&"tall_nut": [0.3, Vector2(12.0, 23.0)],
 	&"coffee_bean": [0.55, Vector2(0.0, 10.0)],
 	&"cob_cannon": [0.26, Vector2(6.5, 24.0)],
 	&"cactus": [0.5, Vector2(9.0, 14.0)],
-	&"potato_mine": [0.4, Vector2(8.0, 13.0)],
+	## 土豆地雷：原版卡面画 `anim_armed`（出土待爆），这张缓存图是先按 120x120 画布
+	## **×0.85**、再把内容与原点各内缩 12px 画好的（`ReanimationLawn.cpp` 的
+	## `MakeCachedPlantFrame()`），最后由卡面整体 ×0.4。
+	## 这里不经过缓存图，两步合一：缩放 0.4 × 0.85 = **0.34**；
+	## 原点 = switch 偏移 (8,13) + 画布多缩的 12px × 0.4 = **(12.8, 17.8)**。
+	&"potato_mine": [0.34, Vector2(12.8, 17.8)],
 	&"magnet_shroom": [0.5, Vector2(5.0, 13.0)],
 	&"pumpkin": [0.4, Vector2(8.0, 13.0)],
 	&"chomper": [0.4, Vector2(8.0, 13.0)],
@@ -305,8 +315,8 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	if def.plant_id == &"pvz:explode_o_nut":
 		_animator.modulate = Color(1.0, 0.42, 0.42)
 	_plant_layer.add_child(_animator)
-	## 原版卡面是静态缓存图：播到 idle 首帧后定格（`anim_idle` 只画茎叶，
-	## 豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）
+	## 原版卡面是静态缓存图：播到该动作首帧后定格（默认 `anim_idle`；
+	## 土豆地雷是 `anim_armed`；豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）
 	_animator.play_static(def.thumbnail_animation)
 
 

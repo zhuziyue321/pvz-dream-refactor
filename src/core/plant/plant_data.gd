@@ -86,6 +86,7 @@ const PLANTS: Array[Dictionary] = [
 		"params": {"arm_time": 15.0, "damage": 1800, "radius": 60.0, "row_range": 0},
 		"reanim": "PotatoMine",
 		"scene": "res://assets/reanim/plants/potato_mine/PotatoMine.tscn",
+		"card_pose": &"armed",
 		"animations": [&"armed", &"rise", &"idle", &"blink", &"mashed", &"face", &"eye", &"light", &"glow"],
 		"flags": {},
 	},

@@ -78,6 +78,12 @@ var reanim_name: String = ""
 var scene_path: String = ""
 ## 可用的动作后缀（`idle` / `shooting` / …），顺序 = R2GA 生成顺序
 var animations: Array[StringName] = []
+## 卡面姿势：种子包卡面 / 手持幽灵定格在哪条动作的首帧（动作后缀，如 `armed`）；空 = 待机
+##
+## 原版卡面是 `ReanimatorCache` 的预渲染缓存图，画哪一条由 `MakeCachedPlantFrame()` 与
+## `Plant::DrawSeedType()` 的逐植物特判决定（土豆地雷 `anim_armed`、阳光菇 `anim_bigidle`、
+## 咖啡豆 `anim_idle` ×0.8、爆炸坚果叠红色）。场上实体照样从 `idle` 起步，这里只影响卡面。
+var card_pose: StringName = &""
 ## 额外标记（`is_mushroom` / `is_aquatic`）
 var flags: Dictionary = {}
 
@@ -96,6 +102,7 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	def.reanim_name = String(data.get("reanim", ""))
 	def.scene_path = String(data.get("scene", ""))
 	def.animations.assign(data.get("animations", []))
+	def.card_pose = StringName(data.get("card_pose", ""))
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
