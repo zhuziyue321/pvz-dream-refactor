@@ -53,27 +53,15 @@ func run_flow(host: Node) -> void:
 		{"offset": Vector2(0.0, -102.0), "particle": Vector2(35.0, 246.0)},
 		{"offset": Vector2(0.0, 111.0), "particle": Vector2(35.0, 459.0)},
 	])
-	if _is_cancelled():
-		return
 
 	await preview_zombie(zombie_list)
-	if _is_cancelled():
-		return
 	## 选卡（`begin_choose_card()` 内部会把镜头归位）
 	await choose_card()
-	if _is_cancelled():
-		return
 	## 铺三行草皮：原版镜头归位与起卷同时刻，2 秒铺完再放推车 / 教程
 	await roll_sod()
-	if _is_cancelled():
-		return
 	await init_lawn_mover()
-	if _is_cancelled():
-		return
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪
 	await allow_operation()
-	if _is_cancelled():
-		return
 
 	## 首周目没有「准备…安放…植物」：原版对 `IsFirstTimeAdventureMode && aLevel <= 2`
 	## 把 mReadySetPlantTime 置 0（1-1 / 1-2 首轮都不播红字），教学直接开始
@@ -81,12 +69,8 @@ func run_flow(host: Node) -> void:
 		await _tutorial_flow()
 	else:
 		await ready_set_plant()
-	if _is_cancelled():
-		return
 
 	await start_battle()
-	if _is_cancelled():
-		return
 	await gain(complete_loot)
 
 
@@ -100,23 +84,15 @@ func _tutorial_flow() -> void:
 	await hint("向日葵是非常重要的植物！")
 	## 捡起种子包 / 已经种下去了，谁先到都算过（防止手快连点把教程卡死）
 	await wait_take_card(SUNFLOWER)
-	if _is_cancelled():
-		return
 	await hint("点击草地种下你的种子！")
 	await wait_plant(1, SUNFLOWER)
-	if _is_cancelled():
-		return
 	## 再种两棵，凑够三棵向日葵
 	await arrow_card(SUNFLOWER)
 	await hint("至少要种下三棵向日葵！")
 	await spawn_sun(Vector2(300.0, 220.0), 25)
 	await spawn_sun(Vector2(480.0, 300.0), 25)
 	await wait_plant(2, SUNFLOWER)
-	if _is_cancelled():
-		return
 	await hide_arrow()
 	await hint("干得漂亮！")
 	await wait_seconds(2.0)
-	if _is_cancelled():
-		return
 	await hint("")

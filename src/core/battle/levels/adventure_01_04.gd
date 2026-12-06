@@ -44,26 +44,12 @@ func run_flow(host: Node) -> void:
 		{"offset": Vector2(-3.0, -198.0), "particle": Vector2(32.0, 150.0)},
 		{"offset": Vector2(-3.0, 203.0), "particle": Vector2(32.0, 511.0)},
 	])
-	if _is_cancelled():
-		return
 
 	await preview_zombie(zombie_list)
-	if _is_cancelled():
-		return
 	await choose_card()
-	if _is_cancelled():
-		return
 	## 镜头归位之后铺满最后两行（原版 `TimePanLeftEnd == TimeRollSodStart`）
 	await roll_sod()
-	if _is_cancelled():
-		return
 	await init_lawn_mover()
-	if _is_cancelled():
-		return
 	await ready_set_plant()
-	if _is_cancelled():
-		return
 	await start_battle()
-	if _is_cancelled():
-		return
 	await gain(complete_loot)

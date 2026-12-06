@@ -68,6 +68,53 @@ function Get-Problems {
     return ,$bad
 }
 
+## ---- Gate 0: level-flow await discipline ------------------------------------
+## Level scripts may only await BattleLevel step methods: every step funnels
+## through _run_event(), the one place that asks "is this flow cancelled?". A
+## bare await on a host signal / tween / timer slips past that funnel, and once
+## the battle scene is freed it either throws "previously freed" or never
+## resumes at all (the coroutine and everything it captured leak for good).
+Write-Host '[check] gate 0: level-flow await discipline...'
+$levelDir = Join-Path $project 'src/core/battle/levels'
+$baseFile = Join-Path $project 'src/core/battle/battle_level.gd'
+$baseSteps = @{}
+foreach ($m in [regex]::Matches([System.IO.File]::ReadAllText($baseFile), '(?m)^func\s+([A-Za-z_]\w*)')) {
+    $baseSteps[$m.Groups[1].Value] = $true
+}
+$violations = @()
+$levelFiles = @(Get-ChildItem -LiteralPath $levelDir -Filter '*.gd' -File)
+foreach ($f in $levelFiles) {
+    $text = [System.IO.File]::ReadAllText($f.FullName)
+    $allowed = @{}
+    foreach ($k in $baseSteps.Keys) { $allowed[$k] = $true }
+    foreach ($m in [regex]::Matches($text, '(?m)^func\s+([A-Za-z_]\w*)')) {
+        $allowed[$m.Groups[1].Value] = $true
+    }
+    $no = 0
+    foreach ($line in ($text -split "`r?`n")) {
+        $no++
+        if ($line.TrimStart().StartsWith('#')) { continue }
+        $at = $line.IndexOf('await ')
+        if ($at -lt 0) { continue }
+        $rest = $line.Substring($at + 6).TrimStart()
+        $callee = ''
+        $cm = [regex]::Match($rest, '^([A-Za-z_]\w*)\s*\(')
+        if ($cm.Success) { $callee = $cm.Groups[1].Value }
+        if (-not $callee) {
+            $violations += ('{0}:{1} bare await - only BattleLevel steps may be awaited' -f $f.Name, $no)
+        } elseif (-not $allowed.ContainsKey($callee)) {
+            $violations += ('{0}:{1} awaits {2}() which is not a BattleLevel step' -f $f.Name, $no, $callee)
+        }
+    }
+}
+Write-Host ('[check] level scripts      : {0} files checked' -f $levelFiles.Count)
+if ($violations.Count -gt 0) {
+    Write-Host '---- AWAIT DISCIPLINE ----' -ForegroundColor Red
+    $violations | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+    Write-Host '[check] result=FAIL' -ForegroundColor Red
+    exit 1
+}
+
 ## ---- Gate 1: compile every script -------------------------------------------
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'pvz_refactor_check_scripts'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null

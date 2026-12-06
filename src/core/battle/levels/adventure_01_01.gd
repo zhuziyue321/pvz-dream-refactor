@@ -40,44 +40,26 @@ func run_flow(host: Node) -> void:
 		"position": Vector2(19.0, 265.0),
 		"reveal": true,
 	}])
-	if _is_cancelled():
-		return
 
 	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
 	await preview_zombie(zombie_list)
-	if _is_cancelled():
-		return
 	## 选卡；当前工程卡槽按解锁进度自动填好，流程自动放行
 	await choose_card()
-	if _is_cancelled():
-		return
 	await camera_back()
-	if _is_cancelled():
-		return
 	## 铺草皮：原版镜头归位（TimePanLeftEnd）与起卷（TimeRollSodStart）同时刻，
 	## 2 秒铺完再让推车/教程继续（首周目只有中间一行）
 	await roll_sod()
-	if _is_cancelled():
-		return
 	## 小推车从屏幕外滚进来（不等到位，接着走教程）
 	await init_lawn_mover()
-	if _is_cancelled():
-		return
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪
 	await allow_operation()
-	if _is_cancelled():
-		return
 
 	if not cleared:
 		await _tutorial_flow()
 	else:
 		await ready_set_plant()
-	if _is_cancelled():
-		return
 
 	await start_battle()
-	if _is_cancelled():
-		return
 	## 掉本关奖励（`complete_loot` 只是显式覆盖；重打 / 二周目由宿主按原版规则改判）
 	await gain(complete_loot)
 
@@ -98,33 +80,23 @@ func _tutorial_flow() -> void:
 	await hint("点击种子包，把它捡起来！")
 	## 捡起种子包 / 已经种下去了，谁先到都算过（防止手快连点把教程卡死）
 	await wait_take_card(PEASHOOTER)
-	if _is_cancelled():
-		return
 	## 收箭头 = 停卡面闪烁；手上拿着卡，草皮这一段就开始闪
 	await hide_arrow()
 	await hint("点击草地种下你的种子！")
 	await wait_plant(1, PEASHOOTER)
-	if _is_cancelled():
-		return
 	await hint("干得漂亮！")
 	await wait_seconds(4.0)
-	if _is_cancelled():
-		return
 	## 掉一颗阳光，教玩家收（原版这颗太阳只弹提示条、没有箭头；这里自加一枚指过去，
 	## 收走即撤，别让箭头一直悬在空处）
 	await spawn_sun(Vector2(360.0, 210.0), 25)
 	await arrow_sun()
 	await hint("点击收集掉落的阳光！")
 	await wait_collect_sun()
-	if _is_cancelled():
-		return
 	await hide_arrow()
 	## 再掉一颗，让玩家攒够种第二株豌豆射手
 	await spawn_sun(Vector2(420.0, 210.0), 25)
 	await hint("继续收集阳光！\n你需要他们来种下更多植物！")
 	await wait_sun_enough(100)
-	if _is_cancelled():
-		return
 	await hint("太好了！你已经收集到了足够\n进行下一次种植的阳光！")
 	## 先让玩家自己动手 4 秒；没动手才补一句「点击豌豆射手」
 	## （原版这时 `mTutorialTimer` 到点后重新 `TutorialArrowShow()`：箭头与卡面闪烁一起回来）
@@ -132,8 +104,6 @@ func _tutorial_flow() -> void:
 		await arrow_card(PEASHOOTER)
 		await hint("点击豌豆射手，再种一棵！")
 		await wait_plant(1, PEASHOOTER)
-	if _is_cancelled():
-		return
 	## 两株都种下 = 原版 `TUTORIAL_LEVEL_1_COMPLETED`：离开种草状态，草皮不再闪
 	await sod_flash(false)
 	await hint("别让僵尸靠近你的房子！")

@@ -111,56 +111,30 @@ func run_flow(host: Node) -> void:
 	## 镜头已由 `camera_init_x` 停在草坪，这里不再从房子滑回来
 	## 进关就画铲子（原版 HUD 一进关就有这把铲子；卡槽仍藏着、板子仍锁着）
 	await reveal_shovel()
-	if _is_cancelled():
-		return
 	if not is_cleared():
 		## 3 株豌豆射手已由 `initial_plants` 在流程起播前摆好，这里直接从戴夫开场白开始
 		await dave_dialog(DAVE_OPENING)
-		if _is_cancelled():
-			return
 		## 只开手、不放卡槽：教学期间传送带整条藏在上方，铲子单独画
 		await allow_operation(false)
-		if _is_cancelled():
-			return
 		await _shovel_tutorial()
-		if _is_cancelled():
-			return
 		await dave_dialog(DAVE_SURPRISE)
-		if _is_cancelled():
-			return
 		## 兜底：戴夫那句被跳过时也保证红线在（幂等）
 		await bowling_stripe(true)
-		if _is_cancelled():
-			return
 	else:
 		## 重打：红线一进关就有，戴夫只从「我们去玩保龄球！」说起
 		await bowling_stripe(true)
-		if _is_cancelled():
-			return
 		await dave_dialog(DAVE_SURPRISE_REPLAY)
-		if _is_cancelled():
-			return
 	## 本关**没有预览僵尸**：原版坚果保龄球走「非滚动过场」
 	## （`CutScene::IsNonScrollingCutscene()`），戴夫离场那一拍把过场时钟直接跳到
 	## `TimePanLeftEnd` —— 右移看僵尸、再左移归位这两段都不发生（镜头一直停在草坪）。
 	## `PlaceStreetZombies()` 摆的预览群在屏幕右侧外，玩家从来看不到，所以这里也不摆。
 	## 传送带三步自己排：装配（卡池 / 权重 / 开局坚果）→ 整条落下 → 小推车 → 皮带开转
 	await setup_conveyor()
-	if _is_cancelled():
-		return
 	await show_seed_bank()
-	if _is_cancelled():
-		return
 	await init_lawn_mover()
-	if _is_cancelled():
-		return
 	## 皮带与第一波同一拍起：`start_battle()` 会一直跑到分出胜负，所以滚动排在它前面
 	await start_conveyor()
-	if _is_cancelled():
-		return
 	await start_battle(wave_count, allowed_zombies, complete_loot)
-	if _is_cancelled():
-		return
 	await gain()
 
 
@@ -172,16 +146,10 @@ func _shovel_tutorial() -> void:
 	await arrow_shovel()
 	await hint(HINT_PICK_SHOVEL)
 	await wait_take_shovel()
-	if _is_cancelled():
-		return
 	## 拿起就收箭头（原版进 TUTORIAL_SHOVEL_DIG 时 `TutorialArrowRemove()`）
 	await hide_arrow()
 	await hint(HINT_DIG_PLANT)
 	await wait_dig_plant(1)
-	if _is_cancelled():
-		return
 	await hint(HINT_KEEP_DIGGING)
 	await wait_dig_all()
-	if _is_cancelled():
-		return
 	await hint("")

@@ -39,8 +39,6 @@ func run_flow(host: Node) -> void:
 			"position": Vector2(15.0, 149.0),
 		},
 	])
-	if _is_cancelled():
-		return
 	await preview_zombie()
 	await choose_card()
 	await init_lawn_mover()
