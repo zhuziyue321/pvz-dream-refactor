@@ -36,7 +36,19 @@ const GROUND_NODE_NAME := "_ground"
 const HIT_FLASH_SHADER := """
 shader_type canvas_item;
 uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
+// 世界 y 裁剪线：像素世界 y 超过它就丢弃。默认 1e9 = 不裁。
+// 原版僵尸出土时靠 `Zombie::DrawReanim()` 的 `g->SetClipRect()` 把地面以下那半截藏掉，
+// canvas_item 没有节点级裁剪矩形，折成 vertex 里算一次世界坐标、fragment 里 discard。
+// 只有出土的僵尸会把它压到脚底那条线（`ZombieAnimator.set_rise_clip()`），其余实例不碰。
+uniform float clip_bottom = 1e9;
+varying vec2 world_pos;
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+}
 void fragment() {
+	if (world_pos.y > clip_bottom) {
+		discard;
+	}
 	vec4 tex = texture(TEXTURE, UV);
 	COLOR.rgb = min(COLOR.rgb + tex.rgb * hit_flash * COLOR.a, vec3(1.0));
 }

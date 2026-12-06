@@ -14,6 +14,11 @@ class_name ZombieAnimator
 ##   add_child(animator)
 ##   animator.play_walk()
 
+## 不裁的口径（世界 y 到不了这里）
+const CLIP_OFF := 1.0e9
+## 闪白 shader 里那条裁剪线的 uniform 名（见 `ReanimAnimator.HIT_FLASH_SHADER`）
+const CLIP_BOTTOM_PARAM := &"clip_bottom"
+
 ## 本实例对应的僵尸定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
 
@@ -39,6 +44,8 @@ var _sprite_groups: Dictionary = {}
 ## 分组 → 当前闪白强度（0~1）/ 回弹像素（0~3）
 var _hit_flash: Dictionary = {}
 var _hit_recoil: Dictionary = {}
+## 出土裁剪线（世界 y）：像素画到这条线以下就 discard（原版 `DrawReanim()` 的 `g->SetClipRect`）
+var _clip_bottom := CLIP_OFF
 
 
 ## 实例化并挂上动画场景（含部件遮罩）；失败返回 false
@@ -158,6 +165,39 @@ func set_hit_recoil(helmet: float, shield: float) -> void:
 	_hit_recoil[&"shield"] = maxf(shield, 0.0)
 
 
+## 出土裁剪（原版 `Zombie::DrawReanim()` 的 `g->SetClipRect()`）：世界 y 超过这条线的像素不画。
+##
+## 原版把裁剪矩形折成 `clipHeight = mBodyY + min(mPhaseCounter, 40)`、画高 `191 - clipHeight`，
+## 换算到节点本地就是「脚底那条线（reanim 113）再上移 0~40 px」；调用方给的是**世界 y**，
+## 因为屏幕上这条线要落在墓碑格子踩实的位置，不随 `mAltitude` 漂。
+## 传 `CLIP_OFF` 恢复不裁（爬完 / 中途退出都要调）。
+func set_rise_clip(world_bottom: float) -> void:
+	if is_equal_approx(world_bottom, _clip_bottom):
+		return
+	_clip_bottom = world_bottom
+	_write_rise_clip()
+
+
+func clear_rise_clip() -> void:
+	set_rise_clip(CLIP_OFF)
+
+
+## 现在是不是在裁（调试 / 回归看这个）
+func has_rise_clip() -> bool:
+	return _clip_bottom < CLIP_OFF
+
+
+## 当前裁剪线（世界 y；`CLIP_OFF` = 不裁）
+func get_rise_clip() -> float:
+	return _clip_bottom
+
+
+## 裁剪线写进每一份分组材质（每只僵尸自己一份，不会串到别人身上）
+func _write_rise_clip() -> void:
+	for material: ShaderMaterial in _flash_materials.values():
+		material.set_shader_parameter(CLIP_BOTTOM_PARAM, _clip_bottom)
+
+
 ## 当前动画还剩多少秒（撑杆跳按动画时长算跳跃时间）
 func get_current_animation_length() -> float:
 	for player: AnimationPlayer in _players:
@@ -261,6 +301,8 @@ func _flash_material(group: StringName) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = _hit_flash_shader
 	material.set_shader_parameter("hit_flash", 0.0)
+	## 材质可能是出土中途才建的（部件遮罩变化不走这里，但保底写一次当前裁剪线）
+	material.set_shader_parameter(CLIP_BOTTOM_PARAM, _clip_bottom)
 	_flash_materials[group] = material
 	return material
 

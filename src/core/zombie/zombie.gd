@@ -182,6 +182,10 @@ const SURFACE_ANIM_SPEED := 24.0 / REANIM_FPS
 const RISE_SECONDS := 1.5
 ## 爬出时的起始下沉量（原版 `mAltitude` 从 -200 线性抬到 0）
 const RISE_DEPTH := 200.0
+## 出土裁剪线：落点下方多少像素是「地面」（原版 `DrawReanim()` 折出来的 `113`，reanim 里的脚底线）
+const RISE_CLIP_BOTTOM := 113.0
+## 出土后半段多藏几像素（原版 `min(mPhaseCounter, 40)`：脚最后才露出来）
+const RISE_CLIP_EXTRA := 40.0
 
 ## 烧死的阈值（原版 `Zombie::ApplyBurn()`）：**总血量**（本体 + 头盔 + 护盾 + 飞行）
 ## ≥ 1800 的僵尸只吃 1800 点伤害，其余无视剩余血量直接烧死
@@ -845,6 +849,7 @@ func is_motion_held() -> bool:
 ## 落点由调用方给（原版 `mPosX = GridToPixelX(col, row) - 25`、`mPosY = GetPosYBasedOnRow(row)`）；
 ## 画面整体从地下 200 px 抬到原位（原版 `mAltitude` 从 -200 线性到 0），
 ## 期间播正常走路动画但**不推进位移 / 不啃**（`can_walk()` / `can_eat()` 都挡着）。
+## 画面按「脚底那条线」裁掉地面以下半截，影子不画（原版 `HasShadow()` 对 `PHASE_RISING_FROM_GRAVE` 返回 false）。
 ## [param seconds] 出土时长；0 = 普通关的 1.5 秒。打僵尸原版是 0.5 秒（`mPhaseCounter = 50`）
 func rise_from_grave(at: Vector2, seconds: float = 0.0) -> void:
 	if state == State.DIE or not is_alive():
@@ -855,7 +860,10 @@ func rise_from_grave(at: Vector2, seconds: float = 0.0) -> void:
 	_rise_left = duration
 	play_walk(0.0)
 	state = State.RISE
+	if shadow != null:
+		shadow.visible = false
 	_apply_rise_offset(RISE_DEPTH)
+	_apply_rise_clip()
 
 
 ## 正在从墓碑里往上爬
@@ -868,9 +876,29 @@ func _advance_rise(delta: float) -> void:
 	_rise_left = maxf(_rise_left - delta, 0.0)
 	var progress := _rise_left / maxf(_rise_total, 0.001)
 	_apply_rise_offset(RISE_DEPTH * progress)
+	_apply_rise_clip()
 	if _rise_left <= 0.0:
 		state = State.WALK
 		_apply_rise_offset(0.0)
+		if shadow != null and is_alive():
+			shadow.visible = true
+
+
+## 出土时裁掉地面以下那半截（原版 `DrawReanim()` 的 `g->SetClipRect()`）
+##
+## 原版：`clipHeight = mBodyY + min(mPhaseCounter, 40)`、`aDrawHeight = 191 - clipHeight`，
+## 折到世界坐标就是「裁在落点下方 `RISE_CLIP_BOTTOM`（脚底线），再往上让 0~40 px」——
+## 地面那条线不随 `mAltitude` 走，所以这里直接用**世界 y**，不碰动画轨道。
+## 爬完（`_rise_left <= 0`）必须清掉，否则这只僵尸走进草坪也会一直缺一截脚。
+func _apply_rise_clip() -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	if _rise_left <= 0.0 or state != State.RISE:
+		zombie_animator.clear_rise_clip()
+		return
+	var extra := minf(_rise_left * LOGIC_TICKS_PER_SECOND, RISE_CLIP_EXTRA)
+	zombie_animator.set_rise_clip(global_position.y + RISE_CLIP_BOTTOM - extra)
 
 
 ## 只挪画面（原版 `mAltitude` 影响 `GetDrawPos()`，不动逻辑坐标 / 影子）；
@@ -1327,7 +1355,9 @@ func _set_ice_tint(on: bool) -> void:
 ## 照 `Zombie::GetZombieRect()` 的三处修正（本作只到前两处）：
 ##   · `IsWalkingBackwards()`（魅惑 / 掉头走）时 `x = mWidth - x - w` 水平镜像；
 ##   · 叠上 `mBodyY`（出土 / 腾空都是负海拔，框跟着画面一起走）；
-##   · 原版还有 `mClipHeight > CLIP_HEIGHT_LIMIT` 削高度 —— 墓碑遮挡裁剪没做，先不削。
+##   · 原版还有 `mClipHeight > CLIP_HEIGHT_LIMIT` 时把 `mHeight` 减掉那一截（出土期间打不到）；
+##     本作出土**只裁画面**（`_apply_rise_clip()`），框仍按全长算 —— `effected_by_damage()` 已经
+##     把 `RISE` 归到「走 OFF_GROUND 才吃」，那一截漏判与否都不影响能不能被打。先不削。
 func get_zombie_rect() -> Rect2:
 	var rect := ZOMBIE_RECT
 	if definition != null and definition.zombie_rect.size != Vector2.ZERO:
