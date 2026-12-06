@@ -26,7 +26,7 @@ const ZOMBIE_DEFAULT_OFFSET := Vector2(8.0, 100.0)
 
 ## 植物例外表：id → `{offset, scale, visible}`
 const PLANT_OVERRIDES: Dictionary = {
-	## 原版对未出土 / 顶出土的土豆雷把影子缩到 0.65，这里还没有状态机，按长成算 1.0
+	## 土豆雷的 0.65 → 1.0 是跟状态走的，表里给不出，由 `PlantBombComponent._update_shadow()` 每帧改
 	&"pvz:puff_shroom": {"offset": Vector2(-3.0, 42.0), "scale": 0.5},
 	&"pvz:sun_shroom": {"offset": Vector2(-3.0, 42.0)},
 	&"pvz:umbrella_leaf": {"offset": Vector2(-5.0, 50.0), "scale": 0.5},

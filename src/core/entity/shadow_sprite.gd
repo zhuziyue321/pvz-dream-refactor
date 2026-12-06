@@ -52,6 +52,12 @@ func set_mirrored(mirrored: bool) -> void:
 	_apply_position()
 
 
+## 改影子缩放（原版 `aScale` 会随状态变：土豆雷埋着 0.65、起身从 0.65 长到 1）
+func set_scale_factor(value: float) -> void:
+	_scale_factor = value
+	_apply_position()
+
+
 ## 切换白天 / 夜晚贴图（原版 `StageIsNight()` 选 `IMAGE_PLANTSHADOW2`）
 func set_night(night: bool) -> void:
 	_night = night
