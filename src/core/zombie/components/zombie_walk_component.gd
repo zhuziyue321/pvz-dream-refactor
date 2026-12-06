@@ -134,8 +134,11 @@ func _take_step(delta: float) -> float:
 	_last_ground_x = current
 	if is_nan(current) or is_nan(previous):
 		return 0.0
-	## 动画循环 / 重播会把地面拉回起点，这一帧不推进（原版走到末帧也把速度夹成 0）
 	var step := current - previous
+	## 太空步的 `_ground` 是往负方向走的（角色相对地面向后），循环回卷那一下是正跳；
+	## 普通走路反过来：正走、回卷是负跳。两种都取「真正迈出去的那一段」。
+	if _zombie.get_walk_role() == ZombieDef.ROLE_MOONWALK:
+		return -step if step < 0.0 else 0.0
 	return step if step > 0.0 else 0.0
 
 

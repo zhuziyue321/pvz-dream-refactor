@@ -284,6 +284,8 @@ var _vaulted := false
 var _motion_hold := false
 ## 读报僵尸：报纸已破、进入暴走（原版 `PHASE_NEWSPAPER_MAD`）
 var _newspaper_mad := false
+## 行走时读哪一支 `_ground`：太空步 / 舞蹈走步会临时覆盖（默认 `walk`）
+var _walk_role_override := &""
 ## 是否已被推车碾到（状态单独存一份，避免同一帧多次 `mow_down()`）
 var _mowed := false
 ## 是否已经被烧过（原版 `mZombieBurnt`：同一只只烧一次，活下来的也不再变炭黑）
@@ -393,10 +395,11 @@ func _setup_animation_states() -> void:
 			Callable(self, "_die_anim_speed"), &"", true)
 	## 读报：看傻是「播一次停住」（原版 `REANIM_PLAY_ONCE_AND_HOLD`, rate 8）
 	anim_state.register(ANIM_GASP, ZombieDef.ROLE_GASP, false, 8.0 / REANIM_FPS)
-	## 舞王 / 伴舞：入场太空步 24fps、指天 24fps、举手 18fps（原版 `PlayZombieReanim` 的显式速率）
-	anim_state.register(ANIM_MOONWALK, ZombieDef.ROLE_MOONWALK, true, 24.0 / REANIM_FPS)
-	anim_state.register(ANIM_POINT, ZombieDef.ROLE_POINT, false, 24.0 / REANIM_FPS)
-	anim_state.register(ANIM_ARMRAISE, ZombieDef.ROLE_ARMRAISE, true, 18.0 / REANIM_FPS)
+	## 舞王 / 伴舞：这三段 reanim 是 24fps 导出的（关键帧步长 1/24），
+	## 按 `目标帧率 / 24` 播：太空步 24fps、指天 24fps、举手 18fps
+	anim_state.register(ANIM_MOONWALK, ZombieDef.ROLE_MOONWALK, true, 24.0 / 24.0)
+	anim_state.register(ANIM_POINT, ZombieDef.ROLE_POINT, false, 24.0 / 24.0)
+	anim_state.register(ANIM_ARMRAISE, ZombieDef.ROLE_ARMRAISE, true, 18.0 / 24.0)
 
 
 ## 状态机要的走路角色（撑杆跳过之前 `run`）
@@ -494,6 +497,7 @@ func play_walk(blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
 	if state == State.DIE:
 		return false
 	state = State.WALK
+	_walk_role_override = &""
 	return play_state(ANIM_WALK, false, false, AnimationStateMachine.NO_SPEED,
 			blend_seconds)
 
@@ -501,6 +505,8 @@ func play_walk(blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
 ## 现在走路该播哪个角色：撑杆跳过之前是 `run`（原版 `ZombieInitialize()` 的 `anim_run`），
 ## 落地后 `_vaulted = true`，改播不带杆的 `walk`
 func get_walk_role() -> StringName:
+	if _walk_role_override != &"":
+		return _walk_role_override
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
 		return ZombieDef.ROLE_RUN
 	if _newspaper_mad:
@@ -677,6 +683,7 @@ func play_gasp() -> bool:
 ## 舞王 / 伴舞：太空步入场（24fps，原版 `anim_moonwalk`）
 func play_moonwalk() -> bool:
 	state = State.WALK
+	_walk_role_override = ZombieDef.ROLE_MOONWALK
 	return play_state(ANIM_MOONWALK, false, false, AnimationStateMachine.NO_SPEED,
 			TRANSITION_BLEND_SECONDS)
 
@@ -692,12 +699,14 @@ func play_point() -> bool:
 ## 舞王 / 伴舞：舞蹈里的走步段（原版 `anim_walk`，18fps 再按 `_ground` 精算）
 func play_dance_walk() -> bool:
 	state = State.WALK
+	_walk_role_override = ZombieDef.ROLE_WALK
 	return play_state(ANIM_WALK, false, false, AnimationStateMachine.NO_SPEED, 0.1)
 
 
 ## 舞王 / 伴舞：舞蹈里的举手段（原版 `anim_armraise`，18fps）
 func play_dance_raise() -> bool:
 	state = State.WALK
+	_walk_role_override = ZombieDef.ROLE_WALK
 	return play_state(ANIM_ARMRAISE, false, false, AnimationStateMachine.NO_SPEED, 0.1)
 #endregion
 
