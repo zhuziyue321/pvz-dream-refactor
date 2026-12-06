@@ -11,8 +11,8 @@ class_name TitleScreen
 ##   · 进度跨过 11% / 32% / 54% / 72% / 91% 时各冒一株小芽，最后一处是僵尸头；
 ##     逐帧数据照抄 reanim，见 `loadbar_reanim_data.gd`（18fps，播放到末帧保持）。
 ##
-## ★ 原版 `Update()` 跑在 **100Hz**、靠「帧计数 mTitleStateCounter」算位置，这里也
-##   按 100Hz 定步长推进（`TICK`），不再用 Tween 近似时序 —— 这是「数值对齐」的前提：
+## ★ 原版 `Update()` 跑在 **100Hz**、靠「帧计数 mTitleStateCounter」算位置；这里把那个计数
+##   折成**浮点秒**（1 秒倒数），不再按 tick 步进，也不用 Tween 近似时序：
 ##   原版 `PvzpAnimateCurve` 的 EASE_IN = t²、BOUNCE = 1-|2t-1|（**冲过头再落回起点**），
 ##   所以 logo 最终停在 10、按钮最终停在 **534**（529 只是弹跳的最高点，不是终点）。
 ##   （counter 现在只服务 logo / 按钮 / 草条滑入；进度条本体见下面「条宽度」一条。）
@@ -44,9 +44,15 @@ class_name TitleScreen
 ##
 ## ★ 表现基准是 `../stabledecompile-master/Lawn/Widget/TitleScreen.cpp`（原版行为），
 ##   Dream 只作实现参考。原版的 PopCap logo 段按需求**不实现**（首帧黑屏后直接进标题）。
-##   保留原版的**速度模型**：条宽不是「进度 × 总宽」，而是按 `mBarVel` 每 tick 累加，
-##   由「EASE_IN(进度) 对应宽度 − 当前宽度」做加速度修正，再夹在 [minVel, maxVel]
-##   之间（见 `_advance_bar()`，逐行对应原版 Update 的后半段）。
+##
+## ★ **条宽直连进度，不跟时间走**（按需求改制，原版不是这样）：
+##   原版 `Update()` 后半段用 `mBarVel` 每 tick 累加宽度，靠「EASE_IN(进度) 对应宽度 − 当前宽度」
+##   做加速度修正、再用 `minVel 0.2→0.01 / maxVel 2` 兜底 —— 效果是**条自己按时间爬**，
+##   进度只是给它一个松散的牵引，加载早完了条还在走、加载卡住条也照样往前挪。
+##   这里改成 `_cur_bar_width = 总宽 × 段内进度`（线性，不再走 EASE_IN 曲线）：
+##   条停在哪一格就是加载到了哪一格，加载一完成条立刻满（见 `_update_bar()`）。
+##   滑入的 1 秒里仍按原版不给宽度，滑入结束那一刻以当时的进度为零点重映射，
+##   这样冒芽触发点还是按顺序一株一株冒，不会开场一起跳出来。
 ##
 ## ★ 加载完成后**必须由玩家点击按钮**才进主菜单（原版 mLoadingThreadComplete 之后
 ##   等 ButtonDepress / MouseDown）。只有探针 / 无头跑批那几种场合跳过整段界面
@@ -75,10 +81,8 @@ enum E_Curve { EaseIn, Bounce }
 ## 加载完成后进哪一屏（原版 LoadingCompleted → SelectorScreen）
 const START_MENU_PATH := "res://src/menus/start_menu/start_menu.tscn"
 
-## 原版 `Update()` 的固定步长：100Hz（mTitleStateCounter 每帧 -1）
-const TICK := 0.01
-## 进入 TITLESTATE_SCREEN 时的 counter（原版 mTitleStateDuration = 100）
-const COUNTER_START := 100
+## 进入 TITLESTATE_SCREEN 时的过场计数（原版 mTitleStateDuration = 100 tick = 1 秒）
+const COUNTER_SECONDS := 1.0
 
 ## 加载条（原版 mTotalBarWidth / 16:9 基准 1066x600 下的居中坐标）
 const TOTAL_BAR_WIDTH := 314.0
@@ -102,6 +106,7 @@ const BUTTON_Y_LAND := 534.0
 const BUTTON_Y_PEAK := 529.0
 
 ## 加载没完成时条最多走到 99%，避免「条满了却还没进主菜单」的错觉
+## （条宽直连进度后这条几乎不会生效：进度 < 1 时宽度本来就不到满）
 const BAR_LIMIT_BEFORE_DONE := 0.99
 ## 冒芽触发点（原版 aTriggerPoint 的比例，乘条宽得到**像素**宽度）
 const TRIGGER_RATIOS: Array[float] = [0.11, 0.32, 0.54, 0.72, 0.91]
@@ -110,19 +115,6 @@ const ZOMBIE_HEAD_TRIGGER := 4
 ## 冒芽原点：原版 aPosX = 触发点像素 + 225，aPosY = 511
 ## 225 是原版 800 画面里「条起点 239 − 14」，换成 16:9 基准后同样取「BAR_X − 14」
 const SPROUT_ORIGIN := Vector2(BAR_X - 14.0, 511.0)
-
-## 加载条速度模型（原版 TitleScreen::Update）：每 tick 累加 mBarVel，
-## 由「EASE_IN(进度) 对应宽度 − 当前宽度」修正加速度，再夹在 [minVel, maxVel]
-const BAR_VEL_INIT := 0.2
-const BAR_MAX_VELOCITY := 2.0
-const BAR_MIN_VELOCITY_START := 0.2
-const BAR_MIN_VELOCITY_END := 0.01
-const BAR_ACCEL_START := 0.0001
-const BAR_ACCEL_END := 0.00001
-## 进度变化超过这个阈值才更新速度（原版 aLoadingPercent > mPrev + 0.01）
-const BAR_PROGRESS_STEP := 0.01
-## 原版估算总加载时间的兜底值（毫秒）
-const BAR_ESTIMATE_FALLBACK_MS := 3000.0
 
 ## 同时在途的线程加载请求上限
 ##
@@ -165,18 +157,11 @@ const FRAME_TIME := 1.0 / LoadBarReanimData.FRAME_RATE
 
 var _state: E_State = E_State.WaitFirstDraw
 var _finished := false
-## 原版 mTitleStateCounter：100 → 0，驱动 logo 与按钮/草条的位置
-var _counter := COUNTER_START
-## 100Hz 定步长累加器
-var _tick_accum := 0.0
+## 原版 mTitleStateCounter：1.0 → 0（秒），驱动 logo 与按钮/草条的位置
+var _counter := COUNTER_SECONDS
 
-## 原版 mTitleAge：启动以来的 tick 数（估算加载总时长用，不随状态清零）
-var _title_age := 0
-## 原版 mBarVel / mBarStartProgress / mPrevLoadingPercent / mNeedToInit
-var _bar_vel := BAR_VEL_INIT
-var _bar_start_progress := 0.0
-var _prev_loading_percent := 0.0
-var _need_to_init := true
+## 条宽重映射的零点（滑入结束那一刻的进度）；-1 = 还没取过
+var _bar_start_progress := -1.0
 
 ## 预热清单与进度（`_groups` 是分阶段清单，`_paths` 是摊平后的派发队列）
 var _groups: Array[Dictionary] = []
@@ -205,7 +190,7 @@ var _load_start_msec := 0
 ## 原版 mLoadingThreadComplete
 var _thread_complete := false
 
-## 当前草皮可见宽度（像素）：由 `_advance_bar()` 朝实际进度对应的宽度逼近
+## 当前草皮可见宽度（像素）：= 总宽 × 加载进度（见 `_update_bar()`，不是按时间累加出来的）
 var _cur_bar_width := 0.0
 ## 哪些触发点已经冒过芽（防止同一触发点重复生成）
 var _triggered: Array[bool] = []
@@ -261,20 +246,24 @@ func _process(delta: float) -> void:
 		E_State.Loading:
 			## 真实加载每帧都推进（原版的 loading thread 与 UI 帧无关）
 			_thread_complete = _pump_loading()
-			## counter 与进度条都按原版 100Hz 定步长推进
-			_advance_ticks(delta)
+			## counter（入场动画）按秒走，条宽按加载进度走
+			_advance_time(delta)
 			_apply_layout()
 		E_State.Ready:
 			## 加载完就停在这里等玩家点按钮，不再自己往下走
 			pass
 
 
-## 100Hz 定步长累加：把 delta 切成 tick 交给 `_tick_update()`
-func _advance_ticks(delta: float) -> void:
-	_tick_accum += delta
-	while _tick_accum >= TICK:
-		_tick_accum -= TICK
-		_tick_update()
+## 过场计数倒数 + 进度条刷新
+##
+## counter 是**入场动画**的时间轴（logo / 按钮 / 草条滑入），到点后条宽按加载进度刷新 ——
+## 条本身不再跟时间走，只有这段 1 秒滑入还按秒算。
+func _advance_time(delta: float) -> void:
+	if _counter > 0.0:
+		_counter = maxf(_counter - delta, 0.0)
+	if _state != E_State.Loading or _counter > 0.0:
+		return
+	_update_bar()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -301,7 +290,7 @@ func _enter_loading() -> void:
 	_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status.text = TEXT_LOADING
 
-	_counter = COUNTER_START
+	_counter = COUNTER_SECONDS
 	_thread_complete = false
 	_in_flight.clear()
 	_loaded_index = 0
@@ -313,10 +302,7 @@ func _enter_loading() -> void:
 	_build_stages()
 	_load_start_msec = Time.get_ticks_msec()
 	_cur_bar_width = 0.0
-	_bar_vel = BAR_VEL_INIT
-	_bar_start_progress = 0.0
-	_prev_loading_percent = 0.0
-	_need_to_init = true
+	_bar_start_progress = -1.0
 	_dirt.position = Vector2(0.0, DIRT_OFFSET_Y)
 	_apply_layout()
 
@@ -366,86 +352,59 @@ func _finish() -> void:
 #endregion
 
 
-#region 100Hz 步进 + 进度条
-## 每次 tick：age +1、counter 递减；counter 归零后才开始推进加载条
-## （原版 Update 里 `if (mTitleStateCounter > 0) return;`，滑入期间条宽保持 0）
-func _tick_update() -> void:
-	_title_age += 1
-	if _counter > 0:
-		_counter -= 1
-	if _state != E_State.Loading or _counter > 0:
-		return
-	_advance_bar()
-
-
-## 加载条推进：逐行对应原版 `TitleScreen::Update()` 后半段
+#region 过场计时 + 进度条
+## 刷新条宽：**宽度 = 总宽 × 进度**，条停在哪就是加载到哪（不按时间累加）
 ##
-## 原版进度来自 loading thread，这里来自 `_current_progress()`（读完的资源条数 / 模组）。
-## 视觉上不复用「进度 × 总宽」：mBarVel 每 tick 累加，目标宽度按 EASE_IN(loadingPercent) 取，
-## 用宽度差的平方做加速度修正，再夹在 [minVelocity, maxVelocity]，所以条会先冲后缓、不会瞬移。
-func _advance_bar() -> void:
+## 对比原版 `TitleScreen::Update()` 后半段：原版 `mCurBarWidth += mBarVel` 是时间积分，
+## 进度只通过「EASE_IN(进度) 宽度 − 当前宽度」的加速度松散牵引，所以条会按自己的节奏爬 ——
+## 加载早就完了条还在走、某一条卡住条也照样往前挪。这里改成直接映射：
+##   · 零点在滑入结束那一帧取（`_bar_start_progress`），段内进度线性映射到 0~总宽；
+##     这样冒芽触发点还是按 11/32/54/72/91% 的顺序一株一株来，不会开场一次性跳出来。
+##   · 加载线程一完成就置满并进 Ready —— 条满 = 加载真的完，不会再出现「满了还在等」。
+##   · 不再用 EASE_IN 曲线（曲线会让条位和真实进度不成比例，与「直连进度」相矛盾）。
+func _update_bar() -> void:
 	var progress := _current_progress()
 
-	## 原版 mNeedToInit：记下起点的真实进度（最多 0.9），并按估算剩余时间给初速度
-	if _need_to_init:
-		_need_to_init = false
-		_bar_start_progress = minf(progress, 0.9)
-		var estimated := BAR_ESTIMATE_FALLBACK_MS
-		if progress > 0.000001:
-			estimated = float(_title_age) / progress
-		var load_time := clampf(estimated * (1.0 - progress), 100.0, BAR_ESTIMATE_FALLBACK_MS)
-		_bar_vel = TOTAL_BAR_WIDTH / load_time
+	if _bar_start_progress < 0.0:
+		## 滑入刚结束：以此刻的进度为零点（已经加载完就记 1.0，下面直接置满）
+		_bar_start_progress = progress
 
 	var loading_percent := 1.0
 	if _bar_start_progress < 1.0:
 		loading_percent = (progress - _bar_start_progress) / (1.0 - _bar_start_progress)
 	loading_percent = clampf(loading_percent, 0.0, 1.0)
+	if not _thread_complete:
+		loading_percent = minf(loading_percent, BAR_LIMIT_BEFORE_DONE)
 
 	var prev_width := _cur_bar_width
-	_cur_bar_width += _bar_vel
-	if not _thread_complete:
-		_cur_bar_width = minf(_cur_bar_width, TOTAL_BAR_WIDTH * BAR_LIMIT_BEFORE_DONE)
-	elif _cur_bar_width > TOTAL_BAR_WIDTH:
-		_cur_bar_width = TOTAL_BAR_WIDTH
-
-	if loading_percent > _prev_loading_percent + BAR_PROGRESS_STEP or _thread_complete:
-		var bar_width := TOTAL_BAR_WIDTH * loading_percent * loading_percent
-		var diff := bar_width - _cur_bar_width
-		var accel := lerpf(BAR_ACCEL_START, BAR_ACCEL_END, loading_percent)
-		if _thread_complete:
-			accel = BAR_ACCEL_START
-		_bar_vel += diff * absf(diff) * accel
-		var min_velocity := lerpf(BAR_MIN_VELOCITY_START, BAR_MIN_VELOCITY_END, loading_percent)
-		_bar_vel = clampf(_bar_vel, min_velocity, BAR_MAX_VELOCITY)
-		_prev_loading_percent = loading_percent
-
+	_cur_bar_width = TOTAL_BAR_WIDTH * loading_percent
 	_fire_triggers(prev_width)
 
-	if _thread_complete and _cur_bar_width >= TOTAL_BAR_WIDTH - 0.01:
+	if _thread_complete:
 		_cur_bar_width = TOTAL_BAR_WIDTH
 		_enter_ready()
 
 
-## 原版 Draw() 里每帧算的 logo y / 按钮 y（都按 100Hz 的 counter 取值）
+## 原版 Draw() 里每帧算的 logo y / 按钮 y（counter 已折成秒：1.0 → 0）
 func _apply_layout() -> void:
 	if _state == E_State.WaitFirstDraw:
 		return
 
 	var logo_y: float
-	if _counter > 60:
-		logo_y = _animate_curve(100.0, 60.0, float(_counter),
+	if _counter > 0.6:
+		logo_y = _animate_curve(1.0, 0.6, _counter,
 			LOGO_Y_START, LOGO_Y_LAND, E_Curve.EaseIn)
 	else:
-		logo_y = _animate_curve(60.0, 50.0, float(_counter),
+		logo_y = _animate_curve(0.6, 0.5, _counter,
 			LOGO_Y_LAND, LOGO_Y_PEAK, E_Curve.Bounce)
 	_logo.position.y = roundf(logo_y)
 
 	var button_y: float
-	if _counter > 10:
-		button_y = _animate_curve(60.0, 10.0, float(_counter),
+	if _counter > 0.1:
+		button_y = _animate_curve(0.6, 0.1, _counter,
 			BUTTON_Y_START, BUTTON_Y_LAND, E_Curve.EaseIn)
 	else:
-		button_y = _animate_curve(10.0, 0.0, float(_counter),
+		button_y = _animate_curve(0.1, 0.0, _counter,
 			BUTTON_Y_LAND, BUTTON_Y_PEAK, E_Curve.Bounce)
 	_set_button_y(roundf(button_y))
 
