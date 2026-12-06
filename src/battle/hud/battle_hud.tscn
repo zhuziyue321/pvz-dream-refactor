@@ -1,4 +1,4 @@
-[gd_scene load_steps=16 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Script" path="res://src/battle/hud/battle_hud.gd" id="1_hud"]
 [ext_resource type="Texture2D" path="res://pak/images/ShovelBank.png" id="2_shovel_bank"]
@@ -12,6 +12,7 @@
 [ext_resource type="Texture2D" path="res://pak/images/APPROACHING.png" id="10_approach"]
 [ext_resource type="Texture2D" path="res://pak/images/FinalWave.png" id="11_final"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="12_font"]
+[ext_resource type="Texture2D" path="res://pak/images/coinbank.png" id="13_coinbank"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_meter_under"]
 atlas = ExtResource("4_meter")
@@ -187,3 +188,33 @@ offset_right = 561.0
 offset_bottom = 370.0
 mouse_filter = 2
 texture = ExtResource("11_final")
+[node name="CoinBank" type="Control" parent="Board"]
+visible = false
+offset_left = 57.0
+offset_top = 568.0
+offset_right = 185.0
+offset_bottom = 599.0
+mouse_filter = 2
+
+[node name="Bg" type="TextureRect" parent="Board/CoinBank"]
+offset_right = 128.0
+offset_bottom = 31.0
+mouse_filter = 2
+texture = ExtResource("13_coinbank")
+
+[node name="Amount" type="Label" parent="Board/CoinBank"]
+offset_left = 36.0
+offset_top = 8.0
+offset_right = 116.0
+offset_bottom = 30.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.706, 1, 0.353, 1)
+theme_override_colors/font_outline_color = Color(0.06, 0.14, 0.03, 1)
+theme_override_constants/outline_size = 2
+theme_override_fonts/font = ExtResource("12_font")
+theme_override_font_sizes/font_size = 14
+text = "$0"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+

@@ -100,11 +100,15 @@ const LOOT_SEED_SCALE := 1.0
 ## 等玩家点开战利品的轮询间隔（原版奖励**不会自己消失**，这里也不设超时）
 const LOOT_WAIT_STEP := 0.05
 ## 点开时飞散出来的币（原版 `Coin::FanOutCoins()`）
-const LOOT_COIN_SCENE := "res://src/battle/loot/loot_coin.tscn"
+const COIN_SCENE := "res://src/battle/coin/coin.tscn"
 ## 散开初速（原版 `mVelX = 5*sinθ` / `mVelY = 5*cosθ`，每 tick）
-const LOOT_COIN_FAN_SPEED := 5.0
+const COIN_FAN_SPEED := 5.0
 ## 钱袋在棋盘上的位置（原版 `UpdateCollected()` 里钱飞去的 `(49, 558)`，再补半个币的中心）
-const LOOT_COIN_BANK := Vector2(79.0, 580.0)
+const COIN_BANK_BOARD_POS := Vector2(79.0, 580.0)
+## 结算前最多等飞在路上的币多久（原版是每枚当场 `AddCoins`，这里补一个上限防卡死）
+const COIN_SETTLE_MAX_WAIT := 3.0
+## 小推车折的币从车头偏 (40, 40) 冒出来（原版 `Board::Update()` 的 `mScoreNextMowerCounter` 段）
+const MOWER_COIN_OFFSET := Vector2(40.0, 40.0)
 ## 点开后棋盘淡出的总时长（原版 `mBoardFadeOutCounter = 600` tick）
 const LOOT_FADE_SECONDS := 6.0
 ## 淡出里「转白」的那一段（原版 `DrawFadeOut()` 只取 counter 200..0）
@@ -114,9 +118,6 @@ const LOOT_LIGHTFILL_AT := 3.0
 ## 没用掉的小推车换金币：200 tick 后开换、每 40 tick 一辆（原版 `mScoreNextMowerCounter`）
 const MOWER_COIN_FIRST_DELAY := 2.0
 const MOWER_COIN_INTERVAL := 0.4
-## 一辆车折多少钱（原版金币 5 / 重玩银币 1）
-const MOWER_COIN_GOLD := 5
-const MOWER_COIN_SILVER := 1
 ## 首周目这几关还不给推车换钱（原版 `CanDropLoot()`：冒险要到第 11 关）
 const MOWER_COIN_MIN_LEVEL := 11
 ## 白场与颁奖屏的层号（白场要在战利品上面、颁奖屏在上面；`Overlay` 是 4096）
@@ -177,6 +178,8 @@ var _level_loot: LootDef = null
 var _level_is_replay := false
 ## 本关战利品入账的金币（写进通关记录；原版关卡奖励本身不给钱，模组战利品可以配）
 var _level_coins := 0
+## 还在飞向钱袋、尚未记账的币数（结算前要等它们落袋）
+var _coins_in_flight := 0
 ## 最后一只僵尸倒下的位置（棋盘坐标；战利品就掉在那里，原版掉最后一只僵尸处）
 var _last_zombie_death := Vector2.ZERO
 ## 场上还没被点开的战利品（退出关卡时要一起清掉）
@@ -879,10 +882,9 @@ func gain_level_loot(loot: String) -> void:
 	if not is_instance_valid(self) or _leaving:
 		return
 	var picked_at := drop.position if is_instance_valid(drop) else _loot_spawn_position()
-	_level_coins += loot_def.coins
 	## 点开那一拍：星爆 + 飞散的币（原版 `Coin::Collect()` 里那两发），然后才开始淡出
 	_spawn_loot_collect_fx(loot_def, picked_at)
-	Log.info("战斗场景：战利品已收（%s / %s / 金币 +%d）"
+	Log.info("战斗场景：战利品已收（%s / %s / 面值 %d）"
 		% [String(loot_def.id), loot_def.display_name, loot_def.coins])
 	await _fade_out_level()
 
@@ -893,8 +895,8 @@ func gain_level_loot(loot: String) -> void:
 ##   · `FanOutCoins()`：钱袋 5 金币 / 奖杯 1 钻石 / 第 50 关银向日葵 3 钻石 / 金向日葵 5 钻石，
 ##     向上扇开 80 tick 后飞向钱袋角落（`(49, 558)`）收掉。
 ##
-## 这些币**只做表现**：面值已经由 `LootDef.coins` 一次性记进 `_level_coins`，
-## 再让每一枚加一遍会翻倍（原版是每枚 `ScoreCoin()`，总额一样）。
+## 每一枚飞进钱袋都会 [signal Coin.scored]，宿主在 [method _add_coins] 里记账并点亮左下角钱库 ——
+## 所以这里的币是**真钱**，`LootDef.coins` 只是给日志 / 文档看的合计值，不再单独入账。
 func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
 	if def == null or _ui_layer == null:
 		return
@@ -905,24 +907,77 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
 	var plan := LootAwards.fan_out(def.award)
 	if plan.is_empty():
 		return
+	var bank := _coin_bank_target()
+	for entry: Dictionary in plan:
+		var type := Coin.Type.GOLD if String(entry.get("kind", "gold")) == "gold" \
+			else Coin.Type.DIAMOND
+		var count := maxi(int(entry.get("count", 1)), 1)
+		for index in count:
+			var coin := _spawn_coin(type, at, bank)
+			if coin == null:
+				return
+			## 原版角度 = PI/2 + PI*(i+1)/(n+1)：从右上方扇到左上方
+			var angle := PI * 0.5 + PI * float(index + 1) / float(count + 1)
+			coin.launch(Vector2(sin(angle), cos(angle)) * COIN_FAN_SPEED)
+
+
+## 造一枚钱挂到 `UILayer`（屏幕坐标）：[param at] 出生点，[param bank] 钱袋落点
+func _spawn_coin(type: Coin.Type, at: Vector2, bank: Vector2) -> Coin:
+	var coin := AssetRegistry.instantiate(COIN_SCENE) as Coin
+	if coin == null:
+		Log.error("战斗场景：金币场景实例化失败（%s）" % COIN_SCENE)
+		return null
+	coin.setup(type, bank)
+	coin.scored.connect(_on_coin_scored)
+	_ui_layer.add_child(coin)
+	coin.position = at
+	_coins_in_flight += 1
+	return coin
+
+
+## 钱袋落点（屏幕坐标）：棋盘 `(49, 558)` 再补半个币的中心
+func _coin_bank_target() -> Vector2:
 	var origin := Vector2.ZERO
 	if _manager != null and _manager.get_map() != null:
 		origin = _manager.get_map().get_battle_origin()
-	for entry: Dictionary in plan:
-		var kind := LootCoin.Kind.GOLD if String(entry.get("kind", "gold")) == "gold" \
-			else LootCoin.Kind.DIAMOND
-		var count := maxi(int(entry.get("count", 1)), 1)
-		for index in count:
-			var coin := AssetRegistry.instantiate(LOOT_COIN_SCENE) as LootCoin
-			if coin == null:
-				Log.error("战斗场景：散币场景实例化失败（%s）" % LOOT_COIN_SCENE)
-				return
-			coin.setup(kind, origin + LOOT_COIN_BANK)
-			_ui_layer.add_child(coin)
-			coin.position = at
-			## 原版角度 = PI/2 + PI*(i+1)/(n+1)：从右上方扇到左上方
-			var angle := PI * 0.5 + PI * float(index + 1) / float(count + 1)
-			coin.launch(Vector2(sin(angle), cos(angle)) * LOOT_COIN_FAN_SPEED)
+	return origin + COIN_BANK_BOARD_POS
+
+
+## 记一笔钱：本关合计 + 左下角钱库（原版 `Coin::ScoreCoin()` → `AddCoins` + `ShowCoinBank()`）
+##
+## 真正进钱包在通关结算那一步（`AdventureProgress.complete_level(level, _level_coins)`），
+## 这里只累计本关；钱库显示的是「钱包 + 本关已拾取」，与结算后的总额一致。
+func _add_coins(value: int) -> void:
+	if value <= 0:
+		return
+	_level_coins += value
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	_hud.set_coins(_wallet_coins() + _level_coins)
+
+
+## 一枚币落袋（[signal Coin.scored]）：先销在途计数，再记账
+func _on_coin_scored(value: int) -> void:
+	_coins_in_flight = maxi(_coins_in_flight - 1, 0)
+	_add_coins(value)
+
+
+## 等飞向钱袋的币全部落袋（结算前调，免得这几枚记在本关合计之外）
+func _wait_coins_settled() -> void:
+	if _coins_in_flight <= 0:
+		return
+	var waited := 0.0
+	while _coins_in_flight > 0 and waited < COIN_SETTLE_MAX_WAIT:
+		if not is_instance_valid(self) or _leaving:
+			return
+		await _wait(LOOT_WAIT_STEP)
+		waited += LOOT_WAIT_STEP
+
+
+## 钱包里已有的钱（当前用户档的 `coins`）
+func _wallet_coins() -> int:
+	var profile := UserManager.get_current_profile()
+	return profile.coins if profile != null else 0
 
 
 ## 本关该掉哪件战利品（原版 `Zombie::TrySpawnLevelAward()` 的三支）
@@ -1099,18 +1154,25 @@ func _fade_out_level() -> void:
 ## 没用掉的小推车逐辆折金币（原版 `Board::Update()` 里 `mScoreNextMowerCounter` 那段）
 ##
 ## 200 tick 后开换、每 40 tick 一辆；首周目 1~10 关不换（`CanDropLoot()` 卡第 11 关）；
-## 重打给银币（1 枚），首通给金币（5 枚）。
+## 重打给银币（1），首通给金币（5）。币从车头 `+(40, 40)` 冒出来，直接进收集飞向钱袋。
 func _convert_mowers_to_coins() -> void:
 	if _manager == null or not _can_drop_mower_coins():
 		return
-	var value := MOWER_COIN_SILVER if _level_is_replay else MOWER_COIN_GOLD
+	var type := Coin.Type.SILVER if _level_is_replay else Coin.Type.GOLD
+	var bank := _coin_bank_target()
 	await _wait(MOWER_COIN_FIRST_DELAY)
 	while is_instance_valid(self) and not _leaving:
 		var mower := _manager.get_bottom_mower()
 		if mower == null:
 			return
+		var origin := Vector2.ZERO
+		if _manager != null and _manager.get_map() != null:
+			origin = _manager.get_map().get_battle_origin()
+		var at := origin + mower.position + MOWER_COIN_OFFSET
 		mower.die()
-		_level_coins += value
+		var coin := _spawn_coin(type, at, bank)
+		if coin != null:
+			coin.collect_now()
 		_play_sfx(SFX_POINTS)
 		await _wait(MOWER_COIN_INTERVAL)
 
@@ -1239,6 +1301,10 @@ func finish_level() -> void:
 	if _level_finished or _flow == null:
 		return
 	_level_finished = true
+	## 先等还在飞的币落袋，否则推车那几枚会落在本关合计之外（原版每枚当场 `AddCoins`）
+	await _wait_coins_settled()
+	if not is_instance_valid(self):
+		return
 	var won := _flow.phase == BattleFlow.Phase.WIN
 	var result: Dictionary = {}
 	if won:

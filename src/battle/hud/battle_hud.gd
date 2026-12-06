@@ -44,6 +44,8 @@ signal shovel_toggled(held: bool)
 
 ## 原版棋盘尺寸（`BOARD_WIDTH` / `BOARD_HEIGHT`）
 const BOARD_SIZE := Vector2(800.0, 600.0)
+## 原版逻辑帧率（100 tick/秒）：钱库的 1000 / 15 tick 计时按它走
+const TICK_RATE := 100.0
 ## 卡槽栏场景
 const SEED_BANK_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
 ## 铲子底板贴图；按钮上的图标与跟手光标用同一张 `Shovel_hi_res.png`（`IMAGE_SHOVEL_HI_RES`，
@@ -109,6 +111,15 @@ const SEED_BANK_SLIDE_TIME := 0.25
 ## 卡槽栏收起时的 y：整条底板正好藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：
 ## `mSeedBank->Move(SEED_BANK_OFFSET_X, -IMAGE_SEEDBANK->GetHeight() + WIDESCREEN_OFFSETY)`）
 const SEED_BANK_HIDDEN_Y := -87.0
+## 钱库（左下角 `coinbank.png` 128x31 在 `(57, 599 - 31)`，原版 `Board::DrawUICoinBank()`）
+const COIN_BANK_X := 57.0
+## 原版 `DrawUICoinBank()` 画在 `(57, 599 - 31)`，底边贴 599
+const COIN_BANK_BOTTOM := 599.0
+## 原版 `ShowCoinBank()` 默认亮 1000 tick = 10 秒，最后 15 tick 淡出
+const COIN_BANK_SHOW_TICKS := 1000
+const COIN_BANK_FADE_TICKS := 15
+## 钱数文字色：原版 `Color(180, 255, 90)`，右端对齐 `x + 116`、基线 `y + 24`
+const COIN_BANK_TEXT_COLOR := Color(0.706, 1.0, 0.353, 1.0)
 
 ## 逻辑卡槽（阳光 / 冷却 / 选中的卡）
 var _bank: SeedBank = null
@@ -139,6 +150,8 @@ var _seed_bank_tween: Tween = null
 ## 木牌三段 / 文字的原始位置（按下态整体 +1 像素，抬起要还原）
 var _menu_base_positions: Array[Vector2] = []
 var _menu_label_base := Vector2.ZERO
+## 钱库还剩多少 tick 要亮（原版 `mCoinBankFadeCount`；<= 0 不画）
+var _coin_bank_left := 0.0
 
 @onready var _board: Control = $Board
 @onready var _seed_bank_slot: Control = $Board/SeedBankSlot
@@ -160,6 +173,8 @@ var _menu_label_base := Vector2.ZERO
 @onready var _flag_layer: Control = $Board/ProgressMeter/Flags
 @onready var _approach: TextureRect = $Board/ApproachImage
 @onready var _final_wave: TextureRect = $Board/FinalWaveImage
+@onready var _coin_bank: Control = $Board/CoinBank
+@onready var _coin_bank_amount: Label = $Board/CoinBank/Amount
 
 
 func _ready() -> void:
@@ -182,6 +197,9 @@ func _ready() -> void:
 	_approach.hide()
 	_final_wave.hide()
 	_progress.hide()
+	_coin_bank.position = Vector2(COIN_BANK_X, COIN_BANK_BOTTOM - _coin_bank.size.y)
+	_coin_bank_amount.add_theme_color_override("font_color", COIN_BANK_TEXT_COLOR)
+	hide_coin_bank()
 	## 过场里卡槽整条在屏幕上方，由宿主在对应时机 `introduce_seed_bank()` 放下来
 	hide_seed_bank()
 	set_process(true)
@@ -397,6 +415,52 @@ func _make_flag_part(texture: Texture2D, cel: int, pos: Vector2) -> TextureRect:
 #endregion
 
 
+#region 钱库（原版 `Board::DrawUICoinBank()`）
+## 写钱数：顺便让左下角那块亮起来（原版 `ScoreCoin()` → `ShowCoinBank()`）
+func set_coins(amount: int, show: bool = true) -> void:
+	_coin_bank_amount.text = format_money(amount)
+	if show:
+		show_coin_bank()
+
+
+## 亮 1000 tick（10 秒），最后 15 tick 淡掉
+func show_coin_bank(ticks: int = COIN_BANK_SHOW_TICKS) -> void:
+	_coin_bank_left = maxf(float(ticks), float(COIN_BANK_FADE_TICKS))
+	_coin_bank.visible = true
+	_apply_coin_bank_alpha(255)
+
+
+func hide_coin_bank() -> void:
+	_coin_bank_left = 0.0
+	_coin_bank.visible = false
+
+
+func is_coin_bank_visible() -> bool:
+	return _coin_bank.visible
+
+
+func get_coin_bank_amount_text() -> String:
+	return _coin_bank_amount.text
+
+
+## 原版 `anAlpha = ClampInt(255 * mCoinBankFadeCount / 15, 0, 255)`
+func _apply_coin_bank_alpha(alpha: int) -> void:
+	_coin_bank.modulate.a = clampf(float(alpha) / 255.0, 0.0, 1.0)
+
+
+## 原版 `LawnApp::GetMoneyString()`：显示值 = 金币数 × 10，`$` + 千分位
+static func format_money(coins: int) -> String:
+	var digits := str(maxi(coins, 0) * 10)
+	var out := ""
+	for i in range(digits.length() - 1, -1, -1):
+		out = digits[i] + out
+		var placed := digits.length() - i
+		if placed % 3 == 0 and i > 0:
+			out = "," + out
+	return "$" + out
+#endregion
+
+
 #region 大字提示
 ## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
 ## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
@@ -500,3 +564,10 @@ func _process(delta: float) -> void:
 		if _banner_left <= 0.0:
 			_approach.hide()
 			_final_wave.hide()
+	if _coin_bank_left > 0.0:
+		_coin_bank_left -= delta * TICK_RATE
+		if _coin_bank_left <= 0.0:
+			hide_coin_bank()
+		else:
+			_apply_coin_bank_alpha(int(clampf(
+				255.0 * _coin_bank_left / COIN_BANK_FADE_TICKS, 0.0, 255.0)))
