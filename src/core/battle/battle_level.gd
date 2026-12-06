@@ -380,6 +380,19 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 			continue
 		ids.append(zombie_id)
 	return ids
+
+
+## 整关出怪表预生成时对某一波的加工（默认原样返回）：一关专属的「固定客串」挂这里
+##
+## 原版 `Board::PickZombieWaves()` 里夹带这类特殊只（4-10 中段的雪人就是这种），
+## 本作把「什么时候额外来一只」的决定权留给关卡脚本：只数 / 权重仍归 `ZombieWaves`，
+## 本钩子只做增删，不重算点数。预览僵尸读的是同一份表，所以加进来的只也会被统计。
+##
+## [param wave] 1 起；[param total] 本局总波数（已按二周目 / 迷你 boss 换算）；
+## [param round_index] 1 = 首周目。
+func decorate_wave(wave_ids: Array[StringName], _wave: int, _total: int,
+		_round_index: int) -> Array[StringName]:
+	return wave_ids
 #endregion
 
 
