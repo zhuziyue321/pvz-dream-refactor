@@ -32,15 +32,22 @@ func run(host: Node) -> void:
 	_baseline = int(progress.get("count", 0))
 	## 阳光够不够看当前余额，不看增量；其余三种看「比这一步开始时多了几个」
 	await wait_until(host, func() -> bool: return _satisfied(host), timeout)
+	## 玩家退关时宿主在这里已经被释放，`wait_until` 会直接返回：
+	## 这一下不能再把它塞进带 `Node` 类名的形参（会抛 previously freed），判定交给 `_satisfied` 里的判空
 	is_done = _satisfied(host)
 
 
-func _read(host: Node) -> Dictionary:
+## 读宿主的计数 / 余额；宿主已释放时当空表（协程醒来时它可能已经没了）
+##
+## [param host] 故意**不标 `Node`**：已释放的实例进不了类型检查，只会在主循环里抛错（同基类 `_is_host_alive`）。
+func _read(host) -> Dictionary:
+	if not is_instance_valid(host):
+		return {}
 	var raw: Variant = host.get_tutorial_progress(int(kind), plant_id)
 	return raw if raw is Dictionary else {}
 
 
-func _satisfied(host: Node) -> bool:
+func _satisfied(host) -> bool:
 	if not is_instance_valid(host):
 		return false
 	var progress := _read(host)

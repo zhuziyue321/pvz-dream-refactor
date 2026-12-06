@@ -48,7 +48,9 @@ func wait_seconds(host, seconds: float) -> void:
 
 
 ## 轮询等待条件成立；timeout 大于 0 时最多等这么多秒（0 = 一直等）
-func wait_until(host: Node, condition: Callable, timeout: float = 0.0) -> void:
+##
+## `host` 同 `wait_seconds`：**不标 `Node`**，宿主被释放后协程醒来还要能把它传进来判空。
+func wait_until(host, condition: Callable, timeout: float = 0.0) -> void:
 	var waited := 0.0
 	while true:
 		## 先判宿主再动它：宿主已被释放时不能再传给 `wait_seconds(node, ...)` 那类带类型形参

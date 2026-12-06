@@ -85,6 +85,8 @@ var value: int = DEFAULT_VALUE
 var sun_scale: float = DEFAULT_SCALE
 ## 落地的 y（reanim 原点坐标；生成方写进 `begin_fall()`）
 var _ground_y := 0.0
+## 落地后停留多久开始淡出；<= 0 = 不淡出、一直留着等玩家点（教程那颗，见 `begin_fall()`）
+var _linger := LINGER_SECONDS
 ## 飞到哪儿（卡槽附近的 reanim 原点坐标）
 var _collect_target := Vector2.ZERO
 ## 当前状态
@@ -119,10 +121,15 @@ func setup(sun_value: int, collect_target: Vector2,
 
 
 ## 开始下落：从当前 y 匀速落到 [param ground_y]（reanim 原点坐标）
-func begin_fall(ground_y: float) -> void:
+##
+## [param linger_seconds] = 落地后停留多久开始淡出；传 `<= 0` 就**不淡出**，一直留着等玩家点。
+## 只有教程那颗这么用（`SkySunSpawner.spawn_tutorial()`）：教程流程是「等玩家收走这颗」的线性 await，
+## 阳光自己淡出就等于把进度卡死 —— 原版那颗也是 750 tick 后消失，但原版进程不等它，这里必须留住。
+func begin_fall(ground_y: float, linger_seconds: float = LINGER_SECONDS) -> void:
 	_ground_y = ground_y
+	_linger = linger_seconds
+	_linger_left = _linger
 	_state = State.FALLING
-	_linger_left = LINGER_SECONDS
 
 
 ## 植物产阳光：从当前位置向上冒一下再落回（原版 `COIN_MOTION_FROM_PLANT`）
@@ -184,13 +191,15 @@ func _process(delta: float) -> void:
 			position.y = minf(position.y + FALL_SPEED * delta, _ground_y)
 			if position.y >= _ground_y:
 				_state = State.LANDED
-				_linger_left = LINGER_SECONDS
+				_linger_left = _linger
 		State.POPPING:
 			_drive_pop(delta)
 		State.LANDED:
-			_linger_left -= delta
-			if _linger_left <= 0.0:
-				_fade_out()
+			## `_linger <= 0`（教程阳光）= 不淡出，等玩家自己点
+			if _linger > 0.0:
+				_linger_left -= delta
+				if _linger_left <= 0.0:
+					_fade_out()
 		State.COLLECTED:
 			_drive_collected(delta)
 		_:

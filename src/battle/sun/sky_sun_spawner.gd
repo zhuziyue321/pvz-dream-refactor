@@ -166,6 +166,10 @@ func spawn_from_plant(at: Vector2, value: int,
 ## 教程专属：按关卡给的落点掉一颗阳光（原版 1-1 教学当场掉一颗，不走节拍器）
 ##
 ## 与天降阳光同一套实体 / 入账链路，只是横向与落地 y 由关卡脚本指定。
+## 唯一不同：**落地后不淡出**（`begin_fall(at.y, 0.0)`）。教程流程是「等玩家收走这颗」的线性 await
+## （`BattleEventWaitAction.Kind.COLLECT_SUN`），阳光自己 7.5 秒后消失 = 教程永远等不到、进度卡死；
+## 原版那颗也 750 tick 后消失，但原版教程不等它（提示条挂着、后面的天降阳光照旧），本作教程排开战
+## 之前、节拍器还没启动，场上不会再掉第二颗，所以这里必须把它留到被点走。
 func spawn_tutorial(at: Vector2, value: int) -> Sun:
 	if _manager == null or _layer == null:
 		Log.warn("教程阳光：阳光层还没接上，这一颗被丢弃")
@@ -175,7 +179,7 @@ func spawn_tutorial(at: Vector2, value: int) -> Sun:
 		return null
 	sun.position = Vector2(at.x, SPAWN_START_Y + Sun.CENTER_OFFSET.y)
 	_layer.add_child(sun)
-	sun.begin_fall(at.y)
+	sun.begin_fall(at.y, 0.0)
 	return sun
 
 
