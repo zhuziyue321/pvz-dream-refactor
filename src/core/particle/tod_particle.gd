@@ -39,7 +39,8 @@ extends Node2D
 ##   · `spawn_min_active`：`SpawnMinActive 15,0 30,20 45,40` 这种「时间轴保底数量」，
 ##     每个 tick 把存活数补到当前档位（原版就是一直补，不是一次性撒一把）；
 ##   · `even_spacing`：原版 `EmitterType CircleEvenSpacing`，按槽位均匀分角度、再抖一点；
-##   · `particle_alpha_fade_in`：`ParticleAlpha 0 1,20 1,90 0` 开头的「淡入」段。
+##   · `particle_alpha_fade_in`：`ParticleAlpha 0 1,20 1,90 0` 开头的「淡入」段；
+##   · `spin_start`：`ParticleSpinAngle 270` 这种固定初始角度（`RandomLaunchSpin 0` 时用）。
 ##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
@@ -211,6 +212,8 @@ func _make_particle() -> Particle:
 	particle.scale = particle.scale_start
 	if bool(_definition.get("random_launch_spin", false)):
 		particle.spin = randf() * TAU
+	elif _definition.has("spin_start"):
+		particle.spin = deg_to_rad(float(_definition.get("spin_start", 0.0)))
 	particle.spin_speed = _random_spin_speed(
 		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0)))
 	_advance(particle)
