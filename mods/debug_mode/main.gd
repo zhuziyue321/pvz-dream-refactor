@@ -2,13 +2,16 @@ extends ModBase
 ## 调试模式模组：往设置面板挂一个「调试」页签，里面放调试开关 / 按钮
 ##
 ## 页签走 `SettingsPanel.register_page()`，内容由 `SettingsPage` 的 `add_*` 拼。
-## 现在两项：
+## 现在三项：
 ##   · 「创造模式」：打开后当前用户档的所有解锁判断一律放行
 ##     （三个模式 / 图鉴 / 商店 / 花园 / 选关奖杯锁 / 成就墙），用来跳进度测内容；
 ##     战斗里卡槽的「冷却中 / 阳光不足」也放行（`card.use_check`）—— 只免「拦」，
 ##     用掉时照常扣阳光、照常进冷却，不是「无冷却无消耗」；
 ##   · 「直接过关」按钮：把眼前这一关直接过掉 —— 战斗里点 = 本关判胜（照常掉战利品 / 颁奖），
-##     不在战斗里点 = 把当前该打的那关记成已通关（0 金币）、进度推到下一关。
+##     不在战斗里点 = 把当前该打的那关记成已通关（0 金币）、进度推到下一关；
+##   · 「按名进关」通道：一个输入框（关卡注册名，即 `level` 表的 id，如
+##     `pvz:adventure_01_01` / `pvz:minigame_01_bowling`，`pvz:` 前缀可省）+ 一个按钮，
+##     按名字直接进那一关 —— 冒险关照当前进度算周目 / 重玩，迷你游戏照常写挑战记录。
 ##
 ## 状态落在个人档里（`PlayerProfile.creator_mode` → `user://users/<id>/profile.json`），所以：
 ##   · 关掉开关就回到真实进度，不动 `level / 记录 / 成就` 这些存档字段；
@@ -24,6 +27,10 @@ var _creator_check: CheckBox = null
 ## 「直接过关」按钮与它下面那行状态（切用户 / 过关后要重刷，所以自己留着引用）
 var _pass_button: Button = null
 var _pass_status: Label = null
+## 「按名进关」的输入框 / 按钮 / 状态行（只用来判空，不随用户重刷）
+var _jump_edit: LineEdit = null
+var _jump_button: Button = null
+var _jump_status: Label = null
 
 
 func on_load() -> void:
@@ -58,6 +65,17 @@ func _build_page(page: SettingsPage) -> void:
 	pass_row.add_control(_pass_button)
 	_pass_status = page.add_hint("")
 	_refresh_pass_status()
+
+	var jump_row := page.add_row("按名进关")
+	_jump_edit = UiStyle.make_line_edit("", "pvz:adventure_01_01")
+	_jump_edit.custom_minimum_size = Vector2(210.0, 0.0)
+	_jump_edit.text_submitted.connect(_on_jump_submitted)
+	jump_row.add_control(_jump_edit)
+	_jump_button = UiStyle.make_button("进入")
+	_jump_button.tooltip_text = "调试：按关卡注册名（level 表 id）直接进关"
+	_jump_button.pressed.connect(_on_jump_pressed)
+	jump_row.add_control(_jump_button)
+	_jump_status = page.add_hint("")
 
 
 #region 创造模式
@@ -183,6 +201,112 @@ func _find_battle_host() -> Node:
 	if not scene.has_method("get_battle_flow") or not scene.has_method("finish_level"):
 		return null
 	return scene
+#endregion
+
+
+#region 按名进关
+## 点「进入」/ 在输入框里回车：注册名 → 进关参数 → `BattleLauncher`
+##
+## 只认 `level` 表里登记过的名字（`BattleLevels.find_definition`）：
+##   · 冒险关（`adventure_level > 0`）走 `AdventureProgress.build_entry()`，
+##     周目 / 重玩 / 波数 / 首波与主菜单进关完全同一份口径；
+##   · 迷你游戏必须已经在挑战表里挂了号（`ChallengeProgress.IMPLEMENTED_LEVELS`）——
+##     没挂号的关打赢了也无处写记录，这里直接拒掉，别让它进到一半结算不了。
+## 名字对不上 / 缺用户只改状态行，不切场景。
+func _on_jump_pressed() -> void:
+	if _jump_edit == null or not is_instance_valid(_jump_edit):
+		return
+	var text := _jump_edit.text.strip_edges()
+	if text.is_empty():
+		_set_jump_status("先填一个关卡注册名，如 pvz:adventure_01_01。")
+		return
+	var level_id := _normalize_level_id(text)
+	if UserManager.get_current_profile() == null:
+		_set_jump_status("没有当前用户：先在主菜单选 / 新建一个用户。")
+		return
+	var entry := _build_jump_entry(level_id)
+	if entry.is_empty():
+		return
+	## 先过一遍参数校验：战斗里跳关要先拆掉旧战斗，参数不对就别拆
+	if not BattleLauncher.prepare(entry):
+		_set_jump_status("「%s」的进关参数校验没过，详见日志。" % String(level_id))
+		return
+	_stop_battle_if_any()
+	## 面板是常驻层，不关就会盖在新进的那一关上
+	SettingsPanel.close()
+	_set_jump_status("正在进入「%s」（%s）…"
+		% [String(entry.get("display_name", "")), String(level_id)])
+	if not BattleLauncher.enter(entry):
+		_set_jump_status("「%s」进关失败，详见日志。" % String(level_id))
+
+
+func _on_jump_submitted(_text: String) -> void:
+	_on_jump_pressed()
+
+
+## 输入 → `level` 表 key：去空白，缺命名空间的补 `pvz:`
+## （`adventure_01_01` → `pvz:adventure_01_01`；带冒号的原样用，模组命名空间也照此写）
+func _normalize_level_id(text: String) -> StringName:
+	var key := text.strip_edges()
+	if key.is_empty() or key.contains(":"):
+		return StringName(key)
+	return StringName("%s:%s" % [BattleLevels.ID_NAMESPACE, key])
+
+
+## 注册名 → 进关参数；没登记 / 没接挑战表都返回空（状态行已写原因）
+func _build_jump_entry(level_id: StringName) -> Dictionary:
+	var definition := BattleLevels.find_definition(ModLoader.registries, level_id)
+	if definition.is_empty():
+		_set_jump_status("「%s」不在 level 表里（已登记 %d 个，完整名单见日志）。"
+			% [String(level_id), BattleLevels.get_registered_ids(ModLoader.registries).size()])
+		_log_registered_levels()
+		return {}
+	var adventure_level := int(definition.get("adventure_level", 0))
+	if adventure_level > 0:
+		var adventure_entry := AdventureProgress.build_entry(adventure_level)
+		if adventure_entry.is_empty():
+			_set_jump_status("「%s」的冒险进关参数拼不出来，详见日志。" % String(level_id))
+		return adventure_entry
+	var challenge_index := _find_challenge_index(level_id)
+	if challenge_index < 0:
+		_set_jump_status("「%s」还没接挑战表（选关界面也进不去），调试不放行。"
+			% String(level_id))
+		return {}
+	var challenge_entry := ChallengeProgress.build_entry(challenge_index, level_id)
+	if challenge_entry.is_empty():
+		_set_jump_status("「%s」的挑战进关参数拼不出来，详见日志。" % String(level_id))
+	return challenge_entry
+
+
+## 关卡 id → 挑战表下标（没挂到 `ChallengeProgress.IMPLEMENTED_LEVELS` 的返回 -1）
+func _find_challenge_index(level_id: StringName) -> int:
+	for index: Variant in ChallengeProgress.IMPLEMENTED_LEVELS:
+		if StringName(ChallengeProgress.IMPLEMENTED_LEVELS[index]) == level_id:
+			return int(index)
+	return -1
+
+
+## 在战斗里跳关：先走战斗自己的收尾（停流程 / 停管理器 / 解除暂停 / 发退出事件），
+## 免得上一场的暂停状态和流程带进新关。场景切换本身仍由 `BattleLauncher` 发起。
+func _stop_battle_if_any() -> void:
+	var host := _find_battle_host()
+	if host == null or not host.has_method("_stop_battle"):
+		return
+	if not bool(host.call("_stop_battle")):
+		Log.warn("[%s] 按名进关：上一场战斗已在收尾，直接交给场景切换" % id)
+
+
+## 名单只在名字对不上时打一次，方便照着抄一个能用的 id
+func _log_registered_levels() -> void:
+	var names := PackedStringArray()
+	for level_id: StringName in BattleLevels.get_registered_ids(ModLoader.registries):
+		names.append(String(level_id))
+	Log.info("[%s] 已登记关卡（%d）：%s" % [id, names.size(), "、".join(names)])
+
+
+func _set_jump_status(text: String) -> void:
+	if _jump_status != null and is_instance_valid(_jump_status):
+		_jump_status.text = text
 #endregion
 
 
