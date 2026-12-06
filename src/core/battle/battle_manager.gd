@@ -592,7 +592,7 @@ func _ensure_mowers() -> void:
 	_create_mowers()
 
 
-## 建本关的小推车：按 `level.playable_rows`（空 = 全部行），屋顶 / 关闭推车的关不建
+## 建本关的小推车：按本周目的可玩行（空 = 全部行），屋顶 / 关闭推车的关不建
 ##
 ## 车出生在视野外（`LawnMower.get_offscreen_x()`，按视口左沿算），随后的
 ## `play_lawn_mower_intro()` 再把它滚到待命位。
@@ -604,11 +604,12 @@ func _create_mowers() -> void:
 	if rows <= 0:
 		return
 	var lanes: Array[int] = []
-	if level.playable_rows.is_empty():
+	var playable := level.get_playable_rows(round_index)
+	if playable.is_empty():
 		for row in range(rows):
 			lanes.append(row)
 	else:
-		for row in level.playable_rows:
+		for row: int in playable:
 			if row >= 0 and row < rows:
 				lanes.append(row)
 	for lane: int in lanes:

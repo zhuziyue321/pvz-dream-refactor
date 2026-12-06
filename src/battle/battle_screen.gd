@@ -1090,13 +1090,19 @@ func play_sod_reveal(instant: bool = false) -> void:
 	await _map.play_sod_reveal(instant)
 
 
-## 本关在本周目是否已经通关过（教程只播一次）
+## 本关是否**曾经**通关过（教程只播一次）
+##
+## 口径取 round = 1（不是当前周目）：二周目重打 1-1 / 1-2 时记录里还是首周目的，
+## 传当前周目会让 `is_cleared()` 永远为 false，教程每轮重播（原版只给首次冒险播教程）。
 func is_level_cleared() -> bool:
 	var dir := UserManager.get_current_user_dir()
 	if dir.is_empty():
 		return false
+	var level := int(_entry.get("level", 0))
+	if level <= 0:
+		return false
 	var save := AdventureSave.load_from_dir(dir)
-	return save.is_cleared(1, int(_entry.get("round", 1)))
+	return save.is_cleared(level, 1)
 
 
 ## 每帧重算箭头落点：卡片位置固定、阳光会掉下来，所以要跟着走

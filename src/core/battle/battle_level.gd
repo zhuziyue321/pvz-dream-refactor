@@ -76,14 +76,21 @@ var starting_cards: Array[StringName] = []
 var allowed_zombies: Array[StringName] = []
 ## 本关只开放哪几行（原版前四关逐关铺草皮：1-1 只中间一行）；空 = 全部行
 var playable_rows: Array[int] = []
-## 关卡专属底图（空 = 用场景底图）；1-1 首周目用 `background1unsodded.jpg`
+## 关卡专属底图（原版 `IMAGE_BACKGROUND1UNSODDED`；空 = 用场景底图）
 var background_override: String = ""
-## 草皮揭示图（原版 `IMAGE_SOD1ROW`，从左往右铺开）
-## 填了这张图只代表「地图进关时是未铺草皮的样子」；真正起播要在 `run_flow()` 里
+## 草皮层（原版 `Board::Draw()` 的逐关 unsodded 分支）：
+## 每层 = {texture: String, position: Vector2, reveal: bool, width: float, src_x: float}
+##   · `reveal = false`：进关就是满宽（继承上一关已经铺好的草皮）；
+##   · `reveal = true`：按 [member sod_reveal_seconds] 从左往右铺开；
+##   · `width` 缺省 = 贴图宽；`src_x > 0` 时从源图该 x 起裁（1-4 用正常底图揭开最后两行）。
+## 空表 = 本关没有未铺草皮演出。
+##
+## 填了层表只代表「地图进关时是未铺草皮的样子」；真正起播要在 `run_flow()` 里
 ## 调 `roll_sod()`（原版排在过场预览、镜头归位之后），否则草坪永远停在未铺状态。
-var sod_reveal_texture: String = ""
-## 草皮揭示图在板坐标的落点（原版 `239 - BOARD_OFFSET, 265`）
-var sod_reveal_position: Vector2 = Vector2(19.0, 265.0)
+var sod_layers: Array[Dictionary] = []
+## 铺草过程中的草皮卷 + 泥点（原版 `CutScene::Update()` 的 TimeRollSodStart 分支）：
+## 每项 = {offset: Vector2, particle: Vector2}；空表 = 1-1 的单卷口径（见 [method get_sod_rolls]）
+var sod_rolls: Array[Dictionary] = []
 ## 草皮铺开的秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）
 var sod_reveal_seconds: float = 2.0
 
@@ -200,6 +207,18 @@ func get_playable_rows(round_index: int = 1) -> Array[int]:
 	if round_index > 1:
 		return []
 	return playable_rows.duplicate()
+
+
+## 铺草时的草皮卷布局；关卡没填 = 1-1 的单卷口径
+## （原版 `CutScene` 对 1-1 只加一个 `REANIM_SODROLL` + 一份 `PARTICLE_SOD_ROLL` 于 35,348）
+func get_sod_rolls() -> Array[Dictionary]:
+	if not sod_rolls.is_empty():
+		return sod_rolls
+	var fallback: Array[Dictionary] = [{
+		"offset": Vector2.ZERO,
+		"particle": Vector2(35.0, 348.0),
+	}]
+	return fallback
 #endregion
 
 

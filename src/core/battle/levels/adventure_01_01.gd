@@ -25,8 +25,12 @@ func _init() -> void:
 	## 关卡专属底图 / 草皮揭示（原版 IMAGE_BACKGROUND1UNSODDED / IMAGE_SOD1ROW）
 	background_override = "res://pak/images/background1unsodded.jpg"
 	## 原图 jpg 外圈是黑底，按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）
-	sod_reveal_texture = "res://assets/image/background/sod1row.png"
-	sod_reveal_position = Vector2(19.0, 265.0)
+	## 1-1 只有中间一行，原版 `DrawImageF(IMAGE_SOD1ROW, 239-220, 265)` 从左往右铺开
+	sod_layers = [{
+		"texture": "res://assets/image/background/sod1row.png",
+		"position": Vector2(19.0, 265.0),
+		"reveal": true,
+	}]
 	## 原版 TimeRollSodStart=6000ms / End=8000ms，2 秒铺完
 	sod_reveal_seconds = 2.0
 	## 原版本关通关奖励是向日葵种子包（掉落系统未接，见 `docs/模块/战斗.md` 的裁剪）

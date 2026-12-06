@@ -1,9 +1,12 @@
 class_name SodRollEffect
 extends Node2D
-## 1-1 铺草皮时从左往右滚的草皮卷：原版 `CutScene::Update()` 在
+## 首周目铺草皮时从左往右滚的草皮卷：原版 `CutScene::Update()` 在
 ## `TimeRollSodStart..End`（6000~8000ms）同时干三件事 ——
-## `AddReanimation(REANIM_SODROLL)` + `AddTodParticle(PARTICLE_SOD_ROLL, 35, 348)`
+## `AddReanimation(REANIM_SODROLL)` + `AddTodParticle(PARTICLE_SOD_ROLL, ...)`
 ## + `PlayFoley(FOLEY_DIGGER)`（结束再 `StopFoley`）。这里把三件套收在一个临时节点里。
+##
+## 1-1 只加一卷（偏移 0 / 泥点 35,348）；1-2 加两卷（0,-102 / 0,111）配泥点 (35,246)/(35,459)，
+## 1-4 也是两卷（-3,-198 / -3,203）配 (32,150)/(32,511)。偏移与泥点由关卡参数给。
 ##
 ## 逐帧数据导出自 `pak/reanim/SodRoll.reanim`（24fps × 48 帧 = 2 秒，与草皮揭示同步）：
 ##   [x, y, sx, sy, kx]，x/y = 原版左上角（reanim 的 pivot 平移使旋转/缩放绕左上角，
@@ -99,16 +102,24 @@ var _body: Sprite2D = null
 var _cap: Sprite2D = null
 var _elapsed := 0.0
 var _seconds := 2.0
+var _offset := Vector2.ZERO
+var _particle_origin := PARTICLE_ORIGIN
 var _player: AudioStreamPlayer = null
 var _finished := false
 
 
 ## 建节点并立刻开播；调用方不用管回收（结束 / 离树都自清）
-static func spawn(parent: Node, seconds: float) -> SodRollEffect:
+##
+## [param offset] 原版 `AddReanimation` 的落点（1-2 / 1-4 各卷的上下偏移）
+## [param particle_origin] 原版 `AddTodParticle` 的落点（每卷一份泥点）
+static func spawn(parent: Node, seconds: float, offset := Vector2.ZERO,
+		particle_origin := PARTICLE_ORIGIN) -> SodRollEffect:
 	if parent == null:
 		return null
 	var effect := SodRollEffect.new()
 	effect.name = "SodRoll"
+	effect._offset = offset
+	effect._particle_origin = particle_origin
 	parent.add_child(effect)
 	effect.start(seconds)
 	return effect
@@ -136,7 +147,7 @@ func start(seconds: float) -> void:
 	_seconds = maxf(seconds, 0.01)
 	_apply_frame(0.0)
 	_player = SoundManager.play_sfx_looped(AssetRegistry.get_audio(DIGGER_FOLEY))
-	TodParticle.spawn(self, PARTICLE_ORIGIN, SOD_ROLL_DIRT)
+	TodParticle.spawn(self, _particle_origin, SOD_ROLL_DIRT)
 	set_process(true)
 
 
@@ -163,7 +174,7 @@ func _apply_track(sprite: Sprite2D, frames: Array, index: int, weight: float) ->
 	var b: Array = frames[index + 1]
 	sprite.position = Vector2(
 		lerpf(float(a[0]), float(b[0]), weight),
-		lerpf(float(a[1]), float(b[1]), weight))
+		lerpf(float(a[1]), float(b[1]), weight)) + _offset
 	sprite.scale = Vector2(
 		lerpf(float(a[2]), float(b[2]), weight),
 		lerpf(float(a[3]), float(b[3]), weight))
