@@ -6,8 +6,8 @@ extends Control
 ##      装配交给 `BattleManager` —— 它调地图自己的 `BattleMap.activate()`
 ##      （见 `docs/模块/战斗.md` §2）；
 ##   2. 实例化**战斗 HUD**（`src/battle/hud/battle_hud.tscn`，原版那一圈 UI：卡槽 / 铲子 /
-##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；暂停 / 结算这些
-##      全屏面板挂在 `Overlay` 上（原版分别对应 NewOptionsDialog / AwardScreen）；
+##      菜单 / 波次进度条 / 大字提示），把 `SeedBank` 交给它；暂停 / 失败结算这些
+##      全屏面板挂在 `Overlay` 上（原版对应 NewOptionsDialog / 结算面板）；
 ##   3. 给关卡流程提供原子能力（选卡自动放行 / 结算 / 战斗段执行器），
 ##      再用 `BattleTimelineRunner` 跑 `BattleLevel.run_flow()`（流程写在关卡脚本里）。
 ##
@@ -32,7 +32,9 @@ extends Control
 ## 进关链路：主菜单冒险过场 → `BattleLauncher.enter(entry)` → 本场景 `_ready()` 里 `take()`。
 ## 退出：ESC / 右上菜单按钮 → 暂停面板 → 返回主菜单；
 ## 胜利 / 失败由流程末尾的 `gain` 事件收尾：胜利先掉**本关战利品**（`gain_level_loot()`，
-## 见 `模块/战利品.md`），玩家点开、播完动画才 `finish_level()` 结算。
+## 见 `模块/战利品.md`），玩家点开、棋盘淡出完才 `finish_level()` 写进度。
+## 写完进度交给 `BattleManager.end_battle()` 发「战斗结束」事件，**本场景只在这个事件的
+## 回调 `_on_battle_ended()` 里切新场景**：颁奖屏（`AwardLauncher`）/ 下一关 / 主菜单。
 
 ## 回主菜单（与 `BattleLauncher.START_MENU_PATH` 同源）
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
@@ -144,9 +146,8 @@ const MOWER_COIN_FIRST_DELAY := 2.0
 const MOWER_COIN_INTERVAL := 0.4
 ## 首周目这几关还不给推车换钱（原版 `CanDropLoot()`：冒险要到第 11 关）
 const MOWER_COIN_MIN_LEVEL := 11
-## 白场与颁奖屏的层号（白场要在战利品上面、颁奖屏在上面；`Overlay` 是 4096）
+## 白场层号（压在战利品上面；颁奖屏已经是独立场景，不再叠在这一层）
 const FADE_Z_INDEX := 4095
-const AWARD_Z_INDEX := 1
 ## 战利品落地那一拍的音效（原版 `FOLEY_SPAWN_SUN`，pak 没有对应 foley，用清脆的 chime）
 const SFX_LOOT_SPAWN := "res://pak/sounds/chime.ogg"
 ## 胜利音效（原版 `Board::FadeOutLevel()` → `FOLEY_WINMUSIC`，玩家点开战利品后才响）
@@ -216,8 +217,6 @@ var _last_zombie_death := Vector2.ZERO
 var _loot_drop: LootDrop = null
 ## 点开战利品后的全屏白场（原版 `mBoardFadeOutCounter` 那段）
 var _fade_rect: ColorRect = null
-## 颁奖屏（原版 `AwardScreen`；只在首通 / 纸条 / 奖杯这类通关时出现）
-var _award_screen: AwardScreen = null
 ## HUD 累计时间
 var _hud_accum := 0.0
 ## 暂停菜单里打开的图鉴覆盖层（原版 `AlmanacDialog` 的模态子对话框）
@@ -572,6 +571,8 @@ func _create_manager() -> bool:
 	_manager.battle_started.connect(_on_battle_started)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
+	## 战利品动画播完、进度写完才发：回调里唯一负责切新场景的地方
+	_manager.battle_ended.connect(_on_battle_ended)
 	## 战利品落在最后一只僵尸倒下的地方（原版 `last_battle_finish_glo_pos`）
 	_manager.zombie_died.connect(_on_zombie_died_for_loot)
 	## 铲子教学的「铲掉一株 / 铲光」按实际拔掉的植物计数
@@ -1451,59 +1452,24 @@ func _should_show_award(result: Dictionary) -> bool:
 	return LootAwards.note_index(level) > 0
 
 
-## 盖一张颁奖屏，等玩家按「下一关 / 继续 / 主菜单」
+## 进颁奖屏：交给 `AwardLauncher` 切到独立场景（原版 `LawnApp::ShowAwardScreen()` 也是整屏换过去）
 ##
-## 首通第 50 关要**连盖两张**（原版 `AwardScreen::StartButtonPressed()` 里 `aLevel == 1` 那支）：
-## 先银向日葵的 `AWARD_FORLEVEL`，按「继续」再盖制作名单纸条。
-func _show_award_screen(result: Dictionary) -> void:
-	var level := int(_entry.get("level", 0))
-	var adventure := not _entry.has("challenge_index")
-	var picked := await _present_award(_level_loot, level, adventure, -1)
-	if not is_instance_valid(self) or _leaving:
-		return
-	if picked and adventure and level == 50:
-		## 原版这里进的是滚制作名单（`ShowCreditScreen()`）；本项目没做名单屏，看完纸条回主菜单
-		await _present_award(_level_loot, level, adventure, LootDef.Award.CREDITS_NOTE)
-		if not is_instance_valid(self) or _leaving:
-			return
+## 终关的第二屏（制作名单纸条）由颁奖场景自己接着盖，本场景不再参与。
+func _enter_award_scene(result: Dictionary) -> void:
+	var payload := {
+		"loot_id": String(_level_loot.id),
+		"level": int(_entry.get("level", 0)),
+		"adventure": not _entry.has("challenge_index"),
+		"award_override": -1,
+		"next_level": int(result.get("next_level", 0)),
+	}
+	if not AwardLauncher.prepare(payload):
+		Log.error("战斗场景：颁奖屏参数不可用，直接回主菜单")
 		_return_to_menu()
 		return
-	Log.info("战斗场景：颁奖屏结束（%s）" % ("主按钮" if picked else "主菜单"))
-	if picked and adventure and int(result.get("next_level", 0)) > 0:
-		_enter_next_level(int(result["next_level"]))
-	else:
-		_return_to_menu()
-
-
-## 摆一张颁奖屏并等按钮：true = 主按钮（下一关 / 继续），false = 右上角「主菜单」
-func _present_award(loot: LootDef, level: int, adventure: bool, override: int) -> bool:
-	var screen := AwardScreen.new()
-	screen.name = "AwardScreen"
-	screen.z_index = AWARD_Z_INDEX
-	_overlay.add_child(screen)
-	_award_screen = screen
-	_set_modal(true)
-	screen.present(loot, level, adventure, override)
-	var picked := await _wait_award_choice(screen)
-	if is_instance_valid(screen):
-		screen.queue_free()
-	_award_screen = null
-	return picked
-
-
-## 等颁奖屏的按钮：true = 主按钮（下一关 / 继续），false = 右上角「主菜单」
-func _wait_award_choice(screen: AwardScreen) -> bool:
-	var choice := [false]
-	var done := [false]
-	screen.start_pressed.connect(func() -> void:
-		choice[0] = true
-		done[0] = true)
-	screen.menu_pressed.connect(func() -> void: done[0] = true)
-	while not done[0]:
-		if not is_instance_valid(self) or not is_instance_valid(screen) or _leaving:
-			return false
-		await _wait(LOOT_WAIT_STEP)
-	return choice[0]
+	_stop_battle()
+	Log.info("战斗场景：进入颁奖屏（%s）" % _level_loot.display_name)
+	AwardLauncher.launch()
 
 
 ## 直接进下一关（原版颁奖屏的「下一关」= `PreNewGame(adv, false)`）
@@ -1515,10 +1481,11 @@ func _enter_next_level(next_level: int) -> void:
 #endregion
 
 
-## 收尾：通关推进 / 弹颁奖屏（流程的 `gain` 与驱动器都会调，幂等）
+## 收尾：通关推进，然后把「战斗结束」交给管理器（流程的 `gain` 与驱动器都会调，幂等）
 ##
-## 原版 `CheckForGameEnd()`：先写进度，再按「重打 / 首通 / 纸条关 / 终关」决定进颁奖屏
-## 还是直接回主菜单；输的那一路仍是文字结算面板（原版是 `DoGameOver`，本项目保留面板）。
+## 原版 `CheckForGameEnd()`：先写进度，再按「重打 / 首通 / 纸条关 / 终关」决定去向。
+## 这里只写到进度为止 —— 战利品动画已经播完，接下来由 `BattleManager.end_battle()`
+## 发战斗结束事件，`_on_battle_ended()` 回调再切场景（颁奖屏 / 下一关 / 主菜单）。
 func finish_level() -> void:
 	if _level_finished or _flow == null:
 		return
@@ -1538,7 +1505,7 @@ func finish_level() -> void:
 			result = AdventureProgress.complete_level(int(_entry.get("level", 0)), _level_coins)
 	else:
 		_level_def.on_level_lost(_flow)
-	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_FINISHED, {
+	var payload := {
 		"won": won,
 		"level": int(_entry.get("level", 0)),
 		"next_level": int(result.get("next_level", 0)),
@@ -1546,15 +1513,31 @@ func finish_level() -> void:
 		"unlocked": result.get("unlocked", []),
 		"coins": int(result.get("coins", 0)),
 		"result": result,
-	})
-	if not won:
+	}
+	if _manager != null:
+		_manager.end_battle(payload)
+	else:
+		## 管理器没建起来（异常路径）：至少把事件与路由补上，别把玩家卡在战斗场景里
+		CoreEvents.emit(CoreEvents.BATTLE_LEVEL_FINISHED, payload)
+		_on_battle_ended(payload)
+
+
+## 战斗结束回调（`BattleManager.battle_ended`；战利品动画播完之后的唯一出口）
+##
+## 这里只回答「进哪个新场景」：颁奖屏（独立场景）/ 下一关 / 主菜单；
+## 输的那一路仍是本场景的文字结算面板（原版是 `DoGameOver`），失败不进新场景。
+func _on_battle_ended(payload: Dictionary) -> void:
+	if _leaving:
+		return
+	if not bool(payload.get("won", false)):
 		_show_result("僵尸吃掉了你的脑子……")
 		return
+	var result: Dictionary = payload.get("result", {})
 	if not bool(result.get("ok", false)):
 		_show_result("通关结算失败\n详见日志")
 		return
 	if _should_show_award(result):
-		_show_award_screen(result)
+		_enter_award_scene(result)
 		return
 	var next_level := int(result.get("next_level", 0))
 	if _level_is_replay or next_level <= 0:
@@ -2174,7 +2157,7 @@ func _hide_overlay() -> void:
 
 
 func _toggle_pause_menu() -> void:
-	if _leaving or _result_panel.visible or _award_screen != null:
+	if _leaving or _result_panel.visible:
 		return
 	if _pause_dialog.visible:
 		_close_pause_menu()
@@ -2185,7 +2168,7 @@ func _toggle_pause_menu() -> void:
 ## 打开暂停菜单（原版 ESC / 右上菜单按钮 → `LawnApp::DoNewOptions(false)`）：
 ## 面板是 `NewOptionsDialog` 的战斗分支；原版 Board 也停，所以整棵树暂停
 func _open_pause_menu() -> void:
-	if _leaving or _result_panel.visible or _pause_dialog.visible or _award_screen != null:
+	if _leaving or _result_panel.visible or _pause_dialog.visible:
 		return
 	if _hud != null:
 		_hud.clear_shovel()
@@ -2246,8 +2229,17 @@ func _on_almanac_closed() -> void:
 #region 退出
 ## 回主菜单
 func _return_to_menu() -> void:
-	if _leaving:
+	if not _stop_battle():
 		return
+	BattleLauncher.leave_to_start_menu()
+
+
+## 收尾本场战斗：停流程 / 停管理器 / 发「退出关卡」；返回是否这一次真的收了尾
+##
+## 去颁奖场景与回主菜单都先走这里（区别只在最后切哪个场景）。
+func _stop_battle() -> bool:
+	if _leaving:
+		return false
 	_release_pause()
 	_leaving = true
 	if _timeline != null:
@@ -2257,7 +2249,7 @@ func _return_to_menu() -> void:
 	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_EXITED, {
 		"level": int(_entry.get("level", 0)),
 	})
-	BattleLauncher.leave_to_start_menu()
+	return true
 
 
 ## 暂停菜单的「重新开始关卡」（原版 `BOARDRESULT_RESTART` + `PreNewGame`）：

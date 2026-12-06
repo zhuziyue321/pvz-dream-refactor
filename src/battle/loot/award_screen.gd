@@ -10,11 +10,14 @@ extends Control
 ## 字符串表在原版 `properties/LawnStrings.txt`），改字先查那张表，别自己写。
 ## 例外只有两处：`MONEY_BAG` 这一屏原版没有、奖杯第三行的模式判定没接，注释里都标了。
 ##
-## 用法（宿主 `battle_screen`）：
-##   var screen := AwardScreen.new()
-##   add_child(screen)
-##   screen.present(loot, level)
-##   await screen.start_pressed / screen.menu_pressed
+## 用法（`AwardLauncher.enter()` 切进来的整屏场景）：
+##   AwardLauncher.enter({loot_id, level, adventure, award_override, next_level})
+##   ## 本场景 _ready() 里 AwardLauncher.take()，填版面、接按钮
+##   ## 「下一关 / 继续」→ 下一关战斗场景（`BattleLauncher`）/ 终关第二屏（制作名单纸条）
+##   ## 右上角「主菜单」→ 主菜单
+##
+## 也可以直接 `AwardScreen.new()` 叠在某个宿主上（旧用法）：不取参数、只发两个信号，
+## 由宿主自己 await `start_pressed` / `menu_pressed`。
 
 ## 主按钮（原版 `AwardScreen::StartButtonPressed()`：下一关 / 继续 / 主菜单）
 signal start_pressed
@@ -81,6 +84,12 @@ var _note_index := 0
 var _level := 0
 ## 是不是冒险模式（决定按钮文案）
 var _adventure := true
+## 按下主按钮后要去哪一关（`AwardLauncher` 参数给；0 = 回主菜单）
+var _next_level := 0
+## 是否已经发起离屏（防连点重复切场景）
+var _closing := false
+## 淡入用的 Tween（终关第二屏同屏重画时要先停掉上一段，免得两条 tween 抢 alpha）
+var _fade_tween: Tween = null
 
 ## 800x600 版面
 var _panel: Control = null
@@ -102,6 +111,11 @@ var _fade: ColorRect = null
 func _ready() -> void:
 	_build()
 	visible = false
+	## 按钮在这里自己接（独立场景时由本屏收尾；宿主叠层用法仍只发信号）
+	start_pressed.connect(_on_start_pressed)
+	menu_pressed.connect(_on_menu_pressed)
+	if AwardLauncher.has_pending():
+		_apply_launch_payload(AwardLauncher.take())
 
 
 #region 装配
@@ -427,10 +441,67 @@ func _style_buttons() -> void:
 
 ## 淡入：整屏白（纸条是黑）从 1 淡到 0（原版 `mFadeInCounter` 180 帧）
 func _fade_in() -> void:
+	_fade.visible = true
 	_fade.modulate = Color(1, 1, 1, 1)
-	var tween := create_tween()
-	tween.tween_property(_fade, "modulate:a", 0.0, FADE_SECONDS)
-	tween.finished.connect(func() -> void: _fade.visible = false)
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+	_fade_tween = create_tween()
+	_fade_tween.tween_property(_fade, "modulate:a", 0.0, FADE_SECONDS)
+	_fade_tween.finished.connect(func() -> void: _fade.visible = false)
+#endregion
+
+
+#region 场景入口（独立场景）
+## 取 `AwardLauncher` 的参数填版面；战利品没登记就回主菜单，不留在空屏
+func _apply_launch_payload(payload: Dictionary) -> void:
+	_next_level = int(payload.get("next_level", 0))
+	var loot_id := StringName(payload.get("loot_id", ""))
+	var loot := LootRegistry.find(ModLoader.registries, loot_id)
+	if loot == null:
+		Log.error("颁奖屏：战利品「%s」取不到，回主菜单" % String(loot_id))
+		BattleLauncher.leave_to_start_menu()
+		return
+	present(loot, int(payload.get("level", 0)), bool(payload.get("adventure", true)),
+		int(payload.get("award_override", -1)))
+	Log.info("颁奖屏：展示 %s（第 %d 关 / 下一关 %d）"
+		% [loot.display_name, _level, _next_level])
+
+
+## 主按钮（原版 `AwardScreen::StartButtonPressed()`）：下一关 / 继续 / 主菜单
+##
+## 首通第 50 关要**连看两张**：先银向日葵，按「继续」再盖制作名单纸条（原版那一支），
+## 看完纸条回主菜单（原版进滚名单屏，本项目没做）。
+func _on_start_pressed() -> void:
+	if _closing:
+		return
+	if _kind == LootDef.Award.CREDITS_NOTE:
+		_leave_to_menu()
+		return
+	if _adventure and _level == 50:
+		present(_loot, _level, _adventure, LootDef.Award.CREDITS_NOTE)
+		return
+	if _adventure and _next_level > 0:
+		_closing = true
+		var entry := AdventureProgress.build_entry(_next_level)
+		if entry.is_empty() or not BattleLauncher.enter(entry):
+			Log.error("颁奖屏：下一关（第 %d 关）进不去，回主菜单" % _next_level)
+			BattleLauncher.leave_to_start_menu()
+		return
+	_leave_to_menu()
+
+
+## 右上角「主菜单」
+func _on_menu_pressed() -> void:
+	if _closing:
+		return
+	_leave_to_menu()
+
+
+func _leave_to_menu() -> void:
+	if _closing:
+		return
+	_closing = true
+	BattleLauncher.leave_to_start_menu()
 #endregion
 
 

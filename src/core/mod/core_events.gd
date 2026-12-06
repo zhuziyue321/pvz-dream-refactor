@@ -52,7 +52,8 @@ const REGISTRY_REJECTED := &"registry.rejected"
 #region 战斗流程
 ## 进关装配完成、流程即将开始：`{level, level_id, scene_id, round, wave_count, is_replay}`
 const BATTLE_LEVEL_ENTERED := &"battle.level_entered"
-## 关卡结算完成：`{won, level, next_level, round, unlocked, coins, result}`
+## 关卡结算完成（`BattleManager.end_battle()` 在战利品动画播完后发）：
+## `{won, level, next_level, round, unlocked, coins, result}`
 const BATTLE_LEVEL_FINISHED := &"battle.level_finished"
 ## 中途退出关卡：`{level}`
 const BATTLE_LEVEL_EXITED := &"battle.level_exited"

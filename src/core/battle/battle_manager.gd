@@ -14,7 +14,7 @@ extends Node
 ## 关键事件（推荐订阅这些，而不是去读内部字段）：
 ##   `battle_started` / `phase_changed` / `wave_started` / `all_waves_spawned`
 ##   `sun_changed` / `plant_placed` / `plant_removed` / `zombie_spawned` / `zombie_died`
-##   `battle_finished`
+##   `battle_finished`（分出胜负）/ `battle_ended`（战利品动画播完、真正结束）
 ##
 ## 不做的事：关卡流程编排（`BattleLevel.run_flow()` + `timeline/`）、出怪表、
 ## 僵尸移动 / 攻击、HUD。「本关出哪些僵尸」归 `ZombieWaves`（允许种类写在关卡脚本），
@@ -44,6 +44,11 @@ signal zombie_spawned(zombie: Zombie)
 signal zombie_died(zombie: Zombie)
 ## 本场战斗分出胜负（只发一次；`won = false` 是僵尸进屋）
 signal battle_finished(won: bool)
+## 本场战斗真正结束（战利品动画播完、通关进度已写；只发一次）
+##
+## 宿主在这个事件的回调里决定进哪个**新场景**（颁奖屏 / 下一关 / 主菜单）；
+## 同一拍也会转发总线 `battle.level_finished`（payload 就是这里的 `result`）。
+signal battle_ended(result: Dictionary)
 ## 一行的小推车被触发（原版 `LawnMower::StartMower()`）
 signal lawn_mower_triggered(lane: int)
 
@@ -85,6 +90,8 @@ var _spawned_zombies: int = 0
 var _started_emitted := false
 ## `battle_finished` 是否已经发过（流程的 WIN / LOSE 只应结算一次）
 var _finished_emitted := false
+## `battle_ended` 是否已经发过（战利品动画只该收尾一次）
+var _ended_emitted := false
 ## 是否已经收尾（退出关卡后不再推进卡槽 / 出怪 / 种植）
 var _closing := false
 ## 出怪入场位置随机（原版 `Rand(ZOMBIE_START_RANDOM_OFFSET)`）
@@ -120,6 +127,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_spawned_zombies = 0
 	_started_emitted = false
 	_finished_emitted = false
+	_ended_emitted = false
 	_closing = false
 	_spawn_rng.randomize()
 	if flow_instance != null:
@@ -154,6 +162,21 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 func shutdown() -> void:
 	set_process(false)
 	_closing = true
+
+
+## 战斗结束：宿主在**战利品动画播完、通关进度写完**之后调（原版 `CheckForGameEnd()` 那一拍）
+##
+## 只发一次：`battle_ended` 给宿主注册的回调决定进哪个新场景，同拍转发总线
+## `battle.level_finished`（payload = `result`：`won` / `level` / `next_level` / `round` /
+## `unlocked` / `coins` / `result`）。中途退出不调这里，结算不会发生。
+func end_battle(result: Dictionary) -> void:
+	if _ended_emitted:
+		return
+	_ended_emitted = true
+	Log.info("战斗管理器：战斗结束（胜 %s / 下一关 %s）"
+		% [str(result.get("won", false)), str(result.get("next_level", 0))])
+	battle_ended.emit(result)
+	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_FINISHED, result)
 
 
 ## 每帧只推进卡槽冷却（战斗段倒计时归 `BattleEventStartBattle`）
