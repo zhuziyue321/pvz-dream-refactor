@@ -12,9 +12,11 @@
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_slot"]
 texture = ExtResource("4_slot")
+texture_margin_top = 10.0
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_slot_fill"]
 texture = ExtResource("4_slot")
+texture_margin_top = 10.0
 modulate_color = Color(1, 1, 1, 0.35)
 
 [node name="OptionsDialog" type="Control"]
