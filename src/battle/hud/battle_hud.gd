@@ -22,7 +22,8 @@ extends Control
 ##     在 (638, 589)；第一波发出来之前整条不画（`Board::DrawProgressMeter()` / `HasProgressMeter()`）；
 ##   · 「一大群僵尸即将来袭」用 `APPROACHING.png` 居中、顶边 y=302（原版 28 号字基线 330），
 ##     在旗帜波**之前** 7.5 秒就出现（`MESSAGE_STYLE_HUGE_WAVE`）；最后一波 `FinalWave.png`
-##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。
+##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。两张图挂场景自己的 `BannerLayer`
+##     （CanvasLayer 9），见下。
 ##
 ## 本类只做表现与点击：卡槽状态在 `SeedBank`（`src/core/card/seed_bank.gd`），
 ## 波次状态在 `BattleFlow`，宿主每帧/每波把值写进来。种植 / 出怪还没接，
@@ -173,8 +174,14 @@ var _coin_bank_left := 0.0
 @onready var _progress_fill: TextureRect = $Board/ProgressMeter/Fill
 @onready var _progress_head: TextureRect = $Board/ProgressMeter/ZombieHead
 @onready var _flag_layer: Control = $Board/ProgressMeter/Flags
-@onready var _approach: TextureRect = $Board/ApproachImage
-@onready var _final_wave: TextureRect = $Board/FinalWaveImage
+## 大字（「一大群僵尸即将来袭」/ 最后一波）在自己的 `BannerLayer`（CanvasLayer 9）里：
+## 原版 `mAdvice->Draw()` 排在 `DrawUITop()` 最末（Board.cpp 9580，卡槽 8771 之前全画完了），
+## 压在草坪上的植物 / 僵尸 / 阳光之上；本 HUD 整体在 `HudLayer`(-1)，大字留在 `Board` 里就会被
+## 世界层的植物盖住（层号 -1 < 0）。9 号层仍让给 `UILayer`(10) 的手持物（原版 `mCursorObject`
+## 在 9583，比大字晚画）与暂停 / 结算面板。
+@onready var _banner_layer: CanvasLayer = $BannerLayer
+@onready var _approach: TextureRect = $BannerLayer/ApproachImage
+@onready var _final_wave: TextureRect = $BannerLayer/FinalWaveImage
 @onready var _coin_bank: Control = $Board/CoinBank
 @onready var _coin_bank_amount: Label = $Board/CoinBank/Amount
 
@@ -270,8 +277,12 @@ func _apply_chooser_state() -> void:
 
 
 ## 摆到棋盘位置：HUD 内部一律用原版 800x600 坐标，这里只给底图左上角
+##
+## `BannerLayer` 是 CanvasLayer，不受 `Board` 那个 Control 的平移影响，得单独挪同样的距离
+## （层内坐标仍是原版 800x600，与 `Board` 下的兄弟节点是同一套值）。
 func place_at(origin: Vector2) -> void:
 	_board.position = origin
+	_banner_layer.offset = origin
 #endregion
 
 
@@ -498,6 +509,8 @@ static func format_money(coins: int) -> String:
 
 
 #region 大字提示
+## 两张图都在 `BannerLayer`（CanvasLayer 9），比世界层的草坪高一层，不会被植物 / 僵尸挡住。
+##
 ## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
 ## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
 func show_huge_wave_warning(seconds: float = HUGE_WAVE_WARNING_TIME) -> void:
