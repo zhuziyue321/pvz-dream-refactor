@@ -13,7 +13,8 @@ config_version=5
 config/name="PVZ-Dream-Refactor"
 run/main_scene="res://src/menus/title_screen/title_screen.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-config/icon="res://icon.svg"
+config/icon="res://pvz_icon.png"
+config/windows_native_icon="res://pvz_icon.ico"
 
 [autoload]
 
