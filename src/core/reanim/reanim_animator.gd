@@ -56,6 +56,8 @@ var _ground_sprite: Sprite2D = null
 var _current_name: StringName = &""
 ## 是否手动推进（遮罩用）
 var _manual_advance := false
+## 是否被定格（`set_frozen()`；被啃的植物停摆用）
+var _frozen := false
 ## 换动作时的姿势混合：总时长 / 剩余（秒），对应原版 `Reanimator::PlayReanim` 的 `theBlendTime`
 var _blend_total := 0.0
 var _blend_left := 0.0
@@ -203,6 +205,16 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 		return true
 	Log.warn("%s：场景里没有动画 %s" % [_log_name, String(anim_name)])
 	return false
+
+
+## 定格（原版被啃时 `mAnimRate = 0`）：只压播放器倍率，动画进度与数据都不动，
+## 恢复后从原处接着播。分层实例的每个 `AnimationPlayer` 一起停。
+func set_frozen(frozen: bool) -> void:
+	if _frozen == frozen:
+		return
+	_frozen = frozen
+	for player: AnimationPlayer in _players:
+		player.speed_scale = 0.0 if frozen else 1.0
 
 
 ## 播到第 0 帧后定格：卡面这类只要**静态姿势**的地方用

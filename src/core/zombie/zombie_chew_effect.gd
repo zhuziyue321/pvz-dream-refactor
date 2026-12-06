@@ -13,8 +13,9 @@ extends RefCounted
 ## | 坚果 / 高坚果 / 南瓜壳 / 爆炸坚果 / 巨型坚果 | `chompsoft.ogg`（`FOLEY_CHOMP_SOFT`） | +4 dB | `WallnutEatSmall.xml` 坚果碎屑 |
 ## | 咬死植物的最后一口（`Zombie::EatPlant()` 末尾） | `gulp.ogg`（`SOUND_GULP`） | 0 dB | — |
 ##
-## 被啃的植物每口都会 additive 闪一下白（原版同一函数末尾 `mEatenFlashCountdown = max(..., 25)`），
-## 落到 `Plant.flash_eaten()`（与产阳光的白闪取大值，见 `模块/植物.md`）。
+## 被啃的植物每口都会 additive 闪一下白、并定住待机动画 0.5 秒（原版 `AnimateChewEffect()` 的
+## `mEatenFlashCountdown` 与 `EatPlant()` 的 `mRecentlyEatenCountdown`），落到 `Plant.note_eaten()`
+## （白闪与产阳光的那份取大值，见 `模块/植物.md` §4）。
 ##
 ## 碎屑落点照原版 `mPosX + 37` / `mPosY + 40`（`aDrawPos.mBodyY` 是绘制偏移，本项目没有，按 0），
 ## 层级 = `MakeRenderOrder(RENDER_LAYER_PROJECTILE, mRow, 0)`，即同行僵尸（+30）之上 15；
@@ -99,7 +100,7 @@ static func play(zombie: Zombie, plant: Plant) -> void:
 		SoundManager.play_foley(AssetRegistry.get_audio(path), 0.0, CHOMP_GATE_KEY)
 	if chewable:
 		_spawn_crumbs(zombie, plant)
-		flash_plant(plant)
+		note_eaten(plant)
 
 
 ## 咬死植物的最后一口：原版在 `mPlantHealth <= 0` 那一支 `PlaySample(SOUND_GULP)`
@@ -107,11 +108,11 @@ static func gulp() -> void:
 	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(GULP_FOLEY))
 
 
-## 被啃的植物闪一下白（原版 `mEatenFlashCountdown = max(..., 25)`）
-static func flash_plant(plant: Plant) -> void:
+## 被啃的植物闪白 + 停摆（原版 `mEatenFlashCountdown` / `mRecentlyEatenCountdown`）
+static func note_eaten(plant: Plant) -> void:
 	if plant == null or not is_instance_valid(plant) or not plant.is_alive():
 		return
-	plant.flash_eaten()
+	plant.note_eaten()
 
 
 #region 内部

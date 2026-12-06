@@ -28,6 +28,8 @@ const EATEN_FLASH_TICKS := 25.0
 const EATEN_FLASH_GRAYNESS_PER_TICK := 3.0
 ## additive 灰度的满值口径（原版 255）
 const FLASH_FULL_GRAYNESS := 255.0
+## 被啃后待机动画定住多久（原版 `Zombie::EatPlant()` 的 `mRecentlyEatenCountdown = 50`）
+const EATEN_FREEZE_SECONDS := 0.5
 
 ## 本株在注册表里的定义（`setup()` 成功后才有）
 var definition: PlantDef = null
@@ -38,6 +40,8 @@ var behavior: PlantBehaviorComponent = null
 var _flash_amount := 0.0
 ## 被啃闪白剩余 tick（原版 `mEatenFlashCountdown`）
 var _eaten_flash_ticks := 0.0
+## 被啃停摆剩余秒数（原版 `mRecentlyEatenCountdown`）
+var _eaten_freeze_left := 0.0
 
 
 ## 装配：`PlantDef` → 身份 / 血量（`PlantDef.health`，原版 `mPlantHealth`）+ 动画 + 行为组件
@@ -161,20 +165,28 @@ func set_flash(amount: float) -> void:
 	_apply_flash()
 
 
-## 被僵尸咬一口：整株 additive 闪一下白（原版 `Zombie::AnimateChewEffect()` 末尾
-## `aPlant->mEatenFlashCountdown = max(..., 25)`），由 `ZombieChewEffect` 每口调一次
-func flash_eaten() -> void:
-	if _eaten_flash_ticks >= EATEN_FLASH_TICKS:
-		return
+## 被僵尸咬一口：整株 additive 闪一下白 + 待机动画定住 0.5 秒
+##
+## 原版两个计数在两个函数里一起被顶满：`Zombie::AnimateChewEffect()` 把
+## `mEatenFlashCountdown` 顶到 25，`Zombie::EatPlant()` 把 `mRecentlyEatenCountdown` 置 50；
+## `Plant::Animate()` 见后者 > 0 就 `mAnimRate = 0` —— 于是被啃的植物「僵住不晃、每口闪白」。
+## 由 `ZombieChewEffect` 每口调一次。
+func note_eaten() -> void:
 	_eaten_flash_ticks = EATEN_FLASH_TICKS
+	_eaten_freeze_left = EATEN_FREEZE_SECONDS
+	if animator != null:
+		animator.set_frozen(true)
 	_apply_flash()
 
 
 func _process(delta: float) -> void:
-	if _eaten_flash_ticks <= 0.0:
-		return
-	_eaten_flash_ticks = maxf(_eaten_flash_ticks - delta * TICKS_PER_SECOND, 0.0)
-	_apply_flash()
+	if _eaten_freeze_left > 0.0:
+		_eaten_freeze_left = maxf(_eaten_freeze_left - delta, 0.0)
+		if _eaten_freeze_left <= 0.0 and animator != null:
+			animator.set_frozen(false)
+	if _eaten_flash_ticks > 0.0:
+		_eaten_flash_ticks = maxf(_eaten_flash_ticks - delta * TICKS_PER_SECOND, 0.0)
+		_apply_flash()
 
 
 ## 实际写进动画层：产阳光的白闪与被啃的白闪取较大值
@@ -216,7 +228,10 @@ func is_aquatic() -> bool:
 
 #region 收场
 ## 植物没有倒地动作：死了立刻从场上消失（原版 `Plant::Die()` 先清格子再销毁）
-func _on_died() -> void:
+##
+## 灰烬 / 吞噬 / 碾压这些死亡方法也走这一套（`Entity._play_*_death()` 默认汇到这里）；
+## 以后要加「烧成灰」「被砸扁」的植物演出，再按方法单独覆盖对应钩子。
+func _play_default_death() -> void:
 	stop_animation()
 	_dispose()
 
