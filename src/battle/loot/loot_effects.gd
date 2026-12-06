@@ -23,6 +23,10 @@ const AWARD_STAR_TEXTURE := "res://pak/particles/AwardRays_star.png"
 const AWARD_RAYS1_TEXTURE := "res://pak/particles/AwardRays1.png"
 const AWARD_RAYS2_TEXTURE := "res://pak/particles/AwardRays2.png"
 const AWARD_GLOW_TEXTURE := "res://pak/particles/AwardGlow.png"
+## 光线「保底存活几条」的轨道（进度 = 系统寿命的百分比）：
+## `SpawnMinActive 0,1 1,1 4,20`（Ray1~4）/ `0,2 1,2 4,21`（Ray5~8）
+const RAY_TRACK_EARLY: Array = [[0.0, 0.01], [1.0, 0.01], [4.0, 0.20]]
+const RAY_TRACK_LATE: Array = [[0.0, 0.01], [2.0, 0.01], [4.0, 0.21]]
 
 
 ## 点开奖励的星爆（原版 `Coin::Collect()` 末尾那一发 `AddTodParticle(STARBURST)`）
@@ -44,62 +48,65 @@ static func present_pickup(parent: Node, at: Vector2, z_index: int = 0) -> void:
 ## 除纸条外的奖励：中心放一团逐渐撑开的光芒（`Award.xml`，原版 `PARTICLE_SEED_PACKET_PICKUP`）
 ##
 ## 原版 `else if (!aIsEndlessAward) AddTodParticle(SEED_PACKET_PICKUP, 中心, renderOrder - 1)`。
-## 一共 13 个发射器，按出场顺序：
-##   · 8 条长光线（`AwardRays1/2.png`）：4 个方向各 2 条，`ParticleSpinAngle` 0/90/180/270，
-##     `ParticleBrightness` .1~.4 当亮度，`-30~-70 度/秒` 慢慢转，`ParticleScale .4 EaseIn 10`；
-##   · 1 颗大光斑（`AwardGlow.png`）：第 18 tick 出现，`0.1 → 25` 倍在 150 tick 里撑开；
-##   · 4 圈闪光：第 0 / 40 / 60 / 80 tick 各炸一圈，`1 → 25` 倍、40 tick 散去。
+## 13 个发射器逐项照 `Award.xml` 的**轨道**翻（进度 = 该粒子 / 系统寿命的百分比，原版
+## `FloatTrackEvaluate` 语义，`EaseIn` 就是 t²）：
+##   · `AwardRay1~8`：`ParticleScale .4 EaseIn 10,10` —— 0.4 倍起，在寿命前 10%（150 tick）
+##     里按 t² 长到 **10 倍**（`AwardRays1/2.png` 本身就是 104x298 / 42x295 的长光条，
+##     10 倍就是戳出屏幕的光柱）；`SpawnMinActive 0,1 1,1 4,20` —— 第 1%（15 tick）先冒
+##     1 条（Ray5~8 是 2 条），到 20%~21%（300~315 tick）才长到 4 条，所以是**一条条多起来的**；
+##     `ParticleAlpha .7 .9,50` —— 出生 0.7，寿命过半亮到 0.9；`ParticleBrightness .1~.4` 折进 tint；
+##   · `AwardGlow`：`SpawnMinActive 0,18 1,18` —— 第 18%（270 tick ≈ 2.7 s）才出现；
+##     `ParticleScale .1 EaseIn 150,25` —— 0.1 倍在前 25%（375 tick）里按 t² 撑到 **150 倍**
+##     （32x32 的软光斑 → 4800 px，把屏幕浇白，正好接上后段 `LOOT_FADE_WHITE` 的白场）；
+##   · `AwardFlash1~4`：`ParticleScale 1 25`（整段寿命线性 1→25 倍）、`ParticleAlpha .2,50 0`
+##     （前半段 0.2、后半段淡到 0；Flash1 是 `.6,50 0` 且只活 30 tick）——出现时刻是
+##     `SpawnMinActive` 的**阶跃**：Flash1 第 0 tick，Flash2~4 在 40% / 60% / 80% ×
+##     `SystemDuration 200` = 80 / 120 / 160 tick。
 ##
-## 全都活 1500 tick（原版就这么长，白场盖住后自然看不见）；加色混合，压在奖励下面。
+## 时间轴：0 tick 第一圈闪光 → 15 tick 起光柱 → 160 tick 第四圈闪光 → 270 tick 光斑撑开 →
+## 600 tick 白场盖住。全部压在奖励下面（`z_index`）。
 static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0) -> void:
 	if parent == null:
 		return
-	## 8 条光线：图 / 角度 / 亮度 / 转速 / 出场时间轴（Ray1~4 早 1 tick，Ray5~8 晚一点）
+	## 8 条光线：图 / 初始角 `ParticleSpinAngle` / 亮度 / 转速 / 保底数量轨道
 	var rays: Array = [
-		[AWARD_RAYS1_TEXTURE, 0.0, 0.1, -30.0, -60.0, [[0, 1], [1, 1], [4, 20]]],
-		[AWARD_RAYS2_TEXTURE, 90.0, 0.3, -30.0, -60.0, [[0, 1], [1, 1], [4, 20]]],
-		[AWARD_RAYS1_TEXTURE, 180.0, 0.2, -30.0, -60.0, [[0, 1], [1, 1], [4, 20]]],
-		[AWARD_RAYS2_TEXTURE, 270.0, 0.4, -30.0, -60.0, [[0, 1], [1, 1], [4, 20]]],
-		[AWARD_RAYS1_TEXTURE, 0.0, 0.1, -41.0, -70.0, [[0, 2], [1, 2], [4, 21]]],
-		[AWARD_RAYS1_TEXTURE, 180.0, 0.2, -41.0, -70.0, [[0, 2], [1, 2], [4, 21]]],
-		[AWARD_RAYS2_TEXTURE, 90.0, 0.3, -41.0, -70.0, [[0, 2], [1, 2], [4, 21]]],
-		[AWARD_RAYS2_TEXTURE, 270.0, 0.4, -41.0, -70.0, [[0, 2], [1, 2], [4, 21]]],
+		[AWARD_RAYS1_TEXTURE, 0.0, 0.1, -30.0, -60.0, RAY_TRACK_EARLY],
+		[AWARD_RAYS2_TEXTURE, 90.0, 0.3, -30.0, -60.0, RAY_TRACK_EARLY],
+		[AWARD_RAYS1_TEXTURE, 180.0, 0.2, -30.0, -60.0, RAY_TRACK_EARLY],
+		[AWARD_RAYS2_TEXTURE, 270.0, 0.4, -30.0, -60.0, RAY_TRACK_EARLY],
+		[AWARD_RAYS1_TEXTURE, 0.0, 0.1, -41.0, -70.0, RAY_TRACK_LATE],
+		[AWARD_RAYS1_TEXTURE, 180.0, 0.2, -41.0, -70.0, RAY_TRACK_LATE],
+		[AWARD_RAYS2_TEXTURE, 90.0, 0.3, -41.0, -70.0, RAY_TRACK_LATE],
+		[AWARD_RAYS2_TEXTURE, 270.0, 0.4, -41.0, -70.0, RAY_TRACK_LATE],
 	]
 	for ray: Array in rays:
 		TodParticle.spawn(parent, at, _award_ray(z_index, ray))
-	## 大光斑（`AwardGlow`）：第 18 tick 出现，`0.1 → 25` 倍在 150 tick 里撑开
+	## `AwardGlow`：第 18% 出现，0.1 → 150 倍在寿命前 25% 里撑开，一直亮到系统结束
 	TodParticle.spawn(parent, at, _award_glow(z_index, {
-		"track": [[0, 18], [1, 18]],
-		"scale_from": 0.1,
-		"ramp": 150,
+		"spawn": [[0.0, 0.18], [1.0, 0.18]],
+		"scale": [[0.1, 0.0, "ease_in"], [150.0, 0.25]],
 		"duration": 1500,
 		"system_duration": 1500,
+		"fade_from": 0.0,
 		"tint": Color.WHITE,
 		"additive": true,
 	}))
-	## 四圈闪光（`AwardFlash1~4`）：0 / 40 / 60 / 80 tick 各炸一圈，`1 → 25` 倍、40 tick 散去
+	## `AwardFlash1~4`：整段寿命 1→25 倍、前半段恒定后半段淡到 0
 	var flashes: Array = [
-		{"track": [[1, 0]], "tint": Color(0.5, 0.5, 0.25), "additive": true},
-		{"track": [[0, 40], [1, 40]], "tint": Color(1.0, 1.0, 0.8), "additive": false},
-		{"track": [[0, 60], [1, 60]], "tint": Color(1.0, 1.0, 0.8), "additive": false},
-		{"track": [[0, 80], [1, 80]], "tint": Color(1.0, 1.0, 0.8), "additive": false},
+		{"spawn": [[1.0, 0.0]], "duration": 30, "system_duration": 30,
+			"fade_from": 0.6, "tint": Color(0.5, 0.5, 0.25), "additive": true},
+		{"spawn": [[0.0, 0.4], [1.0, 0.4]], "duration": 40, "system_duration": 200,
+			"fade_from": 0.2, "tint": Color(1.0, 1.0, 0.8), "additive": false},
+		{"spawn": [[0.0, 0.6], [1.0, 0.6]], "duration": 40, "system_duration": 200,
+			"fade_from": 0.2, "tint": Color(1.0, 1.0, 0.8), "additive": false},
+		{"spawn": [[0.0, 0.8], [1.0, 0.8]], "duration": 40, "system_duration": 200,
+			"fade_from": 0.2, "tint": Color(1.0, 1.0, 0.8), "additive": false},
 	]
 	for flash: Dictionary in flashes:
-		TodParticle.spawn(parent, at, _award_glow(z_index, {
-			"track": flash["track"],
-			"scale_from": 1.0,
-			"ramp": 40,
-			"duration": 40,
-			"system_duration": 200,
-			## `ParticleAlpha .2,50 0`
-			"alpha": 0.2,
-			"fade_from": 0.5,
-			"tint": flash["tint"],
-			"additive": flash["additive"],
-		}))
+		TodParticle.spawn(parent, at, _award_glow(z_index, flash))
 
 
-## 一条光线（`AwardRay1~8`）：初始角度固定、慢慢反向转，0 → 0.4 倍在 10 tick 里长开
+## 一条光线（`AwardRay1~8`）：初始角固定、慢慢反向转；0.4 → 10 倍在寿命前 10% 里 EaseIn 长开
 static func _award_ray(z_index: int, ray: Array) -> Dictionary:
 	return {
 		"texture": ray[0],
@@ -107,20 +114,16 @@ static func _award_ray(z_index: int, ray: Array) -> Dictionary:
 		"rows": 1,
 		"frames": 1,
 		"count": 0,
-		"spawn_min_active": ray[5],
+		"spawn_min_active_track": ray[5],
 		"duration": 1500,
 		"system_duration": 1500,
-		"scale_start_min": 0.0,
-		"scale_start_max": 0.0,
-		"scale_min": 0.4,
-		"scale_max": 0.4,
-		"scale_ramp_ticks": 10,
+		## `ParticleScale .4 EaseIn 10,10`
+		"scale_track": [[0.4, 0.0, "ease_in"], [10.0, 0.10]],
 		"spin_start": ray[1],
 		"spin_min": ray[3],
 		"spin_max": ray[4],
-		## `ParticleAlpha .7 .9,50`：慢慢亮到 0.9（开头 8 tick 从 0 亮起近似「逐渐出现」）
-		"alpha": 0.9,
-		"particle_alpha_fade_in": 8,
+		## `ParticleAlpha .7 .9,50`
+		"alpha_track": [[0.7, 0.0], [0.9, 0.5]],
 		## `ParticleBrightness` 原版是乘在 RGB 上，这里折成灰度 tint
 		"tint": Color(ray[2], ray[2], ray[2]),
 		"additive": true,
@@ -128,29 +131,28 @@ static func _award_ray(z_index: int, ray: Array) -> Dictionary:
 	}
 
 
-## 一颗光斑 / 一圈闪光：`AwardGlow.png` 从 `scale_from` 长到 25 倍
+## 一颗光斑 / 一圈闪光：`AwardGlow.png` 按 `scale` 轨道撑开，按 `spawn` 轨道决定何时出现
 static func _award_glow(z_index: int, spec: Dictionary) -> Dictionary:
-	var scale_from := float(spec.get("scale_from", 0.1))
-	return {
+	var duration := int(spec.get("duration", 1500))
+	var fade_from := float(spec.get("fade_from", 0.2))
+	var definition := {
 		"texture": AWARD_GLOW_TEXTURE,
 		"cols": 1,
 		"rows": 1,
 		"frames": 1,
 		"count": 0,
-		"spawn_min_active": spec.get("track", [[1, 0]]),
-		"duration": int(spec.get("duration", 1500)),
-		"system_duration": int(spec.get("system_duration", 1500)),
-		"scale_start_min": scale_from,
-		"scale_start_max": scale_from,
-		"scale_min": 25.0,
-		"scale_max": 25.0,
-		"scale_ramp_ticks": maxi(int(spec.get("ramp", 150)), 1),
-		"alpha": float(spec.get("alpha", 1.0)),
-		"particle_alpha_fade_from": float(spec.get("fade_from", 1.0)),
+		"spawn_min_active_track": spec.get("spawn", [[1.0, 0.0]]),
+		"duration": duration,
+		"system_duration": int(spec.get("system_duration", duration)),
+		"scale_track": spec.get("scale", [[1.0, 0.0], [25.0, 1.0]]),
 		"tint": spec.get("tint", Color.WHITE),
 		"additive": bool(spec.get("additive", true)),
 		"z_index": z_index,
 	}
+	## `ParticleAlpha .2,50 0`：前半段恒定、后半段淡到 0（`0` 表示没这条轨道 = 恒 1）
+	if fade_from > 0.0:
+		definition["alpha_track"] = [[fade_from, 0.0], [0.0, 1.0]]
+	return definition
 
 
 ## 三个发射器：25 黄星 / 20 白蓝星 / 5 黄光芒星（`tint` = 原版 `ParticleRed/Green/Blue`）

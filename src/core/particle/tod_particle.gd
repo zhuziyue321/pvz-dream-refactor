@@ -35,12 +35,23 @@ extends Node2D
 ##   · `additive`：原版 `Additive`，走加色混合；
 ##   · `tint`：原版 `ParticleRed/Green/Blue` 折成一个恒色（缺省白）。
 ##
-## 种子包拾取那支（`SeedPacketPickup.xml`）再补三样：
+## 战利品光芒那支（`Award.xml`）早期补了四样：
 ##   · `spawn_min_active`：`SpawnMinActive 15,0 30,20 45,40` 这种「时间轴保底数量」，
-##     每个 tick 把存活数补到当前档位（原版就是一直补，不是一次性撒一把）；
+##     每个 tick 把存活数补到当前档位（原版就是一直补，不是一次性撒一把）；**按 tick 的简化写法**，
+##     原版轨道是百分比，新代码用下面的 `spawn_min_active_track`；
 ##   · `even_spacing`：原版 `EmitterType CircleEvenSpacing`，按槽位均匀分角度、再抖一点；
 ##   · `particle_alpha_fade_in`：`ParticleAlpha 0 1,20 1,90 0` 开头的「淡入」段；
 ##   · `spin_start`：`ParticleSpinAngle 270` 这种固定初始角度（`RandomLaunchSpin 0` 时用）。
+##
+## 上面那套「按 tick 数」的键是早期简写，跟原版轨道语义不完全等价。所以补三条**原版轨道原语**
+## （`Definition.cpp::DefinitionReadFloatTrackField` / `FloatTrackEvaluate`）：
+##   · `scale_track`：`[[值, 进度, 曲线]]`，进度 = **该粒子寿命的百分比**（0~1），
+##     曲线 `ease_in`（= t²）/ `ease_out`（= 2t-t²）/ `linear` / `constant`；
+##     `ParticleScale .4 EaseIn 10,10` 就是 `[[0.4, 0.0, "ease_in"], [10.0, 0.1]]`；
+##   · `alpha_track`：同上语义，作用在 `ParticleAlpha` 上（`alpha` / 两个 fade 键的替代品）；
+##   · `spawn_min_active_track`：同上语义，但进度是 **系统寿命的百分比**，
+##     值是小数（原版取整），所以「1→4 在 20% 里长开」会一档一档补出来。
+##   三者在场时优先于对应的旧键；旧键不动，别处的发射器照旧。
 ##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
@@ -71,6 +82,8 @@ class Particle:
 	var scale_start: float = 1.0
 	var scale_end: float = 1.0
 	var scale_ramp: int = 1
+	## 原版 `mParticleTimeValue` = age / (duration - 1)，轨道求值都用它
+	var time_value: float = 0.0
 	## 已经活了几个 tick
 	var age: int = 0
 	## 总共能活几个 tick（`ParticleDuration`）
@@ -161,7 +174,7 @@ func _setup_particles() -> bool:
 	if _definition.has("count_min") or _definition.has("count_max"):
 		count = randi_range(int(_definition.get("count_min", count)),
 				int(_definition.get("count_max", count)))
-	if _definition.has("spawn_min_active"):
+	if _definition.has("spawn_min_active") or _definition.has("spawn_min_active_track"):
 		## 有时间轴的那支从 0 起，交给 `_spawn_min_active()` 逐 tick 补
 		count = 0
 	for _i in count:
@@ -210,6 +223,8 @@ func _make_particle() -> Particle:
 	particle.duration = maxi(int(randf_range(duration_min, duration_max)), 1)
 	particle.scale_ramp = maxi(int(_definition.get("scale_ramp_ticks", particle.duration)), 1)
 	particle.scale = particle.scale_start
+	if _definition.has("scale_track"):
+		particle.scale = _track_eval(_definition["scale_track"], 0.0)
 	if bool(_definition.get("random_launch_spin", false)):
 		particle.spin = randf() * TAU
 	elif _definition.has("spin_start"):
@@ -269,7 +284,8 @@ func _tick() -> void:
 
 ## 系统还没到寿命、且后面还有粒子要补
 func _has_pending_spawn() -> bool:
-	if not _definition.has("spawn_rate") and not _definition.has("spawn_min_active"):
+	if not _definition.has("spawn_rate") and not _definition.has("spawn_min_active") \
+			and not _definition.has("spawn_min_active_track"):
 		return false
 	return _system_age < maxi(int(_definition.get("system_duration", 1)), 1)
 
@@ -279,6 +295,10 @@ func _has_pending_spawn() -> bool:
 func _advance(particle: Particle) -> bool:
 	if particle.age >= particle.duration:
 		return false
+	## 原版先算 `mParticleTimeValue = age / (duration - 1)`，再更新场、最后 age++
+	## ——所以「画出来的这一帧」用的是加一之前的年龄
+	particle.time_value = clampf(
+		float(particle.age) / float(maxi(particle.duration - 1, 1)), 0.0, 1.0)
 	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（+0.01 × a）
 	particle.velocity = Vector2(
 		particle.velocity.x * (1.0 - float(_definition.get("friction_x", 0.0))),
@@ -289,7 +309,9 @@ func _advance(particle: Particle) -> bool:
 	particle.offset += particle.velocity
 	particle.spin += particle.spin_speed
 	particle.age += 1
-	if not is_equal_approx(particle.scale_start, particle.scale_end):
+	if _definition.has("scale_track"):
+		particle.scale = _track_eval(_definition["scale_track"], particle.time_value)
+	elif not is_equal_approx(particle.scale_start, particle.scale_end):
 		var t := clampf(float(particle.age) / float(particle.scale_ramp), 0.0, 1.0)
 		particle.scale = lerpf(particle.scale_start, particle.scale_end, t)
 	_apply_ground_constraint(particle)
@@ -359,17 +381,60 @@ func _apply_system_position() -> void:
 ## 原版 `SpawnMinActive` 时间轴：`[[15, 0], [30, 20], [45, 40]]` 就是「第 0 tick 起存活 15 个，
 ## 第 20 tick 起 30 个，第 40 tick 起 45 个」；每个 tick 把不足的补出来
 func _spawn_min_active() -> void:
+	if _definition.has("spawn_min_active_track"):
+		## 原版 `FloatTrackEvaluate(..., mSystemTimeValue, ...)` → 取整后补到这么多
+		var target := int(_track_eval(_definition["spawn_min_active_track"], _system_progress()))
+		while _particles.size() < target:
+			_particles.append(_make_particle())
+		return
 	if not _definition.has("spawn_min_active"):
 		return
 	var track: Array = _definition.get("spawn_min_active", [])
-	var target := 0
+	var step_target := 0
 	for entry: Array in track:
 		if entry.size() < 2:
 			continue
 		if _system_age >= int(entry[1]):
-			target = maxi(target, int(entry[0]))
-	while _particles.size() < target:
+			step_target = maxi(step_target, int(entry[0]))
+	while _particles.size() < step_target:
 		_particles.append(_make_particle())
+
+
+## 原版 `FloatTrackEvaluate`：节点是 `[[值, 时间(0~1), 曲线]]`，时间在该节点的**前一段**上生效；
+## 两点同时间就是原版那种「阶跃」写法（`SpawnMinActive 0,18 1,18`）
+static func _track_eval(track: Array, t: float) -> float:
+	if track.is_empty():
+		return 0.0
+	var clamped := clampf(t, 0.0, 1.0)
+	var first: Array = track[0]
+	if clamped < float(first[1]):
+		return float(first[0])
+	for index in range(1, track.size()):
+		var node: Array = track[index]
+		var node_time := float(node[1])
+		if clamped > node_time:
+			continue
+		var prev: Array = track[index - 1]
+		var prev_time := float(prev[1])
+		if is_equal_approx(prev_time, node_time):
+			return float(node[0])
+		var fraction := (clamped - prev_time) / (node_time - prev_time)
+		return _track_curve(prev, fraction, float(prev[0]), float(node[0]))
+	return float(track[track.size() - 1][0])
+
+
+## 原版 `TodCurveEvaluate` 的四种曲线（`EaseIn` = t²、`EaseOut` = 2t-t²）
+static func _track_curve(node: Array, t: float, from_value: float, to_value: float) -> float:
+	var curve := String(node[2]) if node.size() > 2 else "linear"
+	var warped := t
+	match curve:
+		"ease_in":
+			warped = t * t
+		"ease_out":
+			warped = 2.0 * t - t * t
+		"constant":
+			warped = 0.0
+	return from_value + (to_value - from_value) * warped
 
 
 ## 原版 `SpawnRate`：每秒粒子数 ×0.01 积到每 tick；`200 100` 就是 2→1 个/tick
@@ -403,7 +468,10 @@ func _draw() -> void:
 	var particle_fade_in := maxi(int(_definition.get("particle_alpha_fade_in", 0)), 0)
 	for particle: Particle in _particles:
 		var particle_alpha := 1.0
-		if particle_fade_from < 1.0:
+		if _definition.has("alpha_track"):
+			## 原版 `ParticleAlpha` 轨道（`ParticleAlpha .7 .9,50`）
+			particle_alpha = _track_eval(_definition["alpha_track"], particle.time_value)
+		elif particle_fade_from < 1.0:
 			var life := clampf(float(particle.age) / float(maxi(particle.duration, 1)), 0.0, 1.0)
 			particle_alpha = 1.0 if life <= particle_fade_from else \
 				1.0 - (life - particle_fade_from) / (1.0 - particle_fade_from)
