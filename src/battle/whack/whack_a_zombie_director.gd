@@ -46,7 +46,8 @@ const WAVE_TAIL_SECONDS := 3.0
 const HAMMER_RADIUS := 45.0
 ## 锤死掉阳光：原版 `RandRangeInt(2500, 5000)` / 30000，每次 3 个 25 阳光
 const SUN_DROP_WINDOW := 30000
-const SUN_DROP_CHANCE := 4000
+const SUN_DROP_MIN := 2500
+const SUN_DROP_MAX := 5000
 const SUN_DROP_COUNT := 3
 const SUN_DROP_VALUE := 25
 ## 音效
@@ -159,10 +160,10 @@ func _spawn_group() -> void:
 		return
 	var phase := clampi((_wave - 1) * 6 / 12, 0, 5)
 	var count := 1
-	var count_roll := _rng.randi_range(0, 99)
-	if count_roll < TRIPLE_CHANCE[phase]:
+	## 原版两次独立掷：先判 3 只，没中再判 2 只
+	if _rng.randi_range(0, 99) < TRIPLE_CHANCE[phase]:
 		count = 3
-	elif count_roll < TRIPLE_CHANCE[phase] + DOUBLE_CHANCE[phase]:
+	elif _rng.randi_range(0, 99) < DOUBLE_CHANCE[phase]:
 		count = 2
 	count = mini(count, graves.size())
 	var zombie_id := _pick_type(phase, count)
@@ -215,12 +216,12 @@ func _usable_graves() -> Array[GraveStone]:
 	return out
 
 
-## 类型：铁桶只在「不是一次三只」时出（原版 `aZombieCount < 3`）
+## 类型：铁桶只在「不是一次三只」时出（原版 `aZombieCount < 3`）；
+## 铁桶 / 路障各掷一次（原版两个独立 `RandRangeInt(0, 99)`，不是一张累积表）
 func _pick_type(phase: int, count: int) -> StringName:
-	var roll := _rng.randi_range(0, 99)
-	if roll < PAIL_CHANCE[phase] and count < 3:
+	if count < 3 and _rng.randi_range(0, 99) < PAIL_CHANCE[phase]:
 		return &"pvz:bucket"
-	if roll < PAIL_CHANCE[phase] + CONE_CHANCE[phase]:
+	if _rng.randi_range(0, 99) < CONE_CHANCE[phase]:
 		return &"pvz:cone"
 	return &"pvz:normal"
 
@@ -269,7 +270,7 @@ func whack_at(point: Vector2) -> void:
 func _drop_sun(zombie: Zombie) -> void:
 	if zombie == null or not is_instance_valid(zombie):
 		return
-	if _rng.randi_range(0, SUN_DROP_WINDOW - 1) >= SUN_DROP_CHANCE:
+	if _rng.randi_range(0, SUN_DROP_WINDOW - 1) >= _rng.randi_range(SUN_DROP_MIN, SUN_DROP_MAX):
 		return
 	for i in SUN_DROP_COUNT:
 		CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
