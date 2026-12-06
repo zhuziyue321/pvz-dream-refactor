@@ -2066,8 +2066,15 @@ func _reveal_seed_bank() -> void:
 
 
 ## 流程 `show_seed_bank()` 的入口：卡槽 / 传送带从屏幕上方落下
-func show_seed_bank() -> void:
+##
+## 返回「还要等多久才落到位」（秒）：流程事件拿它决定要不要停一下再走下一步
+## （原版 `TimeSeedBankOnEnd` 之后才发小推车）。已经落过的返回 0。
+func show_seed_bank() -> float:
+	if _hud == null:
+		return 0.0
+	var already := _hud.is_seed_bank_revealed()
 	_reveal_seed_bank()
+	return 0.0 if already else BattleHud.SEED_BANK_SLIDE_TIME
 
 
 ## 流程 `setup_conveyor()` 的入口：装配 / 重配传送带卡槽

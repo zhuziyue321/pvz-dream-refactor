@@ -14,8 +14,12 @@ const HOST_METHOD := &"show_seed_bank"
 func run(host: Node) -> void:
 	if host == null:
 		return
+	## 宿主返回「滑到位还要多久」，流程在这里停一下再走下一步（原版小推车排在落位之后）
+	var hold := 0.0
 	if host.has_method(HOST_METHOD):
-		host.call(HOST_METHOD)
+		var result: Variant = host.call(HOST_METHOD)
+		if result is float:
+			hold = result
 	else:
 		Log.warn("卡槽落下：宿主没有 %s()，卡槽不会出现" % HOST_METHOD)
-	await wait_seconds(host, 0.0)
+	await wait_seconds(host, hold)
