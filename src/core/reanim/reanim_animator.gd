@@ -290,6 +290,16 @@ func get_playback_position(anim_name: StringName) -> float:
 	return -1.0
 
 
+## 取某段动画资源本身（读关键帧 / 轨道用，例如戴夫眨眼要取贴图帧）；没有时 null
+func get_animation(anim_name: StringName) -> Animation:
+	if anim_name == &"":
+		return null
+	for player: AnimationPlayer in _players:
+		if player.has_animation(anim_name):
+			return player.get_animation(anim_name)
+	return null
+
+
 ## 某段动画按 1.0 倍速播完要多久（秒）；没这段动画返回 -1
 ##
 ## 倍速是「原版 `mAnimRate / FPS`」的比例，所以反算倍率（`length / 目标时长`）时要用它。

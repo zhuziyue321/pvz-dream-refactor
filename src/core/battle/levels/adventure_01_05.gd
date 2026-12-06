@@ -29,9 +29,6 @@ const PEASHOOTER_CELLS: Array[Vector2i] = [
 	Vector2i(7, 2),
 	Vector2i(6, 3),
 ]
-## 本关出怪表（预览与实战共用）
-const ZOMBIE_LIST: Array[StringName] = [&"pvz:normal", &"pvz:cone"]
-
 ## 首周目开场 7 句（原版 1-5 开场白）
 const DAVE_OPENING: Array = [
 	{"text": "你好，我的邻居！"},
@@ -143,16 +140,10 @@ func run_flow(host: Node) -> void:
 		await dave_dialog(DAVE_SURPRISE_REPLAY)
 		if _is_cancelled():
 			return
-	await preview_zombie(ZOMBIE_LIST)
-	if _is_cancelled():
-		return
-	## 原版不选卡时预览位多停 3 秒再收镜头
-	await wait_seconds(3.0)
-	if _is_cancelled():
-		return
-	await camera_back()
-	if _is_cancelled():
-		return
+	## 本关**没有预览僵尸**：原版坚果保龄球走「非滚动过场」
+	## （`CutScene::IsNonScrollingCutscene()`），戴夫离场那一拍把过场时钟直接跳到
+	## `TimePanLeftEnd` —— 右移看僵尸、再左移归位这两段都不发生（镜头一直停在草坪）。
+	## `PlaceStreetZombies()` 摆的预览群在屏幕右侧外，玩家从来看不到，所以这里也不摆。
 	await init_lawn_mover()
 	if _is_cancelled():
 		return
