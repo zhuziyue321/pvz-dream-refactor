@@ -1,5 +1,5 @@
 class_name Sun
-extends Node2D
+extends DropItem
 ## 一颗阳光：原版 `Coin` 里的 `COIN_SUN` 那一支（`Lawn/Coin.cpp`）。
 ##
 ## 只负责这一颗自己的一生：
@@ -32,11 +32,11 @@ const DEFAULT_VALUE := 25
 const DEFAULT_SCALE := 1.0
 ## 原版 60x60 框中心相对左上角的偏移；根节点是 reanim 原点，所以外部摆位要加它
 const CENTER_OFFSET := Vector2(30.0, 30.0)
-## 点击判定半宽 = 60x60 框各边外扩 15（原版 `aExtraClickSize`，只给 `COIN_SUN`）
-##
-## 关键：原版判定框跟 `mWidth/mHeight` 走，**不随 `mScale` 变**。这里同样不读节点 `scale`：
-## 向日葵刚冒出的阳光（0.4 倍）与将来的大阳光（2 倍）点击范围都是这 90x90。
-const HIT_HALF := Vector2(45.0, 45.0)
+## 点击框 = 60x60 框各边外扩 15（原版 `aExtraClickSize`，只给 `COIN_SUN`）；`_ready()` 交给
+## 基类 `fit_hit_box()`。关键：原版判定框跟 `mWidth/mHeight` 走，**不随 `mScale` 变**，
+## 所以向日葵刚冒出的阳光（0.4 倍）与将来的大阳光（2 倍）判定范围相同。
+## 开了「自动收集阳光」后，落地多久自己飞走
+const AUTO_COLLECT_DELAY := 0.35
 ## 下落速度（原版每 tick 0.67 像素 × 100 tick/s）
 const FALL_SPEED := 67.0
 ## 原版逻辑帧率（100 tick/s）：植物产阳光的初速 / 加速度都是每 tick 口径
@@ -59,25 +59,14 @@ const POP_START_SCALE := 0.4
 const POP_GROW_PER_TICK := 0.02
 ## 落地后停留多久开始淡出（原版 `GetDisappearTime()` = 750 tick）
 const LINGER_SECONDS := 7.5
-## 淡出时长（原版 `StartFade()` = 15 tick）
-const FADE_SECONDS := 0.15
-## 飞向卡槽：每 tick 走掉剩余距离的 1/21（原版 `UpdateCollected()`）
-const FLY_STEP_PER_TICK := 1.0 / 21.0
-## 到这个距离内算入账（原版 `mCollectionDistance < 8.0`）
+## 到这个距离内算入账（原版 `mCollectionDistance < 8.0`；钱的 12 在 `CoinBase`）
+## 飞行缩放 / 透明度 / 每 tick 步长都在基类 `DropItem`
 const FLY_SCORE_DISTANCE := 8.0
-## 飞行中的缩放：`Clamp(距离 * 0.05, 0.5, 1.0)`，再乘阳光自己的倍率
-const FLY_SCALE_PER_PX := 0.05
-const FLY_SCALE_MIN := 0.5
-## 飞行中的透明度：`Clamp(距离 * 0.035, 0.35, 1.0)`（原版 `aAlpha`）
-const FLY_ALPHA_PER_PX := 0.035
-const FLY_ALPHA_MIN := 0.35
 ## 收走音效（原版 `FOLEY_SUN`；pak 里没有同名 ogg，Dream 同样用 `points.ogg`）
 const PICK_SOUND := "res://pak/sounds/points.ogg"
 
 ## 这一颗的状态
 enum State { FALLING, LANDED, COLLECTED, FADING, POPPING, DONE }
-
-@onready var _pick_button: Button = $Button
 
 ## 面值（天降 25；小 / 大阳光以后由生成方传值）
 var value: int = DEFAULT_VALUE
@@ -93,21 +82,32 @@ var _collect_target := Vector2.ZERO
 var _state: State = State.FALLING
 ## 落地后还剩多久开始淡出
 var _linger_left := LINGER_SECONDS
-## 是否已经被点走（防连点 / 防重复入账）
-var _picked := false
 ## 植物产阳光的当前速度（px/s）与竖向加速度（px/s²）
 var _vel := Vector2.ZERO
 var _accel_y := 0.0
-## 宿主注入的「这一下点击归不归阳光」（手持物 / 卡槽条 / 结算期都不归它）
-var _pick_gate: Callable = Callable()
-## 淡出动画（原版淡出期间还能被点走，那时要把这条 tween 掐掉）
-var _fade_tween: Tween = null
+## 自动收集的倒计时（设置里开了「自动收集阳光」才走）
+var _auto_left := AUTO_COLLECT_DELAY
 
 
 func _ready() -> void:
-	z_index = Z_INDEX
-	_pick_button.pressed.connect(_on_pick_button_pressed)
+	super()
+	fit_hit_box(Vector2(60.0, 60.0), 15.0, 90.0)
 	set_process(true)
+
+
+## 这一颗的层号（原版 `Suns` 4002）
+func z_layer() -> int:
+	return Z_INDEX
+
+
+## 现在能不能被点：没被点走、没在收集 / 结束（淡出的 0.15 秒仍可点，原版同）
+func can_be_picked() -> bool:
+	return not _picked and _state != State.COLLECTED and _state != State.DONE
+
+
+## 被点 / 被滑动到时：飞向卡槽
+func request_collect() -> void:
+	_start_collect()
 
 
 #region 装配
@@ -147,34 +147,6 @@ func begin_pop() -> void:
 #endregion
 
 
-#region 拾取判定（原版 `Coin::MouseHitTest()`）
-## 这一下点击在不在阳光的判定框里（只看位置 / 状态，不看缩放）
-func hit_test(at_global: Vector2) -> bool:
-	## 原版只排除 `mDead || mIsBeingCollected`：淡出的那 0.15 秒仍可点（`MouseHitTest`）
-	if _picked or _state in [State.COLLECTED, State.DONE]:
-		return false
-	var offset := at_global - global_position
-	return absf(offset.x) <= HIT_HALF.x and absf(offset.y) <= HIT_HALF.y
-
-
-## 宿主给的优先级策略：这一下点击该不该归阳光（空 Callable = 不设限）
-##
-## 原版 `Board::MouseHitTest()` 里 Coin 排在「手持物 / 铲子 / 卡槽条」之后：
-## 拿着卡或铲子时 Coin 根本不进命中列表，点下去是种 / 铲；点在卡槽条上是选卡。
-func set_pick_gate(gate: Callable) -> void:
-	_pick_gate = gate
-
-
-## 完整判定：框内 + 宿主放行（[SunPickButton] 调这个）
-func accepts_click(at_global: Vector2) -> bool:
-	if not hit_test(at_global):
-		return false
-	if _pick_gate.is_valid() and not bool(_pick_gate.call(at_global)):
-		return false
-	return true
-#endregion
-
-
 #region 取用（探针 / 调试用）
 func get_value() -> int:
 	return value
@@ -192,11 +164,20 @@ func _process(delta: float) -> void:
 			if position.y >= _ground_y:
 				_state = State.LANDED
 				_linger_left = _linger
+				_auto_left = AUTO_COLLECT_DELAY
 		State.POPPING:
 			_drive_pop(delta)
 		State.LANDED:
 			## `_linger <= 0`（教程阳光）= 不淡出，等玩家自己点
 			if _linger > 0.0:
+				## 设置里开了「自动收集阳光」：落地 0.35 秒后自己飞走（教程那颗不动）
+				if GameplaySettings.is_auto_collect_sun() and not _picked:
+					_auto_left -= delta
+					if _auto_left <= 0.0:
+						_start_collect()
+						return
+				else:
+					_auto_left = AUTO_COLLECT_DELAY
 				_linger_left -= delta
 				if _linger_left <= 0.0:
 					_fade_out()
@@ -224,25 +205,16 @@ func _drive_pop(delta: float) -> void:
 	_vel = Vector2.ZERO
 	_state = State.LANDED
 	_linger_left = LINGER_SECONDS
+	_auto_left = AUTO_COLLECT_DELAY
 
 
-## 飞向卡槽：每 tick 走掉剩余距离的 1/21（指数逼近），同时按距离缩 / 淡
+## 飞向卡槽：指数逼近，同时按距离缩 / 淡（缩放再乘这一颗自己的倍率）
 ##
 ## 原版没有固定时长：远的飞得久一点（300 px 约 0.74 秒，100 px 约 0.52 秒）。
 func _drive_collected(delta: float) -> void:
-	var remaining := pow(1.0 - FLY_STEP_PER_TICK, delta * TICKS_PER_SECOND)
-	position = _collect_target + (position - _collect_target) * remaining
-	var distance := position.distance_to(_collect_target)
+	var distance := fly_step(_collect_target, delta, sun_scale)
 	if distance < FLY_SCORE_DISTANCE:
 		_finish_collect()
-		return
-	scale = Vector2.ONE * (clampf(distance * FLY_SCALE_PER_PX, FLY_SCALE_MIN, 1.0) * sun_scale)
-	modulate.a = clampf(distance * FLY_ALPHA_PER_PX, FLY_ALPHA_MIN, 1.0)
-
-
-## 被点：停下一切，飞向卡槽，到点入账
-func _on_pick_button_pressed() -> void:
-	_start_collect()
 
 
 ## 过关时自动收走（原版 `Coin::TryAutoCollectAfterLevelAward()`：一样出收集音、一样飞）
@@ -254,14 +226,10 @@ func _start_collect() -> void:
 	if _picked or _state in [State.COLLECTED, State.DONE]:
 		return
 	## 淡出中也能被点走（原版 `Collect()` 只挡 `mDead`）：掐掉淡出、恢复不透明再飞
-	if _fade_tween != null and _fade_tween.is_valid():
-		_fade_tween.kill()
-	_fade_tween = null
-	modulate.a = 1.0
-	_picked = true
+	cancel_fade()
+	mark_picked()
 	_state = State.COLLECTED
-	_pick_button.disabled = true
-	_play_pick_sound()
+	play_sfx(PICK_SOUND)
 	picking.emit(value)
 
 
@@ -279,11 +247,4 @@ func _fade_out() -> void:
 	if _state == State.FADING:
 		return
 	_state = State.FADING
-	_fade_tween = create_tween()
-	_fade_tween.tween_property(self, "modulate:a", 0.0, FADE_SECONDS)
-	_fade_tween.finished.connect(queue_free)
-
-
-## 原版 `PlayCollectSound()`：阳光走 `FOLEY_SUN`
-static func _play_pick_sound() -> void:
-	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(PICK_SOUND))
+	start_fade(FADE_SECONDS)

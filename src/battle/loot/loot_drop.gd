@@ -1,5 +1,5 @@
 class_name LootDrop
-extends Node2D
+extends DropItem
 ## 关卡结束时掉在草坪上的战利品（原版 `Coin` 的关卡奖励那几支：`Coin::IsLevelAward()`）。
 ##
 ## 一件战利品只负责自己的一生，业务（掉什么 / 入账 / 结算）全归宿主：
@@ -24,10 +24,7 @@ signal picked(def: LootDef)
 
 ## 与手持物（4092）/ 全屏面板（4096）之间的层号：战利品压住手持物，让给结算面板
 const Z_INDEX := 4093
-## 原版 tick 频率（`Coin::Update()` 100 次/秒）
-const TICK_RATE := 100.0
-## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要把整段运动一次推完
-const MAX_TICKS_PER_FRAME := 5
+## 原版 tick 频率（`Coin::Update()` 100 次/秒）在基类 `DropItem.TICK_RATE`
 ## 原版 `COIN_MOTION_COIN` 的竖直初速（每 tick，向上）与重力
 const VEL_Y_MIN := -5.0
 const VEL_Y_MAX := -3.0
@@ -41,11 +38,11 @@ const GROUND_LIFT := 30.0
 ## 落地的板坐标夹取范围（原版 `mGroundY` 夹 80..521）
 const GROUND_MIN := 80.0
 const GROUND_MAX := 521.0
-## 闪光半周期（`GetFlashingColor(mCoinAge, 75)`：75 tick 一个来回）
-const FLASH_HALF_TICKS := 75.0
+## 闪光半周期（`GetFlashingColor(mCoinAge, 75)`：0.75 秒一个来回）
+const FLASH_HALF_SECONDS := 0.75
 const FLASH_MIN := 55.0 / 255.0
-## 点开后飞向棋盘中心：`mDisappearCounter` 0→400 tick，缩放 1.01→2.0
-const FLY_TICKS := 400.0
+## 点开后飞向棋盘中心：4 秒，缩放 1.01→2.0（原版 `mDisappearCounter` 0→400 tick）
+const FLY_SECONDS := 4.0
 const FLY_SCALE_START := 1.01
 const FLY_SCALE_END := 2.0
 ## 点击框的最小边长与图标外的留白（原版 `MouseHitTest()` 用 `mWidth/mHeight` + `aExtraClickSize`）
@@ -67,7 +64,6 @@ const ARROW_PERIOD := 1.0
 enum State { DROPPING, LANDED, FLYING, DONE }
 
 @onready var _icon_slot: Node2D = $IconSlot
-@onready var _button: Button = $Button
 
 ## 这件战利品的数据（宿主在 `setup()` 里给）
 var _def: LootDef = null
@@ -82,30 +78,40 @@ var _board_rect := Rect2()
 var _state: State = State.DROPPING
 ## 是否已经点过（防连点 / 防重复结算）
 var _clicked := false
-## 已经活了多少 tick（原版 `mCoinAge`，闪光相位用它）
-var _age := 0
+## 已经活了多少秒（原版 `mCoinAge`，闪光相位用它）
+var _age := 0.0
 ## 落地的屏幕 y
 var _ground_y := 0.0
-## 每 tick 的速度（原版 `mVelX/mVelY`，单位 px/tick）
+## 速度（px/秒；装配时由原版的 px/tick 换过来）
 var _velocity := Vector2.ZERO
-## tick 累积器（掉帧补偿）
-var _accum := 0.0
 ## 头顶光效
 var _glow: Sprite2D = null
-var _glow_phase := 0.0
 ## 头顶下箭头（原版那个上下浮动的发射器）
 var _arrow: Sprite2D = null
 var _arrow_base_y := 0.0
-var _arrow_phase := 0.0
 ## 飞向哪儿（屏幕坐标，通常是棋盘中心）
 var _fly_target := Vector2.ZERO
 
 
 func _ready() -> void:
-	z_index = Z_INDEX
-	_button.pressed.connect(_on_button_pressed)
-	_button.disabled = true
+	super()
+	set_button_enabled(false)
 	set_process(false)
+
+
+## 这一件的层号（压住手持物 4092，让给结算面板 4095）
+func z_layer() -> int:
+	return Z_INDEX
+
+
+## 现在能不能被点：已经落地、还没点过
+func can_be_picked() -> bool:
+	return not _clicked and _state == State.LANDED
+
+
+## 被点 / 被滑动到时：通知宿主入账，自己飞向棋盘中心
+func request_collect() -> void:
+	_collect()
 
 
 #region 装配
@@ -147,7 +153,7 @@ func begin_drop(spawn: Vector2) -> void:
 	position = spawn
 	_velocity = Vector2(
 		randf_range(-VEL_X_HALF, VEL_X_HALF),
-		randf_range(VEL_Y_MIN, VEL_Y_MAX))
+		randf_range(VEL_Y_MIN, VEL_Y_MAX)) * TICK_RATE
 	var ground := spawn.y + GROUND_OFFSET + randf() * GROUND_RAND - GROUND_LIFT
 	var top := _board_rect.position.y + GROUND_MIN
 	var bottom := _board_rect.position.y + GROUND_MAX
@@ -158,18 +164,9 @@ func begin_drop(spawn: Vector2) -> void:
 
 ## 点击框跟着图标大小走（原版 `MouseHitTest()` 拿 `mWidth/mHeight` + 额外留白）
 ##
-## `setup()` 在入树之前调，`@onready` 变量还是空，所以这里自己 `get_node_or_null`。
+## `setup()` 在入树之前调，基类 `fit_hit_box()` 自己查一次 `Button`，所以这里不用等 `_ready()`。
 func _resize_hit_box() -> void:
-	var button := get_node_or_null(^"Button") as Button
-	if button == null:
-		return
-	var size := _size()
-	var side := maxf(size.x, size.y) + HIT_PADDING * 2.0
-	side = maxf(side, HIT_MIN_SIZE)
-	button.offset_left = -side * 0.5
-	button.offset_top = -side * 0.5
-	button.offset_right = side * 0.5
-	button.offset_bottom = side * 0.5
+	fit_hit_box(_size(), HIT_PADDING, HIT_MIN_SIZE)
 
 
 ## 头顶光效：一张居中柔光（明暗呼吸）+ 一个下箭头（上下浮动 0→10→0）
@@ -204,39 +201,31 @@ func _make_glow() -> void:
 
 
 #region 推进
-## 每帧按 100 tick/秒推进：下落 → 落地（闪光 / 光效）→ 点开后飞行
+## 每帧按秒推进：下落 → 落地（闪光 / 光效）→ 点开后飞行
 func _process(delta: float) -> void:
-	_accum += delta * TICK_RATE
-	var ticks := mini(floori(_accum), MAX_TICKS_PER_FRAME)
-	if ticks <= 0:
+	if delta <= 0.0:
 		return
-	_accum = minf(_accum - float(ticks), float(MAX_TICKS_PER_FRAME))
-	for _i in ticks:
-		_tick()
-
-
-func _tick() -> void:
-	_age += 1
+	_age += delta
 	match _state:
 		State.DROPPING:
-			_tick_drop()
+			_step_drop(delta)
 		State.LANDED:
-			_tick_flash()
+			_update_flash()
 		_:
 			pass
 
 
 ## 原版 `Coin::UpdateFall()`：先按速度走一步，再按重力加速；到地面就落地
-func _tick_drop() -> void:
-	position += _velocity
-	_velocity.y += GRAVITY
-	_tick_bounce()
+func _step_drop(delta: float) -> void:
+	position += _velocity * delta
+	_velocity.y += GRAVITY * TICK_RATE * TICK_RATE * delta
+	_step_bounce()
 	if _velocity.y > 0.0 and position.y >= _ground_y:
 		_land()
 
 
 ## 原版 `UpdateFall()` 的左右边界：贴边反弹并换向
-func _tick_bounce() -> void:
+func _step_bounce() -> void:
 	var left := _board_rect.position.x
 	var right := _board_rect.position.x + _board_rect.size.x
 	var half := _hit_radius()
@@ -253,25 +242,24 @@ func _land() -> void:
 	position.y = _ground_y
 	_velocity = Vector2.ZERO
 	_state = State.LANDED
-	_button.disabled = false
+	set_button_enabled(true)
 
 
 ## 停留闪光：`GetFlashingColor(mCoinAge, 75)` 的三角波（1 → 55/255 → 1）
-func _tick_flash() -> void:
-	var phase := float(_age % int(FLASH_HALF_TICKS * 2.0)) / FLASH_HALF_TICKS
+func _update_flash() -> void:
+	var period := FLASH_HALF_SECONDS * 2.0
+	var phase := fmod(_age, period) / FLASH_HALF_SECONDS
 	var value := phase if phase <= 1.0 else 2.0 - phase
 	var gray := lerpf(1.0, FLASH_MIN, value)
 	## 只闪图标本身：头顶光效是独立粒子层，不跟着闪
 	if _icon != null and is_instance_valid(_icon):
 		_icon.modulate = Color(gray, gray, gray, 1.0)
 	if _glow != null and is_instance_valid(_glow):
-		_glow_phase = fmod(_glow_phase + 1.0 / TICK_RATE, GLOW_PERIOD)
-		var swing := 0.5 - 0.5 * cos(_glow_phase / GLOW_PERIOD * TAU)
-		_glow.modulate.a = lerpf(GLOW_ALPHA_MIN, GLOW_ALPHA_MAX, swing)
+		var glow_swing := 0.5 - 0.5 * cos(_age / GLOW_PERIOD * TAU)
+		_glow.modulate.a = lerpf(GLOW_ALPHA_MIN, GLOW_ALPHA_MAX, glow_swing)
 	if _arrow != null and is_instance_valid(_arrow):
-		_arrow_phase = fmod(_arrow_phase + 1.0 / TICK_RATE, ARROW_PERIOD)
 		## 原版 `0 EaseInOutWeak 10 EaseInOutWeak 0`：上去再回来
-		var bob := 0.5 - 0.5 * cos(_arrow_phase / ARROW_PERIOD * TAU)
+		var bob := 0.5 - 0.5 * cos(_age / ARROW_PERIOD * TAU)
 		_arrow.position.y = _arrow_base_y - ARROW_BOB * bob
 #endregion
 
@@ -299,15 +287,15 @@ func is_finished() -> bool:
 #region 点击
 ## 点开：立刻通知宿主（原版 `Coin::MouseDown()` → `PlayCollectSound()` + `Collect()`），
 ## 自己转成飞行状态（`Coin::UpdateCollected()`）
-func _on_button_pressed() -> void:
+func _collect() -> void:
 	if _clicked or _state != State.LANDED:
 		return
 	_clicked = true
+	mark_picked()
 	_state = State.FLYING
-	_button.disabled = true
 	if _icon != null and is_instance_valid(_icon):
 		_icon.modulate = Color.WHITE
-	_play_pick_sound()
+	play_sfx(_def.sound_path)
 	if _glow != null and is_instance_valid(_glow):
 		_glow.queue_free()
 		_glow = null
@@ -322,7 +310,7 @@ func _on_button_pressed() -> void:
 func _start_fly() -> void:
 	var half := _size()
 	var destination := _fly_target - half * 0.5
-	var seconds := FLY_TICKS / TICK_RATE
+	var seconds := FLY_SECONDS
 	scale = Vector2.ONE * FLY_SCALE_START
 	var fly := create_tween().set_parallel()
 	fly.tween_property(self, "position", destination, seconds) \
@@ -357,36 +345,12 @@ func _hit_radius() -> float:
 	return maxf(_size().x, _size().y) * 0.5 + HIT_PADDING
 
 
-## 贴图类战利品：按定义建一个居中 `Sprite2D`（走 `AssetRegistry`，不裸 load）
+## 贴图类战利品：按定义建一个居中 `Sprite2D`（走基类 `add_sprite`，图集裁切也在那边）
+##
+## 先挂在本节点上，`setup()` 再统一挪进 `IconSlot`。
 func _make_texture_icon(def: LootDef) -> Sprite2D:
-	if def.texture_path.is_empty():
-		return null
-	var texture := AssetRegistry.get_texture(def.texture_path)
-	if texture == null:
-		Log.error("战利品：贴图取不到（%s）" % def.texture_path)
-		return null
-	var sprite := Sprite2D.new()
-	sprite.name = "Icon"
-	sprite.texture = _region_texture(texture, def.texture_region)
-	sprite.scale = Vector2.ONE * def.texture_scale
+	var sprite := add_sprite(def.texture_path, def.texture_scale, def.texture_region)
+	if sprite != null:
+		sprite.name = "Icon"
 	return sprite
-
-
-## 图集裁切：`Sunflower_trophy.png` 是两帧横排，银 / 金各一帧
-func _region_texture(texture: Texture2D, region: Rect2) -> Texture2D:
-	if region.size.x <= 0.0 or region.size.y <= 0.0:
-		return texture
-	var atlas := AtlasTexture.new()
-	atlas.atlas = texture
-	atlas.region = region
-	return atlas
-
-
-## 点开音效（定义里没配就不播）
-func _play_pick_sound() -> void:
-	if _def == null or _def.sound_path.is_empty():
-		return
-	var stream := AssetRegistry.get_audio(_def.sound_path)
-	if stream != null:
-		SoundManager.play_sfx_with_pool(stream)
 #endregion

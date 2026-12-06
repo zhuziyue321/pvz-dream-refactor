@@ -1,10 +1,10 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://src/battle/coin/coin.gd" id="1_script"]
+[ext_resource type="Script" path="res://src/battle/coin/diamond_coin.gd" id="1_script"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_click"]
 
-[node name="Coin" type="Node2D"]
+[node name="DiamondCoin" type="Node2D"]
 script = ExtResource("1_script")
 
 [node name="Button" type="Button" parent="."]

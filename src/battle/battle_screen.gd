@@ -99,8 +99,12 @@ const LOOT_BOARD_Y_MAX := 540.0
 const LOOT_SEED_SCALE := 1.0
 ## 等玩家点开战利品的轮询间隔（原版奖励**不会自己消失**，这里也不设超时）
 const LOOT_WAIT_STEP := 0.05
-## 点开时飞散出来的币（原版 `Coin::FanOutCoins()`）
-const COIN_SCENE := "res://src/battle/coin/coin.tscn"
+## 点开时飞散出来的币（原版 `Coin::FanOutCoins()`）：三种币各一个场景，按币种取
+const COIN_SCENES := {
+	&"gold": "res://src/battle/coin/gold_coin.tscn",
+	&"silver": "res://src/battle/coin/silver_coin.tscn",
+	&"diamond": "res://src/battle/coin/diamond_coin.tscn",
+}
 ## 散开初速（原版 `mVelX = 5*sinθ` / `mVelY = 5*cosθ`，每 tick）
 const COIN_FAN_SPEED := 5.0
 ## 钱袋在棋盘上的位置（原版 `UpdateCollected()` 里钱飞去的 `(49, 558)`，再补半个币的中心）
@@ -310,6 +314,7 @@ func _input(event: InputEvent) -> void:
 	## 图鉴覆盖层开着时 ESC 归它（它自己收起来），别再叠一层暂停菜单
 	if _almanac != null:
 		return
+	_try_slide_collect(event)
 	if event.is_action_pressed("ui_cancel"):
 		## 手上还拿着卡 / 铲子时 ESC 先归手持物（`HandSystem._unhandled_input` 负责放下），
 		## 空手那一下才弹暂停（原版同序：`RefreshSeedPacketFromCursor()` 在前）
@@ -326,6 +331,47 @@ func _input(event: InputEvent) -> void:
 ## （开场过场 / 选卡自动放行期间，这两个键不弹暂停；原版过场里也归过场）
 func _can_pause_by_accept() -> bool:
 	return _flow != null and _flow.phase == BattleFlow.Phase.BATTLE
+
+
+#region 滑动收集
+## 按住左键划过掉落物即拾取（设置页「滑动收集掉落物」，默认关）
+##
+## **不吞事件**：滑动只是「顺手捡」，这一下该种 / 该铲的点击仍按原优先级走；
+## 已经捡到的掉落物自己会 `mark_picked()`，随后 Button 那一拍不会再结算一次。
+func _try_slide_collect(event: InputEvent) -> void:
+	if not GameplaySettings.is_slide_collect():
+		return
+	var dragging := false
+	if event is InputEventMouseMotion:
+		dragging = (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
+	elif event is InputEventMouseButton:
+		dragging = event.pressed and event.button_index == MOUSE_BUTTON_LEFT
+	if not dragging or not _can_slide_collect():
+		return
+	_collect_drops_under_pointer()
+
+
+## 滑动的放行条件：没在离场 / 操作已放开 / 手上没东西 / 没开暂停面板
+func _can_slide_collect() -> bool:
+	if _leaving or not _operation_allowed:
+		return false
+	if _hand != null and _hand.has_item():
+		return false
+	if _pause_dialog != null and _pause_dialog.visible:
+		return false
+	return true
+
+
+## 把鼠标下所有能捡的掉落物都捡掉（阳光 / 钱币 / 战利品同一套判定）
+func _collect_drops_under_pointer() -> void:
+	var at := get_viewport().get_mouse_position()
+	for node in get_tree().get_nodes_in_group(DropItem.GROUP):
+		var item := node as DropItem
+		if item == null or not is_instance_valid(item):
+			continue
+		if item.accepts_screen_point(at):
+			item.request_collect()
+#endregion
 
 
 #region 进关装配
@@ -939,11 +985,10 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2, drop: Node2D = null) -> v
 		return
 	var bank := _coin_bank_target()
 	for entry: Dictionary in plan:
-		var type := Coin.Type.GOLD if String(entry.get("kind", "gold")) == "gold" \
-			else Coin.Type.DIAMOND
+		var kind := StringName(entry.get("kind", "gold"))
 		var count := maxi(int(entry.get("count", 1)), 1)
 		for index in count:
-			var coin := _spawn_coin(type, at, bank)
+			var coin := _spawn_coin(kind, at, bank)
 			if coin == null:
 				return
 			## 原版角度 = PI/2 + PI*(i+1)/(n+1)：从右上方扇到左上方
@@ -963,13 +1008,15 @@ func _follow_anchor(at: Vector2, drop: Node2D) -> Callable:
 		return last[0]
 
 
-## 造一枚钱挂到 `UILayer`（屏幕坐标）：[param at] 出生点，[param bank] 钱袋落点
-func _spawn_coin(type: Coin.Type, at: Vector2, bank: Vector2) -> Coin:
-	var coin := AssetRegistry.instantiate(COIN_SCENE) as Coin
+## 造一枚钱挂到 `UILayer`（屏幕坐标）：[param kind] 币种（`gold` / `silver` / `diamond`），
+## [param at] 出生点，[param bank] 钱袋落点
+func _spawn_coin(kind: StringName, at: Vector2, bank: Vector2) -> CoinBase:
+	var scene := String(COIN_SCENES.get(kind, COIN_SCENES[&"gold"]))
+	var coin := AssetRegistry.instantiate(scene) as CoinBase
 	if coin == null:
-		Log.error("战斗场景：金币场景实例化失败（%s）" % COIN_SCENE)
+		Log.error("战斗场景：金币场景实例化失败（%s / %s）" % [String(kind), scene])
 		return null
-	coin.setup(type, bank)
+	coin.setup(bank)
 	coin.scored.connect(_on_coin_scored)
 	_ui_layer.add_child(coin)
 	coin.position = at
@@ -1193,11 +1240,11 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	var value := maxi(zombie.get_value(), 1)
 	var first := _is_first_zombie_coin(level)
 	var hit := ZOMBIE_COIN_FIRST_HIT if first else randi() % ZOMBIE_COIN_DROP_RANGE
-	var type := Coin.Type.GOLD
+	var kind: StringName = &"gold"
 	if hit < ZOMBIE_COIN_GOLD_CHANCE * value:
-		type = Coin.Type.GOLD
+		kind = &"gold"
 	elif hit < ZOMBIE_COIN_SILVER_CHANCE * value:
-		type = Coin.Type.SILVER
+		kind = &"silver"
 	else:
 		return
 	var rect := zombie.get_zombie_rect()
@@ -1210,11 +1257,12 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 		+ float(randi() % COIN_GROUND_JITTER),
 		COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
 	var half := 22.5
-	var coin := AssetRegistry.instantiate(COIN_SCENE) as Coin
+	var scene := String(COIN_SCENES.get(kind, COIN_SCENES[&"gold"]))
+	var coin := AssetRegistry.instantiate(scene) as CoinBase
 	if coin == null:
-		Log.error("战斗场景：金币场景实例化失败（%s）" % COIN_SCENE)
+		Log.error("战斗场景：金币场景实例化失败（%s / %s）" % [String(kind), scene])
 		return
-	coin.setup_ground(type, origin.y + ground,
+	coin.setup_ground(origin.y + ground,
 		Rect2(origin.x + half, 0.0, BattleMap.BOARD_SIZE.x - half * 2.0, 1.0), first)
 	coin.scored.connect(_on_coin_scored)
 	coin.expired.connect(_on_coin_expired)
@@ -1223,7 +1271,7 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	_coins_in_flight += 1
 	_first_coin_dropped = true
 	Log.info("战斗场景：僵尸掉钱（%s / 价值 %d / 判定 %d）"
-		% ["金币" if type == Coin.Type.GOLD else "银币", value, hit])
+		% [coin.get_label(), value, hit])
 
 
 ## 2-1 那枚「必掉」的资格：首周目、正在打的第 11 关、第 6 波之后、还没掉过
@@ -1280,7 +1328,7 @@ func _fade_out_level() -> void:
 func _convert_mowers_to_coins() -> void:
 	if _manager == null or not _can_drop_loot():
 		return
-	var type := Coin.Type.SILVER if _level_is_replay else Coin.Type.GOLD
+	var kind: StringName = &"silver" if _level_is_replay else &"gold"
 	var bank := _coin_bank_target()
 	await _wait(MOWER_COIN_FIRST_DELAY)
 	while is_instance_valid(self) and not _leaving:
@@ -1292,7 +1340,7 @@ func _convert_mowers_to_coins() -> void:
 			origin = _manager.get_map().get_battle_origin()
 		var at := origin + mower.position + MOWER_COIN_OFFSET
 		mower.die()
-		var coin := _spawn_coin(type, at, bank)
+		var coin := _spawn_coin(kind, at, bank)
 		if coin != null:
 			coin.collect_now()
 		_play_sfx(SFX_POINTS)

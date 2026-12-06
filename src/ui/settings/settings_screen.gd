@@ -136,16 +136,37 @@ func _build_pages() -> void:
 	_select_page(0)
 
 
-## 设置页：只有一条「屏幕比例」（4:3 ~ 16:9），改动立即生效并落盘
+## 设置页：屏幕比例 + 收集开关（改动立即生效并落盘）
 ##
-## 不写说明文字、不套分组标题、不放页脚按钮 —— 标题在面板左上角（= 页签文字），页里就一行。
-## 只转交 `DisplaySettings`，真数据 / 落盘 / 改窗口都在那个 autoload 里。
+## 不写说明文字、不套页面标题 —— 标题在面板左上角（= 页签文字）。
+## 只转交 `DisplaySettings` / `GameplaySettings`，真数据 / 落盘都在那两个 autoload 里。
 func _build_display_page(page: SettingsPage) -> void:
 	var row := page.add_row("屏幕比例")
 	_display_option = UiStyle.make_option_button(DisplaySettings.get_options())
 	_display_option.select(DisplaySettings.get_ratio_index())
 	_display_option.item_selected.connect(_on_ratio_selected)
 	row.add_control(_display_option)
+
+	var collect := page.add_section("收集")
+	collect.add_content(_collect_toggle("滑动收集掉落物", GameplaySettings.is_slide_collect(),
+		Callable(GameplaySettings, "set_slide_collect")))
+	collect.add_content(_collect_toggle("自动收集阳光", GameplaySettings.is_auto_collect_sun(),
+		Callable(GameplaySettings, "set_auto_collect_sun")))
+	collect.add_content(_collect_toggle("自动收集钱币", GameplaySettings.is_auto_collect_coin(),
+		Callable(GameplaySettings, "set_auto_collect_coin")))
+	page.add_hint("滑动收集：按住左键划过阳光 / 钱币 / 战利品即可拾取。"
+		+ "自动收集在落地后 0.3 秒左右飞走，与原版手感不同，默认关闭。")
+
+
+## 一行「名称 + 勾选框」，勾选结果交给 [param setter]（`GameplaySettings` 的 setter）
+func _collect_toggle(label_text: String, value: bool, setter: Callable) -> SettingsRow:
+	var row := SettingsRow.new()
+	row.setup(label_text)
+	var check := UiStyle.make_check_box("")
+	check.button_pressed = value
+	check.toggled.connect(func(pressed: bool) -> void: setter.call(pressed))
+	row.add_control(check)
+	return row
 
 
 ## 模组页：左侧列表 + 右侧详情（`ModsBrowser`），开关只写配置、重启后生效
