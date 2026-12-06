@@ -230,6 +230,21 @@ const MIND_CONTROL_EXIT_X := 840.0
 const BLOWN_SPEED := 1000.0
 const BLOWN_EXIT_X := 850.0
 
+## 黄油定身时长（原版 `ApplyButter()` → `mButteredCounter = 400`）
+const BUTTER_SECONDS := 4.0
+## 黄油贴在头上的图（原版 `IMAGE_REANIM_CORNPULT_BUTTER_SPLAT`）
+const BUTTER_TEXTURE := "res://pak/reanim/Cornpult_butter_splat.png"
+## 黄油落头那一下（原版 `FOLEY_BUTTER`）
+const BUTTER_FOLEY := "res://pak/sounds/butter.ogg"
+## 黄油贴图相对头轨的偏移（原版按头部矩阵画，这里折成一个固定偏移）
+const BUTTER_OFFSET := Vector2(6.0, -10.0)
+## 大蒜的「恶心」三拍：0.7 秒停下 / 1.7 秒换行 / 2.7 秒清掉（原版 70 / 170 / 270 tick）
+const GARLIC_STOP_SECONDS := 0.7
+const GARLIC_SWITCH_SECONDS := 1.7
+const GARLIC_TOTAL_SECONDS := 2.7
+## 大蒜恶心音效（原版 `FOLEY_YUCK`）
+const YUCK_FOLEY := "res://pak/sounds/yuck.ogg"
+
 ## 僵尸的当前行为状态（动画与互斥口径；位移 / 啃食由组件推进）
 enum State {
 	WALK,
@@ -279,6 +294,15 @@ const ANIM_BUNGEE_GRAB := &"bungee_grab"
 const ANIM_BUNGEE_RAISE := &"bungee_raise"
 ## 梯子僵尸架梯（原版 `anim_placeladder`，24fps、播一次停住）
 const ANIM_LADDER_PLACE := &"ladder_place"
+## 投石车：发射（shoot 播一次停住，24fps）与装填待机（idle 循环，12fps）
+const ANIM_CATAPULT_SHOOT := &"catapult_shoot"
+const ANIM_CATAPULT_IDLE := &"catapult_idle"
+## 巨人 / 红眼：砸击（smash 播一次停住，16fps）与投掷（throw 播一次停住，24fps）
+const ANIM_GARG_SMASH := &"garg_smash"
+const ANIM_GARG_THROW := &"garg_throw"
+## 小鬼：被扔出（thrown 播一次停住，18fps）与落地（land 播一次停住，24fps）
+const ANIM_IMP_THROWN := &"imp_thrown"
+const ANIM_IMP_LAND := &"imp_land"
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
@@ -322,6 +346,10 @@ var pogo: ZombiePogoComponent = null
 var yeti: ZombieYetiComponent = null
 ## 蹦极（屋顶）：选一格空降 → 抓走最上面的植物 → 升空消失
 var bungee: ZombieBungeeComponent = null
+## 屋顶三种：投石车（扔篮球）/ 巨人（砸击 + 投小鬼）/ 小鬼（抛物线落地）
+var catapult: ZombieCatapultComponent = null
+var gargantuar: ZombieGargantuarComponent = null
+var imp: ZombieImpComponent = null
 ## 梯子僵尸：扛梯子找坚果 / 高坚果 / 南瓜头架梯（只有 `pvz:ladder` 会建）
 var ladder: ZombieLadderComponent = null
 ## 爬梯：任何地面僵尸遇到已架好的梯子都从上面翻过去（全类型都挂）
@@ -344,6 +372,11 @@ var bungee_steal_service: Callable = Callable()
 ## 梯子的两个口子：某格有没有梯子 / 在某格架一把梯子
 var ladder_service: Callable = Callable()
 var ladder_add_service: Callable = Callable()
+## 投石车的两个口子：选目标植物 / 打一发篮球（篮球实体归子弹层）
+var catapult_target_service: Callable = Callable()
+var catapult_fire_service: Callable = Callable()
+## 本关是不是屋顶（原版 `StageHasRoof()`）：巨人投小鬼的距离要按屋顶缩 180 px
+var stage_has_roof := false
 ## 被迷糊菇策反（原版 `mMindControlled`）：阵营改成植物、朝右走、啃僵尸
 var mind_controlled := false
 
@@ -355,6 +388,16 @@ var shield_max_health := 0
 
 ## 冰冻剩余秒数（原版 `mChilledCounter`；> 0 时走路 / 啃食 / 动画都砍半）
 var _chill_left := 0.0
+## 黄油定身剩余秒数（原版 `mButteredCounter`；> 0 时完全不动、动画也停）
+var _butter_left := 0.0
+## 黄油抄底：定身是它开的，结束时才由它放行
+var _butter_hold := false
+## 黄油贴图（挂在头轨上的 `Cornpult_butter_splat`）
+var _butter_sprite: Sprite2D = null
+## 大蒜恶心：剩余秒数 / 已经停手 / 已经换行
+var _yuck_left := 0.0
+var _yuck_stopped := false
+var _yuck_switched := false
 ## 从墓碑升起的剩余秒数（原版 `PHASE_RISING_FROM_GRAVE` 的 `mPhaseCounter`）
 var _rise_left := 0.0
 ## 从墓碑升起的总时长（算高度曲线用）
@@ -583,6 +626,29 @@ func _setup_behavior() -> void:
 		add_child(ladder)
 		ladder.setup(self)
 
+	## 屋顶三种：投石车 / 巨人 / 小鬼
+	if definition.is_catapult():
+		## 投石车不啃植物（原版 `CanTargetPlant()` 只认砸 / 吃两类），固定关掉啃食
+		set_eat_blocked(true)
+		catapult = ZombieCatapultComponent.new()
+		catapult.name = "CatapultComponent"
+		add_child(catapult)
+		catapult.setup(self)
+
+	if definition.is_gargantuar():
+		## 巨人不啃任何植物，只砸（原版 `CanTargetPlant()`）：把啃食固定关掉
+		set_eat_blocked(true)
+		gargantuar = ZombieGargantuarComponent.new()
+		gargantuar.name = "GargantuarComponent"
+		add_child(gargantuar)
+		gargantuar.setup(self)
+
+	if definition.is_imp():
+		imp = ZombieImpComponent.new()
+		imp.name = "ImpComponent"
+		add_child(imp)
+		imp.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -660,6 +726,24 @@ func _setup_animation_states() -> void:
 	## 梯子僵尸架梯：`placeladder` 播一次停住，24fps（原版 `ApplyAnimRate(24.0)`）
 	if definition != null and definition.is_ladder():
 		anim_state.register(ANIM_LADDER_PLACE, ZombieDef.ROLE_LADDER_PLACE, false,
+				24.0 / REANIM_FPS)
+	## 投石车：shoot 24fps 播一次停住、idle 12fps 循环（原版 `ZombieInitialize()` 的覆盖值）
+	if definition != null and definition.is_catapult():
+		anim_state.register(ANIM_CATAPULT_SHOOT, ZombieDef.ROLE_CATAPULT_SHOOT, false,
+				24.0 / REANIM_FPS)
+		anim_state.register(ANIM_CATAPULT_IDLE, ZombieDef.ROLE_CATAPULT_IDLE, true,
+				12.0 / REANIM_FPS)
+	## 巨人 / 红眼：smash 16fps、throw 24fps，都是播一次停住（原版混 20 tick）
+	if definition != null and definition.is_gargantuar():
+		anim_state.register(ANIM_GARG_SMASH, ZombieDef.ROLE_GARG_SMASH, false,
+				16.0 / REANIM_FPS)
+		anim_state.register(ANIM_GARG_THROW, ZombieDef.ROLE_GARG_THROW, false,
+				24.0 / REANIM_FPS)
+	## 小鬼：thrown 18fps、land 24fps（都是原版 PLAY_ONCE_AND_HOLD）
+	if definition != null and definition.is_imp():
+		anim_state.register(ANIM_IMP_THROWN, ZombieDef.ROLE_IMP_THROWN, false,
+				18.0 / REANIM_FPS)
+		anim_state.register(ANIM_IMP_LAND, ZombieDef.ROLE_IMP_LAND, false,
 				24.0 / REANIM_FPS)
 	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
 	if definition != null and not definition.is_snorkel() \
@@ -756,6 +840,10 @@ func _process(delta: float) -> void:
 	if state == State.RISE:
 		_advance_rise(delta)
 		return
+	if _yuck_left > 0.0:
+		_advance_yuck(delta)
+	if _butter_left > 0.0:
+		_advance_butter(delta)
 	if _freeze_left > 0.0:
 		_freeze_left = maxf(_freeze_left - delta, 0.0)
 		if _freeze_left <= 0.0:
@@ -960,6 +1048,58 @@ func play_ladder_place() -> float:
 		set_motion_hold(false)
 		return 0.0
 	return _role_length_seconds(ZombieDef.ROLE_LADDER_PLACE, 24.0)
+
+
+## 投石车发射（`anim_shoot` 播一次停住，24fps）：返回这段按 24fps 算的秒数
+func play_catapult_shoot() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_CATAPULT_SHOOT, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS):
+		return 0.0
+	return _role_length_seconds(ZombieDef.ROLE_CATAPULT_SHOOT, 24.0)
+
+
+## 投石车装填（`anim_idle` 循环，12fps）
+func play_catapult_idle() -> bool:
+	return play_state(ANIM_CATAPULT_IDLE, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+
+
+## 巨人砸击（`anim_smash` 播一次停住，16fps）：返回这段按 16fps 算的秒数
+func play_gargantuar_smash() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_GARG_SMASH, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS):
+		return 0.0
+	return _role_length_seconds(ZombieDef.ROLE_GARG_SMASH, 16.0)
+
+
+## 巨人投掷（`anim_throw` 播一次停住，24fps）：返回这段按 24fps 算的秒数
+func play_gargantuar_throw() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_GARG_THROW, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS):
+		return 0.0
+	return _role_length_seconds(ZombieDef.ROLE_GARG_THROW, 24.0)
+
+
+## 小鬼被扔出（`anim_thrown` 播一次停住，18fps）
+func play_imp_thrown() -> bool:
+	if state == State.DIE:
+		return false
+	return play_state(ANIM_IMP_THROWN, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 小鬼落地（`anim_land` 播一次停住，24fps）：返回这段按 24fps 算的秒数
+func play_imp_land() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_IMP_LAND, false, false, AnimationStateMachine.NO_SPEED, 0.0):
+		return 0.0
+	return _role_length_seconds(ZombieDef.ROLE_IMP_LAND, 24.0)
 
 
 ## 这一格有没有已经架好的梯子（走 `BattleManager` 注入的服务；没有服务 = 没有梯子）
@@ -1758,6 +1898,168 @@ func get_chill_speed_factor() -> float:
 	return 0.5 if is_chilled() else 1.0
 
 
+## 当前行走速度（px/s，已乘冰冻 / 黄油 / 定身）；投手算提前量用
+##
+## 用 `mVelX` 本体（`walk.speed`，px/tick）乘 100，不用动画轨推算的「平均速度」：
+## 后者含 `0.47 × 帧数/(帧数-1)` 的摆动系数，拿来算落点会多提前一截。
+func get_walk_speed_per_second() -> float:
+	if walk == null or not can_walk():
+		return 0.0
+	return walk.speed * LOGIC_TICKS_PER_SECOND * get_chill_speed_factor()
+
+
+## 从父链上找战斗地图（和大蒜换行 / 屋顶斜面对齐用；组件不反向引用战斗管理器）
+func find_battle_map() -> BattleMap:
+	var node: Node = get_parent()
+	while node != null:
+		if node is BattleMap:
+			return node as BattleMap
+		node = node.get_parent()
+	return null
+
+
+#region 黄油
+## 黄油定身（原版 `Zombie::ApplyButter()`）：4 秒不动、不啃、动画定格，头顶贴一块黄油。
+##
+## 重复命中只续时长，不重播音效、不重新贴图；定身结束后恢复走路。
+func apply_butter(seconds: float = BUTTER_SECONDS) -> void:
+	if seconds <= 0.0 or not is_alive() or state == State.MOWERED or state == State.DIE:
+		return
+	_butter_left = maxf(_butter_left, seconds)
+	if _butter_hold:
+		return
+	_butter_hold = true
+	state = State.STUN
+	_motion_hold = true
+	if animator != null:
+		animator.set_frozen(true)
+	_show_butter(true)
+	SoundManager.play_foley(AssetRegistry.get_audio(BUTTER_FOLEY))
+
+
+func is_buttered() -> bool:
+	return _butter_left > 0.0
+
+
+## 定身计时：到点摘黄油、放行走路
+func _advance_butter(delta: float) -> void:
+	_butter_left = maxf(_butter_left - delta, 0.0)
+	if _butter_left > 0.0:
+		return
+	_show_butter(false)
+	if not _butter_hold:
+		return
+	_butter_hold = false
+	if animator != null:
+		animator.set_frozen(false)
+	if state == State.STUN:
+		_motion_hold = false
+		state = State.WALK
+		play_walk()
+
+
+## 头顶黄油：优先挂到头轨（跟着低头 / 转头走），没有头轨就退回僵尸节点
+func _show_butter(on: bool) -> void:
+	if not on:
+		if _butter_sprite != null and is_instance_valid(_butter_sprite):
+			if animator is ZombieAnimator:
+				(animator as ZombieAnimator).detach_from_track(_butter_sprite)
+			_butter_sprite.queue_free()
+		_butter_sprite = null
+		return
+	if _butter_sprite != null and is_instance_valid(_butter_sprite):
+		return
+	var texture := AssetRegistry.get_texture(BUTTER_TEXTURE)
+	if texture == null:
+		return
+	var sprite := Sprite2D.new()
+	sprite.name = "ButterSplat"
+	sprite.texture = texture
+	sprite.centered = true
+	sprite.z_index = 2
+	_butter_sprite = sprite
+	if animator is ZombieAnimator:
+		(animator as ZombieAnimator).attach_to_track(sprite, &"Anim_head1", BUTTER_OFFSET)
+	else:
+		add_child(sprite)
+		sprite.position = Vector2(30.0, -70.0)
+#endregion
+
+
+#region 大蒜
+## 咬到大蒜（原版 `Zombie::AnimateChewSound()` 的 `SEED_GARLIC` 分支）：
+##
+##   0.0 秒：停嘴、停走；
+##   0.7 秒：定格、播 `FOLEY_YUCK`（原版 `mYuckyFaceCounter == 70`）；
+##   1.7 秒：换到相邻一条能走的行道，恢复走路（原版 `SetRow()`）；
+##   2.7 秒：恶心状态清掉。
+func start_garlic_yuck() -> void:
+	if _yuck_left > 0.0 or not is_alive() or state == State.DIE:
+		return
+	_yuck_left = GARLIC_TOTAL_SECONDS
+	_yuck_stopped = false
+	_yuck_switched = false
+	state = State.STUN
+	_motion_hold = true
+	if eat != null:
+		eat.forget_target()
+
+
+func is_yucky() -> bool:
+	return _yuck_left > 0.0
+
+
+func _advance_yuck(delta: float) -> void:
+	_yuck_left = maxf(_yuck_left - delta, 0.0)
+	var elapsed := GARLIC_TOTAL_SECONDS - _yuck_left
+	if not _yuck_stopped and elapsed >= GARLIC_STOP_SECONDS:
+		_yuck_stopped = true
+		if animator != null:
+			animator.set_frozen(true)
+		SoundManager.play_foley(AssetRegistry.get_audio(YUCK_FOLEY))
+	if not _yuck_switched and elapsed >= GARLIC_SWITCH_SECONDS:
+		_yuck_switched = true
+		_switch_row_from_garlic()
+		_motion_hold = false
+		state = State.WALK
+		if animator != null:
+			animator.set_frozen(false)
+		play_walk(0.0)
+	if _yuck_left <= 0.0 and not _yuck_switched:
+		## 兜底：计时结束还没换行（比如行全被占）也要放行
+		_yuck_switched = true
+		_motion_hold = false
+		state = State.WALK
+		if animator != null:
+			animator.set_frozen(false)
+		play_walk(0.0)
+
+
+## 换到相邻一条「能走且地形同类」的行（原版 `RowCanHaveZombies()` + 水池同类判断）
+func _switch_row_from_garlic() -> void:
+	var map := find_battle_map()
+	var up_ok := true
+	var down_ok := true
+	if map != null:
+		var is_pool := map.is_pool_row(lane)
+		up_ok = lane - 1 >= 0 and map.can_use_row(lane - 1) \
+				and map.is_pool_row(lane - 1) == is_pool
+		down_ok = lane + 1 < map.rows and map.can_use_row(lane + 1) \
+				and map.is_pool_row(lane + 1) == is_pool
+		if not up_ok and not down_ok:
+			return
+		var target := lane - 1 if up_ok and (not down_ok or randf() < 0.5) else lane + 1
+		set_cell(target)
+		position.y = map.get_zombie_y(position.x, target)
+		return
+	## 没有地图（探针）：按行数兜底
+	if lane > 0 and (lane + 1 >= 6 or randf() < 0.5):
+		set_cell(lane - 1)
+	else:
+		set_cell(lane + 1)
+#endregion
+
+
 ## 冰冻 / 冰封染色开关（原版 `DrawReanim()` 的 `mChilledCounter > 0` 分支）
 ##
 ## 只改画面，不参与计时；`_chill_left` / `_freeze_left` 是唯一状态。
@@ -2167,6 +2469,9 @@ func _on_damaged(damage: Dictionary) -> void:
 	if damage.has(DamageKeys.CHILL):
 		var seconds := DamageKeys.effect_seconds(damage, DamageKeys.CHILL)
 		apply_chill(seconds if seconds > 0.0 else CHILL_SECONDS)
+	if damage.has(DamageKeys.BUTTER):
+		var butter_seconds := DamageKeys.effect_seconds(damage, DamageKeys.BUTTER)
+		apply_butter(butter_seconds if butter_seconds > 0.0 else BUTTER_SECONDS)
 
 
 ## 坚果保龄球命中（原版 `Plant::UpdateBowling()` 的 `FindTargetZombie` 分支）：

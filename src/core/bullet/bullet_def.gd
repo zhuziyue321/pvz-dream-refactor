@@ -16,6 +16,8 @@ const MOTION_PUFF := &"puff"
 const MOTION_BACKWARDS := &"backwards"
 const MOTION_STAR := &"star"
 const MOTION_HOMING := &"homing"
+## 玉米加农炮：从炮口飞到目标点（1.2 秒弧线），落地按 115 半径结算 1800 伤害
+const MOTION_COB := &"cob"
 
 ## 带命名空间的 id（`pvz:pea`）
 var id: StringName = &""
@@ -56,6 +58,13 @@ var reanim_offset: Vector2 = Vector2.ZERO
 var lob_vz: float = -7.0
 ## 抛物线加速度（px/tick²，`mAccZ`；默认 0.115）
 var lob_acc: float = 0.115
+## 抛物线落地的「可命中高度」（px，`mPosZ` 超过它才允许撞僵尸；原版按弹种 -30 ~ -35）
+var lob_min_z: float = -30.0
+## 抛物线「过地面」的深度（px，`mPosZ` 超过它就收场；原版 80）
+##
+## 僵尸投石车的篮球从屋顶高处往低处的植物砸，落点比出膛点低 200+ px，
+## 所以这个弹种要单独放宽（见 `bullet_data.gd` 的 `pvz:basketball`）。
+var lob_ground_z: float = 80.0
 ## 存活秒数（0 = 不自动过期）
 var lifetime: float = 0.0
 ## 杨桃的 5 个发射角度（度）
@@ -97,6 +106,8 @@ static func from_dict(data: Dictionary) -> BulletDef:
 		def.reanim_offset = Vector2(float(offset[0]), float(offset[1]))
 	def.lob_vz = float(data.get("lob_vz", -7.0))
 	def.lob_acc = float(data.get("lob_acc", 0.115))
+	def.lob_min_z = float(data.get("lob_min_z", -30.0))
+	def.lob_ground_z = float(data.get("lob_ground_z", 80.0))
 	def.lifetime = float(data.get("lifetime", 0.0))
 	var angles: Variant = data.get("star_angles", [])
 	if angles is Array:

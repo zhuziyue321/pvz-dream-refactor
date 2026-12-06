@@ -472,7 +472,10 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 10,
 		"weight": 1500,
 		"health": 850,
-
+		## 原版 `ZombieInitialize()` 的投石车分支：车体框 `(0,-13,153,140)`、攻击框
+		## `(10,-13,133,140)`（整台车都算体积）；走路时停步发射由组件接管
+		"attack_rect": [10, -13, 133, 140],
+		"zombie_rect": [0, -13, 153, 140],
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -489,7 +492,11 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 1500,
 		"health": 3000,
 		"death_rate": 14,
-
+		## 原版 `ZombieInitialize()` 的巨人分支：8 tick/帧、受击框 `(-17,-38,125,154)`、
+		## 攻击框 `(-30,-38,89,154)`；初始手里抱着小鬼（`mHasObject = true`）
+		"ticks_per_frame": 8,
+		"zombie_rect": [-17, -38, 125, 154],
+		"attack_rect": [-30, -38, 89, 154],
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -505,7 +512,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 0,
 		"health": 70,
-
+		## 小鬼和普通僵尸共用默认受击 / 攻击框（原版没给 ZOMBIE_IMP 单独设框）
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -538,7 +545,9 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 6000,
 		"health": 6000,
 		"death_rate": 14,
-
+		"ticks_per_frame": 8,
+		"zombie_rect": [-17, -38, 125, 154],
+		"attack_rect": [-30, -38, 89, 154],
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],

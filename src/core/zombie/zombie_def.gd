@@ -55,6 +55,15 @@ const ROLE_POGO := &"pogo"
 const ROLE_LADDER_WALK := &"ladderwalk"
 const ROLE_LADDER_EAT := &"laddereat"
 const ROLE_LADDER_PLACE := &"placeladder"
+## 投石车：发射（`shoot`，播一次停住）、装填待机（`idle`）
+const ROLE_CATAPULT_SHOOT := &"shoot"
+const ROLE_CATAPULT_IDLE := &"idle"
+## 巨人 / 红眼：砸击（`smash`）、投掷（`throw`），都是播一次停住
+const ROLE_GARG_SMASH := &"smash"
+const ROLE_GARG_THROW := &"throw"
+## 小鬼：被扔出（`thrown`）、落地（`land`），都是播一次停住
+const ROLE_IMP_THROWN := &"thrown"
+const ROLE_IMP_LAND := &"land"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -85,7 +94,10 @@ const DRAW_OFFSETS := {
 	&"pvz:pogo": Vector2(0.0, 16.0),
 	&"pvz:balloon": Vector2(0.0, 17.0),
 	&"pvz:yeti": Vector2(0.0, -20.0),
-
+	## 巨人 / 红眼：原版 `Zombie::GetDrawPos()` 的 `mZombieType == ZOMBIE_GARGANTUAR ||
+	## mZombieType == ZOMBIE_REDEYE_GARGANTUAR` 分支，整体往上抬 8 px
+	&"pvz:gargantuar": Vector2(0.0, -8.0),
+	&"pvz:redeye_gargantuar": Vector2(0.0, -8.0),
 }
 
 ## 角色 → 依次尝试的动作后缀
@@ -304,6 +316,20 @@ func is_bungee() -> bool:
 func is_ladder() -> bool:
 	return id == &"pvz:ladder"
 
+
+## 投石车僵尸（原版 `ZOMBIE_CATAPULT`）：停在 650 之前往植物扔篮球，20 发打完再走
+func is_catapult() -> bool:
+	return id == &"pvz:catapult"
+
+
+## 巨人 / 红眼（原版 `ZOMBIE_GARGANTUAR` / `ZOMBIE_REDEYE_GARGANTUAR`）：砸扁植物、半血投小鬼
+func is_gargantuar() -> bool:
+	return id == &"pvz:gargantuar" or id == &"pvz:redeye_gargantuar"
+
+
+## 小鬼僵尸（原版 `ZOMBIE_IMP`）：被巨人扔出后落地行走
+func is_imp() -> bool:
+	return id == &"pvz:imp"
 
 
 ## 冰车（原版 `ZOMBIE_ZAMBONI`）：开过去碾植物、车头铺冰道，没有 `_ground` 轨道

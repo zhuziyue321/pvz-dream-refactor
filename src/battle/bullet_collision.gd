@@ -37,13 +37,20 @@ func _process(_delta: float) -> void:
 		return
 	var zombies := _manager.get_zombies()
 	if zombies.is_empty():
-		## 场上没僵尸也要回收飞出棋盘的子弹
+		## 场上没僵尸也要回收飞出棋盘的子弹（打植物的子弹仍要判植物）
 		for child: Node in field.get_children():
+			if not is_instance_valid(child):
+				continue
 			var bullet := child as Bullet
-			if bullet != null:
-				_cull(bullet)
+			if bullet == null or not bullet.is_alive():
+				continue
+			_cull(bullet)
+			if bullet.is_alive():
+				_resolve(bullet, zombies)
 		return
 	for child: Node in field.get_children():
+		if not is_instance_valid(child):
+			continue
 		var bullet := child as Bullet
 		if bullet == null:
 			continue
@@ -70,8 +77,10 @@ func _cull(bullet: Bullet) -> void:
 
 ## 命中判定：同行（僵王不限行）+ 敌对 + 矩形重叠 > 0 → 打最靠前的那只
 func _resolve(bullet: Bullet, zombies: Array[Zombie]) -> void:
-	if bullet.definition == null or bullet.definition.hits_plants():
-		## 打植物的子弹（僵尸豌豆）不参与这条链路
+	if bullet.definition == null:
+		return
+	if bullet.definition.hits_plants():
+		_resolve_plants(bullet)
 		return
 	var rect := bullet.get_collision_rect()
 	var best: Zombie = null
@@ -86,10 +95,44 @@ func _resolve(bullet: Bullet, zombies: Array[Zombie]) -> void:
 			continue
 		if _rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
 			continue
+		## 投手弹是「落在僵尸头上」：原版只卡 `mPosZ` 高度，本项目坐标里直接连 y 一起判，
+		## 免得弧线在屋顶斜面上空按 X 擦到前面的僵尸
+		if bullet.is_lob_aimed() and not rect.intersects(zombie.get_zombie_rect()):
+			continue
 		var zombie_x := zombie.get_zombie_rect().position.x
 		if best == null or zombie_x < best_x:
 			best = zombie
 			best_x = zombie_x
+	if best != null:
+		bullet.hit(best)
+
+
+## 打植物的子弹（投石车篮球）：同行 + 敌对 + 矩形重叠 → 打最靠右（最靠前）的那株
+##
+## 抛物线按 2D 框判（`is_lob_aimed()` 的子弹只在下落段可打），所以从植物头顶掠过不会误伤。
+func _resolve_plants(bullet: Bullet) -> void:
+	var plants := _manager.get_plants()
+	if plants.is_empty():
+		return
+	var rect := bullet.get_collision_rect()
+	var best: Plant = null
+	for plant in plants:
+		if not is_instance_valid(plant) or not plant.is_alive():
+			continue
+		if bullet.lane >= 0 and plant.lane != bullet.lane:
+			continue
+		if not bullet.can_hit(plant):
+			continue
+		var plant_rect := plant.get_collision_rect()
+		if bullet.is_lob_aimed():
+			if not rect.intersects(plant_rect):
+				continue
+		elif _rect_overlap(rect, plant_rect) <= 0.0:
+			continue
+		## 同一格叠种（花盆 / 莲叶在下）只打最上面那株；不同格取最靠右（最靠前）的一列
+		if best == null or plant.col > best.col \
+				or (plant.col == best.col and plant.stack_level > best.stack_level):
+			best = plant
 	if best != null:
 		bullet.hit(best)
 

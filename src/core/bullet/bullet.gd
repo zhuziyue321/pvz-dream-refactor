@@ -38,6 +38,25 @@ const TICKS_PER_SECOND := 100.0
 const SPLASH_EXTRA_WIDTH := 100.0
 ## 火球单目标溅射伤害上限（原版 `if (fireball && aSplashDamage > 40) aSplashDamage = 40`）
 const FIREBALL_SPLASH_CAP := 40
+## 投手抛物线的飞行时长（原版 `Fire()` 用 120 tick 反推水平速度，即 1.2 秒）
+const LOB_FLIGHT_SECONDS := 1.2
+## 原版抛物线的初速修正 `mVelZ = aRangeY / 120 - 7`（px/tick）
+const LOB_VZ_BIAS := 7.0
+## 抛物线落到这条高度以下就算砸地（原版 `if (mPosZ > 80) Die()`）
+const LOB_GROUND_Z := 80.0
+## 抛物线出生后至少飞这么久才允许命中（原版 `if (mProjectileAge < 20) return`）
+const LOB_HIT_MIN_AGE := 0.2
+## 落点相对目标僵尸的提前量（原版 `aPosX = 目标 x + 50 - 出膛 x - 30`）
+const LOB_LEAD_X := 50.0
+const LOB_TRAIL_X := 30.0
+## 最近也要飞这么远（原版 `ClampFloat(aVelX, 40.0f, ...)` 的下限）
+const LOB_MIN_RANGE_X := 40.0
+## 玉米加农炮：爆炸半径 / 行扩 / 伤害（原版 `KillAllZombiesInRadius(..., 115, 1, ..., 1800)`）
+const COB_RADIUS := 115.0
+const COB_ROW_RANGE := 1
+const COB_DAMAGE := 1800
+## 玉米炮飞行弧的抬升高度（本作近似，原版是直接飞出屏幕）
+const COB_ARC_HEIGHT := 180.0
 
 ## 定义（`setup()` 成功后才有）
 var definition: BulletDef = null
@@ -77,6 +96,28 @@ var _motion_override: StringName = &""
 var _star_grid_top := 0.0
 var _star_row_height := 0.0
 var _star_rows := 0
+## 投手抛物线：是否按「目标点」起算（`launch_lobbed()` 打开）
+var _lob_aimed := false
+## 抛物线高度（相对出膛点，px；负数 = 在空中，`mPosZ`）
+var _lob_pos_z := 0.0
+## 抛物线竖直速度（px/s，`mVelZ`）
+var _lob_vel_z := 0.0
+## 允许撞僵尸的高度门限（`mPosZ > 它`；原版卷心菜 -30 / 西瓜 -35 / 黄油 -32）
+var _lob_min_z := -30.0
+## 落到多深算「已经入地」直接收场（原版 80；篮球这种大落差弹种单独放宽）
+var _lob_ground_z := 80.0
+## 出膛点的 y（`mPosY` 的初值）
+var _lob_origin_y := 0.0
+## 屋顶坡度补偿：给 x，返回这段水平位移对应的行高度变化（`mPosY` 跟着走、`mPosZ` 反补）
+var _lob_ground_delta: Callable = Callable()
+## 已经落到「可命中高度」以下（`mPosZ > mMinCollisionZ`），才允许结算命中
+var _lob_hittable := false
+## 玉米加农炮：出膛点 / 落点 / 飞行时长（`MOTION_COB`）
+var _cob_from := Vector2.ZERO
+var _cob_to := Vector2.ZERO
+var _cob_flight := 1.2
+## 玉米炮已经落地结算过（避免同帧重复爆）
+var _cob_arrived := false
 
 
 #region 装配
@@ -219,6 +260,8 @@ func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> v
 			velocity = Vector2(speed, side * 3.0 * TICKS_PER_SECOND)
 		BulletDef.MOTION_HOMING:
 			velocity = Vector2(speed, 0.0)
+		BulletDef.MOTION_COB:
+			velocity = Vector2.ZERO
 		_:
 			velocity = Vector2(speed, 0.0)
 	## 倒飞（僵尸豌豆 / 火豌豆反向）镜像贴图与动画
@@ -228,13 +271,91 @@ func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> v
 	_update_visual()
 
 
+## 投手抛物线：按目标框中心反解「下落到该高度的时刻」，再反推水平 / 竖直初速。
+##
+## [param from] 出膛点（已经含当前茎轨姿势）；
+## [param target_rect] 目标僵尸的判定框（原版 `aZombieRect`）；
+## [param ground_delta] 屋顶坡度：给 x 返回 `GetPosYBasedOnRow(x)` 相对出膛点的变化，平地传空。
+##
+## 原版先用 `ZombieTargetLeadX(50) - 30` 估水平落点、再按 120 tick 反推两轴速度；
+## 本项目屋顶格高 85 / 斜坡 20 一格，两套近似会错开，这里改成同一组方程的解（见函数体）。
+func launch_lobbed(from: Vector2, target_rect: Rect2,
+		ground_delta: Callable = Callable()) -> void:
+	if definition == null:
+		Log.warn("Bullet：还没 setup，launch_lobbed 被忽略")
+		return
+	position = from
+	age = 0.0
+	_hit_targets.clear()
+	_lob_aimed = true
+	_lob_origin_y = from.y
+	_lob_ground_delta = ground_delta
+	_lob_pos_z = 0.0
+	_lob_hittable = false
+	_lob_min_z = definition.lob_min_z
+	_lob_ground_z = definition.lob_ground_z
+	_accel_y = definition.lob_acc * TICKS_PER_SECOND * TICKS_PER_SECOND
+	## 落点直接取目标框中心：原版先按「僵尸中心 + 50 - 出膛 - 30」估，再把竖直速度
+	## 按 120 tick 反推；本项目屋顶格子高 85、斜坡 20/格，按原版两个独立近似会左右错开，
+	## 所以这里解同一组抛物线：给定落点高度，求出「下落到该高度的时刻」，水平速度按这个时刻反推。
+	##
+	##   z(t) = v0·t + 0.5·a·t²，落点高度 zTarget = 目标中心 y - 出膛 y - 坡度差
+	##   v0 = zTarget / 1.2 - 7（原版 `mVelZ = aRangeY/120 - 7`，换成秒）
+	var target_center := target_rect.get_center()
+	var ground_at_target := 0.0
+	if ground_delta.is_valid():
+		ground_at_target = float(ground_delta.call(target_center.x))
+	var z_target := target_center.y - from.y - ground_at_target
+	_lob_vel_z = z_target / LOB_FLIGHT_SECONDS - LOB_VZ_BIAS * TICKS_PER_SECOND
+	var flight := LOB_FLIGHT_SECONDS
+	if _accel_y > 0.0:
+		var discriminant := _lob_vel_z * _lob_vel_z + 2.0 * _accel_y * z_target
+		if discriminant >= 0.0:
+			flight = (-_lob_vel_z + sqrt(discriminant)) / _accel_y
+	flight = clampf(flight, 0.5, 2.5)
+	## 水平速度带方向：植物投手目标在右、僵尸投石车目标在左（篮球）
+	var dx := target_center.x - from.x
+	var direction := 1.0 if dx >= 0.0 else -1.0
+	velocity = Vector2(direction * maxf(absf(dx), LOB_MIN_RANGE_X) / flight, 0.0)
+	_spin_deg = definition.rotation_deg
+	_spin_rate_deg = 0.0
+	set_facing(1 if direction > 0.0 else -1)
+	if _sprite != null:
+		_sprite.flip_h = direction < 0.0
+	_update_lob_rotation()
+	_update_visual()
+
+
+## 玉米加农炮：从炮口飞到落点（`MOTION_COB`），到点结算 115 半径 / 1800 伤害
+##
+## 原版 `CobCannonFire()` 是「先向上飞出屏幕 → 传送到 `mTargetX/mTargetY` 上方 → 竖直落下」，
+## 本作没有越屏这一步，换成 1.2 秒的抛物线弧，落点与伤害圈照原版。
+func launch_cob(from: Vector2, target_center: Vector2, flight_seconds: float = 1.2) -> void:
+	if definition == null:
+		Log.warn("Bullet：还没 setup，launch_cob 被忽略")
+		return
+	position = from
+	age = 0.0
+	_hit_targets.clear()
+	_cob_from = from
+	_cob_to = target_center
+	_cob_flight = maxf(flight_seconds, 0.1)
+	_cob_arrived = false
+	_lob_aimed = false
+	_spin_deg = 0.0
+	_spin_rate_deg = 0.0
+	set_facing(1)
+	_update_visual()
+
+
 ## 推进一帧；宿主也可以关掉 `_process` 自己每 tick 调
 func advance(delta: float) -> void:
 	if definition == null or not is_alive():
 		return
 	age += delta
 	_drive(delta)
-	_spin_deg += _spin_rate_deg * delta
+	if not _lob_aimed:
+		_spin_deg += _spin_rate_deg * delta
 	if definition.lifetime > 0.0 and age >= definition.lifetime:
 		die()
 		return
@@ -246,8 +367,11 @@ func _drive(delta: float) -> void:
 	var ticks := delta * TICKS_PER_SECOND
 	match get_motion():
 		BulletDef.MOTION_LOBBED:
-			velocity.y += _accel_y * delta
-			position += velocity * delta
+			if _lob_aimed:
+				_drive_lobbed(delta)
+			else:
+				velocity.y += _accel_y * delta
+				position += velocity * delta
 		BulletDef.MOTION_THREEPEATER:
 			position += velocity * delta
 			velocity.y *= pow(0.97, ticks)
@@ -258,8 +382,79 @@ func _drive(delta: float) -> void:
 		BulletDef.MOTION_STAR:
 			position += velocity * delta
 			_sync_star_lane()
+		BulletDef.MOTION_COB:
+			_drive_cob(delta)
 		_:
 			position += velocity * delta
+
+
+## 玉米炮的一帧：按飞行进度在出膛点 / 落点之间插值，并抬一条弧；到点就炸
+func _drive_cob(delta: float) -> void:
+	var t := clampf(age / _cob_flight, 0.0, 1.0)
+	var from_center := _cob_from + _base_size * 0.5
+	var center := from_center.lerp(_cob_to, t) - Vector2(0.0, sin(PI * t) * COB_ARC_HEIGHT)
+	position = center - _base_size * 0.5
+	_spin_deg += 540.0 * delta
+	if t >= 1.0 and not _cob_arrived:
+		_explode_cob()
+
+
+## 玉米炮落地：半径 115、上下各扩一行、每只 1800（原版 `KillAllZombiesInRadius`）
+func _explode_cob() -> void:
+	_cob_arrived = true
+	var parent := get_parent()
+	var center := _cob_to
+	if parent != null:
+		for child: Node in parent.get_children():
+			var zombie := child as Zombie
+			if zombie == null or not zombie.is_alive():
+				continue
+			if not zombie.is_boss() and absi(zombie.lane - lane) > COB_ROW_RANGE:
+				continue
+			if not zombie.effected_by_damage(get_damage_flags()):
+				continue
+			if _distance_to_rect(center, zombie.get_zombie_rect()) > COB_RADIUS:
+				continue
+			zombie.take_damage(DamageKeys.create(COB_DAMAGE, self, 0,
+					DamageKeys.TYPE_EXPLOSION, {}))
+	die()
+
+
+## 点到矩形的最短距离（玉米炮圆形伤害圈用）
+static func _distance_to_rect(point: Vector2, rect: Rect2) -> float:
+	var closest := Vector2(
+			clampf(point.x, rect.position.x, rect.position.x + rect.size.x),
+			clampf(point.y, rect.position.y, rect.position.y + rect.size.y))
+	return point.distance_to(closest)
+
+
+## 投手抛物线的一帧：`mPosZ` 积高度、`mPosY` 跟地面（屋顶坡）、
+## 落到 `mMinCollisionZ` 以下才允许命中，砸到 `mPosZ > 80` 就收场。
+##
+## 原版 `Projectile::UpdateLobMotion()` + `UpdateMotion()` 的坡度补偿：
+##   · `mPosZ += mVelZ + 0.5 * mAccZ`、`mVelZ += mAccZ`；
+##   · `mPosX += mVelX`；
+##   · `mPosY += 新地面 - 旧地面`，同时 `mPosZ -= 同样的差`，画面 y 保持连续。
+func _drive_lobbed(delta: float) -> void:
+	var ticks := delta * TICKS_PER_SECOND
+	_lob_vel_z += _accel_y * delta
+	_lob_pos_z += _lob_vel_z * delta
+	position.x += velocity.x * delta
+	var ground_delta := 0.0
+	if _lob_ground_delta.is_valid():
+		ground_delta = float(_lob_ground_delta.call(position.x))
+	position.y = _lob_origin_y + _lob_pos_z + ground_delta
+	_update_lob_rotation()
+	if age >= LOB_HIT_MIN_AGE and _lob_vel_z > 0.0:
+		_lob_hittable = true
+	if _lob_pos_z > _lob_ground_z:
+		die()
+
+
+## 原版 `mRotation = 0.3f - 0.7f * mVelZ * PI * 0.25f`：投手弹按竖直速度翻跟头
+func _update_lob_rotation() -> void:
+	var vel_z_per_tick := _lob_vel_z / TICKS_PER_SECOND
+	_spin_deg = rad_to_deg(0.3 - 0.7 * vel_z_per_tick * PI * 0.25)
 
 
 ## 星星换行：原版 `PixelToGridYKeepOnBoard()`；飞出上下边界就收场（原版 `mPosY > 600 || < 0`）
@@ -371,9 +566,20 @@ func get_damage_flags() -> int:
 	return definition.damage_flags if definition != null else 0
 
 
+## 这颗弹是不是「按目标点起算的投手抛物线」（命中要连 y 一起判）
+func is_lob_aimed() -> bool:
+	return _lob_aimed
+
+
 ## 这个目标现在能不能打：活着 + 敌对 + 本次飞行还没打过 + 伤害范围位放行
 func can_hit(target: Entity) -> bool:
 	if target == null or not is_alive():
+		return false
+	## 投手弹要等过了最高点、开始下落才允许打（否则会在上升段擦到前面的僵尸）
+	if _lob_aimed and not _lob_hittable:
+		return false
+	## 玉米炮飞行途中不碰任何僵尸，落点才结算
+	if get_motion() == BulletDef.MOTION_COB and not _cob_arrived:
 		return false
 	if not target.is_alive():
 		return false
@@ -424,20 +630,23 @@ func _damage_type() -> StringName:
 		return DamageKeys.TYPE_CHILL
 	if definition.burns():
 		return DamageKeys.TYPE_FIRE
-	if definition.is_splash():
+	if definition.id == &"pvz:cobbig" or definition.is_splash():
 		return DamageKeys.TYPE_EXPLOSION
 	return DamageKeys.TYPE_NORMAL
 
 
-## 骑在伤害上的附加效果（受伤实体自己认领，僵尸认 `pvz:chill`）
+## 骑在伤害上的附加效果（受伤实体自己认领，僵尸认 `pvz:chill` / `pvz:butter`）
 ##
-## 效果现在是字典顶层键，不再有 `pvz:effects` 子字典。目前只有减速；
-## 燃烧（`burns`）/ 眩晕（`stuns`）/ 黄油（`butters`）要等僵尸侧状态落地后
-## 在这里加键、并在 `Zombie._on_damaged()` 加对应分支 —— 数据标记已经在了，缺的是结算。
+## 效果现在是字典顶层键，不再有 `pvz:effects` 子字典。
 func _damage_effects() -> Dictionary:
-	if definition != null and definition.chills():
-		return {DamageKeys.CHILL: Zombie.CHILL_SECONDS}
-	return {}
+	if definition == null:
+		return {}
+	var effects := {}
+	if definition.chills():
+		effects[DamageKeys.CHILL] = Zombie.CHILL_SECONDS
+	if definition.butters():
+		effects[DamageKeys.BUTTER] = Zombie.BUTTER_SECONDS
+	return effects
 
 
 ## 命中后的表现层效果（溅射 / 撞击音 / 火焰）；伤害本身已经在 `take_damage()` 里结算完
@@ -451,34 +660,45 @@ func _after_hit(target: Entity) -> void:
 		_apply_splash(target)
 
 
-## 溅射（原版 `Projectile::DoSplashDamage()`）：主目标之外、同一行的僵尸再吃 1/3 伤害
+## 溅射（原版 `Projectile::DoSplashDamage()`）：主目标之外再算一圈，西瓜 / 冰西瓜允许上下各一行
 ##
-## 判定口径：弹体框向**右**加宽 100（原版 `aDamageRect.mWidth += 100`），只算横轴；
-## 火球 / 西瓜 / 冰西瓜只溅本行（`IsZombieHitBySplash()` 的行偏差为 0），
-## 火球的单目标溅射上限 40（`mDamage / 3`，40 已到顶）。
+## 判定口径（`IsZombieHitBySplash()`）：
+##   · 火球把弹体框改成 100 宽、只溅本行；西瓜 / 冰西瓜用原框（60 宽）、行差 ±1；
+##   · 每个副目标吃 1/3 伤害；同时命中的副目标超过 7 个时，按原版把总量压回 `伤害/3*7`；
+##   · 冰西瓜的溅射也带减速（`PVZ:CHILL`）。
 func _apply_splash(primary: Entity) -> void:
 	var parent := get_parent()
 	if parent == null or definition == null:
 		return
 	var rect := get_collision_rect()
-	rect.size.x += SPLASH_EXTRA_WIDTH
+	if definition.burns():
+		rect.size.x = 100.0
 	var splash_damage := damage / 3
 	if definition.burns() and splash_damage > FIREBALL_SPLASH_CAP:
 		splash_damage = FIREBALL_SPLASH_CAP
 	if splash_damage <= 0:
 		return
-	var damage_type := DamageKeys.TYPE_FIRE if definition.burns() else DamageKeys.TYPE_EXPLOSION
+	var row_span := 0 if definition.burns() else 1
+	var splash_targets: Array[Zombie] = []
 	for child: Node in parent.get_children():
 		var zombie := child as Zombie
 		if zombie == null or zombie == primary or not zombie.is_alive():
 			continue
-		if not zombie.is_boss() and zombie.lane != lane:
+		if not zombie.is_boss() and absi(zombie.lane - lane) > row_span:
 			continue
 		if not zombie.effected_by_damage(get_damage_flags()):
 			continue
 		if rect_overlap_x(rect, zombie.get_zombie_rect()) < 0.0:
 			continue
-		zombie.take_damage(DamageKeys.create(splash_damage, self, 0, damage_type))
+		splash_targets.append(zombie)
+	## 原版：同时在溅射里的目标超过 7 个时，把单发伤害压回「7 份 × 1/3」
+	var max_total := splash_damage * 7
+	if splash_damage * splash_targets.size() > max_total:
+		splash_damage = maxi(damage * max_total / (splash_targets.size() * 3), 1)
+	var damage_type := DamageKeys.TYPE_FIRE if definition.burns() else DamageKeys.TYPE_EXPLOSION
+	var effects := _damage_effects()
+	for zombie in splash_targets:
+		zombie.take_damage(DamageKeys.create(splash_damage, self, 0, damage_type, effects))
 
 
 ## 只算横轴的重叠量（溅射沿用原版 `GetRectOverlap()` 的口径）

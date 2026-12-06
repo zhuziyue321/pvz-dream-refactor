@@ -436,6 +436,50 @@ func steal_plant_at(lane: int, col: int) -> Plant:
 #endregion
 
 
+#region 投石车僵尸
+## 投石车选目标（原版 `Zombie::FindCatapultTarget()`）：
+## 同行、目标植物整株在车头左侧至少 100 px、能吃、不是地刺 / 缠绕水草 / 载体（莲叶 / 花盆），
+## 取**最靠左**那一列最上面的植物。没有返回 null。
+func find_catapult_target(lane: int, zombie_x: float) -> Plant:
+	var best: Plant = null
+	for plant: Plant in get_plants():
+		if plant == null or not plant.is_alive():
+			continue
+		if plant.lane != lane or not plant.can_be_eaten() or plant.is_carrier():
+			continue
+		if zombie_x < plant.position.x + 100.0:
+			continue
+		if best == null or plant.col < best.col:
+			best = plant
+	if best == null:
+		return null
+	return get_plant_at(lane, best.col)
+
+
+## 投石车打一发篮球（原版 `Zombie::ZombieCatapultFire()`）：
+## 出膛点 = 僵尸 + `(113, -44)`；按目标植物中心反解抛物线（屋顶要带坡度补偿）；
+## 篮球归子弹层（`pvz:basketball`，75 伤害、`hits_plants`），撞到植物就收场。
+func catapult_fire(zombie: Zombie, target: Plant) -> Bullet:
+	if zombie == null or target == null or not zombie.is_alive() or not target.is_alive():
+		return null
+	var bullet := BulletRegistry.create(registries, &"pvz:basketball",
+			Entity.Faction.ZOMBIE, zombie)
+	if bullet == null:
+		Log.warn("投石车：篮球建不出来")
+		return null
+	bullet.set_cell(zombie.lane)
+	get_battlefield().add_child(bullet)
+	var muzzle := zombie.position + Vector2(113.0, -44.0)
+	var ground_delta := Callable()
+	if map != null:
+		var origin_ground := map.get_zombie_y(muzzle.x, zombie.lane)
+		ground_delta = func(x: float) -> float:
+			return map.get_zombie_y(x, zombie.lane) - origin_ground
+	bullet.launch_lobbed(muzzle, target.get_collision_rect(), ground_delta)
+	return bullet
+#endregion
+
+
 ## 某一格能不能种：弹坑（末日菇留下的）期间不能种
 func is_crater_at(lane: int, col: int) -> bool:
 	return _craters.has(cell_key(lane, col))
@@ -628,6 +672,19 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 	var def := PlantRegistry.find(registries, card.plant_id)
 	if def == null:
 		return "这张卡没有对应的植物"
+	## 玉米加农炮占两格（原版 `mWidth = 140`）：右邻格也必须空着、不是弹坑 / 墓碑 / 已占
+	var span := def.get_column_span()
+	if span > 1:
+		if col + span > PLANT_COLUMNS:
+			return "玉米加农炮要占两格，右边没有地方了"
+		for offset in range(1, span):
+			var next_col := col + offset
+			if is_crater_at(lane, next_col):
+				return "玉米加农炮要占两格，右边有弹坑"
+			if get_plant_at(lane, next_col) != null:
+				return "玉米加农炮要占两格，右边已经有植物"
+			if get_grave_at(lane, next_col) != null:
+				return "玉米加农炮要占两格，右边有墓碑"
 	var top := get_plant_at(lane, col)
 	if top != null:
 		## 咖啡豆可以放在任何植物头上（包括莲叶）；莲叶之上可以再放一株；
@@ -642,6 +699,10 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		## `aNormalPlant || aUnderPlant || aPumpkinPlant` 一并拒绝）
 		if def.id == Plant.FLOWER_POT_ID:
 			return "这一格已经有植物了"
+		## 水生植物不能种在花盆 / 莲叶这些载体上：花盆在陆地会把它托在干地上，
+		## 莲叶本来就占着水面（原版 `CanPlantAt()` 的 `IsAquaticPlant()` 检查在水池分支之前）
+		if def.is_aquatic():
+			return "水生植物只能种在水里"
 		if top.is_carrier() and def.behavior != PlantDef.BEHAVIOR_LILY_PAD:
 			return ""
 		return "这一格已经有植物了"
@@ -694,7 +755,8 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	var plant := PlantRegistry.create_plant(registries, card.plant_id)
 	if plant == null:
 		return null
-	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
+	## 模仿者复制出来的植株：原版挂 `FILTERVARIATION_WASHED_OUT`，这里按洗淡处理
+	plant.set_imitater_copy(card.is_imitater_copy)
 	plant.set_shadow_night(is_night_stage())
 	plant.set_stage_night(is_night_stage())
 	if not seed_bank.try_use(card_index):
@@ -1081,6 +1143,11 @@ func _register_zombie(zombie: Zombie) -> void:
 	## 梯子：某格有没有梯子 / 在某格架梯（梯子僵尸与所有爬梯僵尸共用）
 	zombie.ladder_service = Callable(self, "has_ladder_at")
 	zombie.ladder_add_service = Callable(self, "add_ladder")
+	## 投石车：选目标 / 打一发篮球
+	zombie.catapult_target_service = Callable(self, "find_catapult_target")
+	zombie.catapult_fire_service = Callable(self, "catapult_fire")
+	## 巨人投小鬼的距离按原版 `StageHasRoof()` 缩 180 px
+	zombie.stage_has_roof = map != null and map.is_roof_stage()
 
 
 ## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）
