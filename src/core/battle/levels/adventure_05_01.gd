@@ -21,9 +21,6 @@ const DAVE_OPENING: Array = [
 	{"text": "考虑到你屋顶的角度，你会需要用到卷心菜投手的。"},
 	{"text": "记住这点，你会平安无事的！"},
 ]
-## 开局预铺几列花盆（从第 1 列起；屋顶 5 行）
-const FLOWER_POT_COLUMNS := 4
-const ROOF_ROWS := 5
 
 
 func _init() -> void:
@@ -41,7 +38,7 @@ func _init() -> void:
 ## 花盆必须排在戴夫开口之前：屋顶没有盆就无处可种，玩家在台词期间就该看见种植位。
 func run_flow(host: Node) -> void:
 	bind_host(host)
-	await system_plant(&"pvz:flower_pot", _flower_pot_cells())
+	await plant_flower_pot_columns(4)
 	if not is_cleared():
 		await dave_dialog(DAVE_OPENING)
 	await preview_zombie([&"pvz:normal", &"pvz:cone"])
@@ -50,12 +47,3 @@ func run_flow(host: Node) -> void:
 	await ready_set_plant()
 	await start_battle()
 	await gain()
-
-
-## 第 1~4 列 × 5 行（`Vector2i(x = 列, y = 行)`，0 起算）
-func _flower_pot_cells() -> Array[Vector2i]:
-	var cells: Array[Vector2i] = []
-	for col in FLOWER_POT_COLUMNS:
-		for lane in ROOF_ROWS:
-			cells.append(Vector2i(col, lane))
-	return cells

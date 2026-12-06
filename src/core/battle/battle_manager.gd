@@ -96,6 +96,8 @@ var _zombies: Array[Zombie] = []
 var _plant_cells: Dictionary = {}
 ## 场上的墓碑（格子 key → `GraveStone`；原版 `mGridItems` 里的 GRAVESTONE 那一支）
 var _graves: Dictionary = {}
+## 场上的梯子（格子 key → `Ladder`；原版 `mGridItems` 的 GRIDITEM_LADDER）
+var _ladders: Dictionary = {}
 ## 最后一波发完后、墓碑里爬僵尸的倒计时（原版 `mRiseFromGraveCounter = 210`）
 var _grave_rise_left := -1.0
 ## 墓碑僵尸算在哪一波（写进 `Zombie.from_wave`，供「本波还剩多少血」统计）
@@ -140,6 +142,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_zombies.clear()
 	_plant_cells.clear()
 	_graves.clear()
+	_ladders.clear()
 	_grave_rise_left = -1.0
 	_grave_rise_wave = 0
 	_craters.clear()
@@ -346,6 +349,33 @@ func get_plants_at(lane: int, col: int) -> Array[Plant]:
 		if plant != null and is_instance_valid(plant):
 			out.append(plant)
 	return out
+
+
+#region 梯子
+## 这一格有没有已经架好的梯子（梯子僵尸放梯前的「该格无梯」判断也走这里）
+func has_ladder_at(lane: int, col: int) -> bool:
+	var ladder := _ladders.get(cell_key(lane, col)) as Ladder
+	return ladder != null and is_instance_valid(ladder)
+
+
+## 在格子上架一把梯子（原版 `Board::AddALadder()`）：已经有就返回原来那把
+##
+## 梯子挂在战场层、只做贴图；爬梯判定由 `ZombieClimbComponent` 读 `has_ladder_at()`。
+func add_ladder(lane: int, col: int) -> Ladder:
+	var key := cell_key(lane, col)
+	var existing := _ladders.get(key) as Ladder
+	if existing != null and is_instance_valid(existing):
+		return existing
+	var at := Vector2(float(col) * 80.0, float(lane) * 100.0 + BattleMap.LAWN_YMIN)
+	if map != null:
+		at = map.grid_to_pixel(col, lane)
+	var ladder := Ladder.new()
+	ladder.name = "Ladder_%d_%d" % [lane, col]
+	ladder.setup(lane, col, at)
+	get_battlefield().add_child(ladder)
+	_ladders[key] = ladder
+	return ladder
+#endregion
 
 
 #region 蹦极僵尸
@@ -1048,6 +1078,9 @@ func _register_zombie(zombie: Zombie) -> void:
 	## 蹦极同样只拿两个口子：选目标格 / 抓走一格最上面的植物
 	zombie.bungee_target_service = Callable(self, "pick_bungee_target")
 	zombie.bungee_steal_service = Callable(self, "steal_plant_at")
+	## 梯子：某格有没有梯子 / 在某格架梯（梯子僵尸与所有爬梯僵尸共用）
+	zombie.ladder_service = Callable(self, "has_ladder_at")
+	zombie.ladder_add_service = Callable(self, "add_ladder")
 
 
 ## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）

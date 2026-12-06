@@ -50,6 +50,11 @@ const ROLE_DRILL := &"drill"
 const ROLE_LANDING := &"landing"
 const ROLE_DIZZY := &"dizzy"
 const ROLE_POGO := &"pogo"
+## 梯子僵尸：扛着梯子走 / 啃（`ladderwalk` / `laddereat`）、架梯（`placeladder`）；
+## 梯子架出去以后改回普通 `walk` / `eat`
+const ROLE_LADDER_WALK := &"ladderwalk"
+const ROLE_LADDER_EAT := &"laddereat"
+const ROLE_LADDER_PLACE := &"placeladder"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -80,6 +85,7 @@ const DRAW_OFFSETS := {
 	&"pvz:pogo": Vector2(0.0, 16.0),
 	&"pvz:balloon": Vector2(0.0, 17.0),
 	&"pvz:yeti": Vector2(0.0, -20.0),
+
 }
 
 ## 角色 → 依次尝试的动作后缀
@@ -292,6 +298,12 @@ func is_snorkel() -> bool:
 ## 蹦极僵尸（原版 `ZOMBIE_BUNGEE`）：没有 walk / idle / death，空降后抓走一格植物
 func is_bungee() -> bool:
 	return id == &"pvz:bungee"
+
+
+## 梯子僵尸（原版 `ZOMBIE_LADDER`）：扛梯子只架在坚果 / 高坚果 / 南瓜头上
+func is_ladder() -> bool:
+	return id == &"pvz:ladder"
+
 
 
 ## 冰车（原版 `ZOMBIE_ZAMBONI`）：开过去碾植物、车头铺冰道，没有 `_ground` 轨道

@@ -169,6 +169,14 @@ const DOOR_NORMAL_ARMS: Array[StringName] = [
 const VAULT_POLE_TRACKS: Array[StringName] = [
 	&"Zombie_polevaulter_pole", &"Zombie_polevaulter_pole2",
 ]
+## 梯子架出去 / 梯盾被打碎后要藏掉的扛梯部件（节点名见 `Zombie_ladder.tscn`）
+##
+## `Zombie_ladder_1` 是整把梯子的合成贴图（`_2`~`_5` 只是同一条 track 的换图）；
+## 锤子单独一根。藏前缀不会碰到 `Zombie_ladder_body` / `Zombie_ladder_outerarm_upper`。
+const LADDER_VISUAL_PREFIXES: Array[StringName] = [
+	&"Zombie_ladder_1", &"Zombie_ladder_2", &"Zombie_ladder_3",
+	&"Zombie_ladder_4", &"Zombie_ladder_5", &"Zombie_ladder_hammer",
+]
 ## 读报僵尸暴走后的疯脸（原版 `SetImageOverride("anim_head1", IMAGE_REANIM_ZOMBIE_PAPER_MADHEAD)`）
 const MAD_HEAD_TEXTURE := "res://pak/reanim/Zombie_paper_madhead.png"
 ## 撑杆跳起跳动画倍率（原版 `ApplyAnimRate(24.0)` → 24 / 12 fps）
@@ -269,6 +277,8 @@ const ANIM_BUNGEE_DROP := &"bungee_drop"
 const ANIM_BUNGEE_IDLE := &"bungee_idle"
 const ANIM_BUNGEE_GRAB := &"bungee_grab"
 const ANIM_BUNGEE_RAISE := &"bungee_raise"
+## 梯子僵尸架梯（原版 `anim_placeladder`，24fps、播一次停住）
+const ANIM_LADDER_PLACE := &"ladder_place"
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
@@ -312,11 +322,17 @@ var pogo: ZombiePogoComponent = null
 var yeti: ZombieYetiComponent = null
 ## 蹦极（屋顶）：选一格空降 → 抓走最上面的植物 → 升空消失
 var bungee: ZombieBungeeComponent = null
+## 梯子僵尸：扛梯子找坚果 / 高坚果 / 南瓜头架梯（只有 `pvz:ladder` 会建）
+var ladder: ZombieLadderComponent = null
+## 爬梯：任何地面僵尸遇到已架好的梯子都从上面翻过去（全类型都挂）
+var climb: ZombieClimbComponent = null
 
 ## 是否处于「空中形态」（气球：受击框抬高 30 px、只吃 DAMAGES_FLYING）
 var _airborne := false
 ## 是否倒着走（矿工出土 / 雪人逃跑：镜像身体、朝右走、攻击框镜像）
 var _walking_backwards := false
+## 梯子已经架出去（原版 `DetachShield()`）：之后不再播扛梯动作，改回普通 walk / eat
+var _ladder_detached := false
 ## 被三叶草吹走（原版 `mBlowingAway`）：每 tick 往右 10 px，出 850 就死
 var _blowing_away := false
 
@@ -325,6 +341,9 @@ var summon_service: Callable = Callable()
 ## 蹦极的两个口子（同样由 `BattleManager` 注入）：选目标格 / 抓走一格最上面的植物
 var bungee_target_service: Callable = Callable()
 var bungee_steal_service: Callable = Callable()
+## 梯子的两个口子：某格有没有梯子 / 在某格架一把梯子
+var ladder_service: Callable = Callable()
+var ladder_add_service: Callable = Callable()
 ## 被迷糊菇策反（原版 `mMindControlled`）：阵营改成植物、朝右走、啃僵尸
 var mind_controlled := false
 
@@ -551,6 +570,19 @@ func _setup_behavior() -> void:
 		add_child(bungee)
 		bungee.setup(self)
 
+	## 爬梯全类型都挂：场上只要有梯子，地面僵尸走到那一格就不啃、改从梯子上翻过去
+	climb = ZombieClimbComponent.new()
+	climb.name = "ClimbComponent"
+	add_child(climb)
+	climb.setup(self)
+
+	## 梯子僵尸自己扛梯 / 架梯（只有这一种建；普通僵尸只走上面的爬梯）
+	if definition.is_ladder():
+		ladder = ZombieLadderComponent.new()
+		ladder.name = "LadderComponent"
+		add_child(ladder)
+		ladder.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -625,6 +657,10 @@ func _setup_animation_states() -> void:
 		anim_state.register(ANIM_BUNGEE_IDLE, &"idle", true, 24.0 / REANIM_FPS)
 		anim_state.register(ANIM_BUNGEE_GRAB, &"grab", false, 24.0 / REANIM_FPS)
 		anim_state.register(ANIM_BUNGEE_RAISE, &"raise", false, 36.0 / REANIM_FPS)
+	## 梯子僵尸架梯：`placeladder` 播一次停住，24fps（原版 `ApplyAnimRate(24.0)`）
+	if definition != null and definition.is_ladder():
+		anim_state.register(ANIM_LADDER_PLACE, ZombieDef.ROLE_LADDER_PLACE, false,
+				24.0 / REANIM_FPS)
 	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
 	if definition != null and not definition.is_snorkel() \
 			and definition.has_animation(ZombieDef.ROLE_WATER_DEATH):
@@ -637,10 +673,13 @@ func _state_walk_role() -> StringName:
 	return get_walk_role()
 
 
-## 状态机要的啃食角色：读报暴走后用没有报纸的一支（原版 `anim_eat_nopaper`）
+## 状态机要的啃食角色：读报暴走后用没有报纸的一支（原版 `anim_eat_nopaper`）；
+## 梯子僵尸架梯前是扛着梯子的 `laddereat`，架出去后回到普通 `eat`
 func _state_eat_role() -> StringName:
 	if _newspaper_mad:
 		return ZombieDef.ROLE_EAT_NOPAPER
+	if definition != null and definition.is_ladder() and not _ladder_detached:
+		return ZombieDef.ROLE_LADDER_EAT
 	return ZombieDef.ROLE_EAT
 
 
@@ -772,6 +811,9 @@ func play_walk_as(role: StringName, blend_seconds: float = TRANSITION_BLEND_SECO
 func get_walk_role() -> StringName:
 	if _walk_role_override != &"":
 		return _walk_role_override
+	## 梯子僵尸架梯前扛着梯子走（`ladderwalk`）；架出去后梯子已从身上摘掉，改回 `walk`
+	if definition != null and definition.is_ladder() and not _ladder_detached:
+		return ZombieDef.ROLE_LADDER_WALK
 	## 海豚骑士按相位换动作：草地 `walkdolphin`、骑海豚 `ride`、落水后 `walk`
 	if dolphin != null:
 		var dolphin_role := dolphin.get_walk_role()
@@ -904,6 +946,54 @@ func play_bungee_grab() -> float:
 ## 蹦极升空（`anim_raise` 播一次停住）
 func play_bungee_raise() -> bool:
 	return play_state(ANIM_BUNGEE_RAISE, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 梯子僵尸架梯（`anim_placeladder` 播一次停住，24fps）：架梯期间站住不动
+##
+## 返回这段按 24fps 算的秒数；没有该动作返回 0（模组品种），调用方直接接爬梯
+func play_ladder_place() -> float:
+	if state == State.DIE:
+		return 0.0
+	set_motion_hold(true)
+	if not play_state(ANIM_LADDER_PLACE, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS):
+		set_motion_hold(false)
+		return 0.0
+	return _role_length_seconds(ZombieDef.ROLE_LADDER_PLACE, 24.0)
+
+
+## 这一格有没有已经架好的梯子（走 `BattleManager` 注入的服务；没有服务 = 没有梯子）
+func has_ladder_at(plant: Plant) -> bool:
+	if plant == null or not ladder_service.is_valid():
+		return false
+	return bool(ladder_service.call(plant.lane, plant.col))
+
+
+## 遇到梯子就翻过去（`ZombieClimbComponent.try_start()`）：成功返回 true，调用方别再咬
+func try_climb_ladder(plant: Plant) -> bool:
+	return climb != null and climb.try_start(plant)
+
+
+## 正在爬梯（同帧连咬时提前收手）
+func is_climbing() -> bool:
+	return climb != null and climb.is_active()
+
+
+## 把扛着的梯子架出去（原版 `DetachShield()`）：摘掉 500 梯盾、藏掉身上的梯子部件，
+## 之后走路 / 啃食改回普通动作（原版 `mZombieHeight = HEIGHT_UP_LADDER`）
+func detach_carried_ladder() -> void:
+	_ladder_detached = true
+	shield_health = 0
+	shield_max_health = 0
+	_hide_carried_ladder()
+	play_walk(0.0)
+
+
+## 藏掉扛梯部件（架梯 / 梯盾被打碎共用；梯子本身留在场上）
+func _hide_carried_ladder() -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.add_hidden_prefixes(LADDER_VISUAL_PREFIXES)
 
 
 ## 矿工地下挖掘：`anim_dig` 循环
@@ -2208,6 +2298,11 @@ func _drop_shield(damage_index: int) -> void:
 			for prefix: StringName in DOOR_NORMAL_ARMS:
 				zombie_animator.remove_hidden_prefix(prefix)
 			zombie_animator.set_texture_override(&"Anim_screendoor", null)
+		elif kind == &"ladder":
+			## 梯盾被打碎：梯子没了，藏掉扛梯部件，之后按普通僵尸走 / 啃
+			## （原版 `DetachShield()`；不打掉落粒子，梯子直接消失）
+			_ladder_detached = true
+			_hide_carried_ladder()
 	ZombieParticles.drop_gear(self, kind, damage_index)
 
 

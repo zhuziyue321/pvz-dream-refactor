@@ -836,6 +836,18 @@ func system_plant(plant_id: StringName, cells: Array[Vector2i]) -> void:
 	await _run_event(event, "摆放植物")
 
 
+## 屋顶开局预铺花盆（原版 `Board::plant_flower_pot_columns()`）：从第 1 列起整列铺
+##
+## `columns = 4` 是原版屋顶 5-1~5-4 的口径；行数按屋顶 5 行。裸屋顶没盆就无处可种，
+## 这段必须排在戴夫台词 / 选卡之前，让玩家一进场就看见种植位。
+func plant_flower_pot_columns(columns: int = 4, rows: int = 5) -> void:
+	var cells: Array[Vector2i] = []
+	for col in columns:
+		for lane in rows:
+			cells.append(Vector2i(col, lane))
+	await system_plant(&"pvz:flower_pot", cells)
+
+
 func _make_action(kind: BattleEventWaitAction.Kind, count: int, plant_id: StringName,
 		sun_value: int, timeout: float) -> BattleEventWaitAction:
 	var event := BattleEventWaitAction.new()

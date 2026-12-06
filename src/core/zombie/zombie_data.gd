@@ -450,6 +450,13 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 10,
 		"weight": 1000,
 		"health": 500,
+		"shield": &"ladder",
+		"shield_health": 500,
+		## 原版 `ZombieInitialize()` 的梯子分支：攻击框 `(10,0,50,115)`；
+		## 扛着梯子跑得比普通僵尸快（`PHASE_LADDER_CARRYING` 0.79~0.81）
+		"attack_rect": [10, 0, 50, 115],
+		"speed_min": 0.79,
+		"speed_max": 0.81,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -465,6 +472,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 10,
 		"weight": 1500,
 		"health": 850,
+
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -481,6 +489,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 1500,
 		"health": 3000,
 		"death_rate": 14,
+
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -496,6 +505,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 1,
 		"weight": 0,
 		"health": 70,
+
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -528,6 +538,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 6000,
 		"health": 6000,
 		"death_rate": 14,
+
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],

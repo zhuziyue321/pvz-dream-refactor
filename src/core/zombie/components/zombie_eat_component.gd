@@ -98,32 +98,43 @@ func _process(delta: float) -> void:
 	while _countdown >= interval and bites < MAX_BITES_PER_FRAME:
 		_countdown -= interval
 		bites += 1
-		_bite()
+		## 这一口改成了爬梯：同帧剩下的补结算全部作废，不能再咬
+		if _bite():
+			break
 	## 咬合演出跟动画相位走（伤害与音效是两套时钟，见 `ZombieChewEffect`）
 	_advance_chew_events()
 
 
 #region 内部
 ## 咬一口：找目标 → 有就切啃食动画并结算伤害，没有就恢复走路
-func _bite() -> void:
+##
+## 返回 true = 这一口没咬，改成了爬梯（调用方要停止本帧后续补咬）
+func _bite() -> bool:
+	if _zombie.is_climbing():
+		return true
 	target = _find_prey()
 	if target == null:
 		_zombie.stop_eating()
-		return
+		return false
+	## 这一格架了梯子：不啃，改从梯子上翻过去（原版 `CanTargetPlant()` 的 `HEIGHT_UP_LADDER`）
+	if _zombie.try_climb_ladder(target):
+		target = null
+		return true
 	_zombie.start_eating()
 	## 迷糊菇：第一口咬下去先把这只僵尸策反（原版 `AnimateChewSound()`），植物直接没
 	if target.try_hypnotize(_zombie):
 		target = null
-		return
+		return false
 	target.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
 	if not target.is_alive():
 		## 这一口咬死了：原版 `EatPlant()` 会 `PlaySample(SOUND_GULP)`，之后再切回走路
 		ZombieChewEffect.gulp()
 		target = null
-		return
+		return false
 	## 原版 `EatPlant()` 每口都把 `mRecentlyEatenCountdown` 顶回 50：被啃期间植物**全程**定住，
 	## 不能只在咬合音效那两拍续（中间会漏出晃动）。白闪仍归 `ZombieChewEffect`。
 	target.keep_eaten_freeze()
+	return false
 
 
 ## 啃食动画里的两个咬合点：跨过 0.14 / 0.68 就响一声（原版 `ShouldTriggerTimedEvent`）
