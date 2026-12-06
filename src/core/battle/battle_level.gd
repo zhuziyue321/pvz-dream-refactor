@@ -18,14 +18,16 @@ extends RefCounted
 ##           "plant": &"pvz:peashooter", "cells": [Vector2i(5, 1)], "first_time": true,
 ##       }]
 ##
-## 流程三种写法（按复杂度挑；不覆写 = 第一种）：
-##   1. **标准流程**：不写 `run_flow()`，基类默认就是 `await run_common_flow(host)`；
-##   2. **标准流程 + 补演出**：`await run_common_flow(host)` 前后插自己的事件
-##      （它已含开战 / 结算，别在它之后再 `start_battle()`）；
-##   3. **自排流程**：覆写 `run_flow()`，逐个 `await` 单步方法，教程夹在中间：
+## 流程只有两种写法，按「这一关有没有演出」一刀切：
+##   1. **正常冒险关（没有任何特殊演出）**：不覆写 `run_flow()`。
+##      基类默认就是 `await run_common_flow(host)`：预览僵尸 → 选卡 → 小推车 →
+##      准备安放植物 → 开战 → 结算（1-3、1-6~5-10 都是这样）。
+##   2. **有演出 / 教程 / 特殊节奏的关（含迷你游戏）**：整个覆写 `run_flow()`，
+##      一步一步自己排，**不要调 `run_common_flow()`**（它自带开战与结算，混着用会跑两遍）。
+##      先 `bind_host(host)`，再逐个 `await` 单步方法，演出夹在中间：
 ##
 ##   func run_flow(host: Node) -> void:
-##       bind_host(host)             ## 自排流程要先注入宿主（标准流程内部自己注）
+##       bind_host(host)
 ##       await preview_zombie()
 ##       await choose_card()
 ##       await wait_seconds(2.0)     ## 教程 / 演出就写在这里
@@ -311,18 +313,19 @@ func get_sod_rolls() -> Array[Dictionary]:
 #region 关卡流程（run_flow + 一步一个事件）
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
-## 默认实现只有一句 `await run_common_flow(host)`：常见关卡不覆写就拿到标准流程
-## （预览僵尸 → 选卡 / 相机归位 → 小推车 → 准备安放植物 → 开战 → 结算）。
-## 要加教程 / 演出 / 特殊判胜就**覆写**，两种写法：
-##   · 在标准流程前后补一段：先 / 后 `await run_common_flow(host)`（它已含开战与结算）；
-##   · 自己排：`bind_host(host)` 之后逐个 `await` 单步方法，见文件头的例子。
+## 默认实现只有一句 `await run_common_flow(host)`，**只给没有任何特殊演出的正常冒险关用**。
+## 带教程 / 铺草 / 戴夫 / 传送带 / 其它特殊节奏的关**整个覆写**，逐步自己排
+## （`bind_host(host)` → 逐个 `await` 单步方法），不要调 `run_common_flow()`：
+## 它自带开战与结算，混着用会把开战 / 结算跑两遍。
 func run_flow(host: Node) -> void:
 	await run_common_flow(host)
 
 
-## 封装的常见关卡流程：预览僵尸 → 选卡（不选卡的关：停一下 → 相机归位）→ 小推车 →
+## 标准冒险关的整条流程：预览僵尸 → 选卡（不选卡的关：停一下 → 相机归位）→ 小推车 →
 ## 「准备…安放…植物」→ 开战 → 结算；开关不满足的那一步整步跳过。
 ##
+## **有演出 / 教程的关不要调这里**（见 `run_flow()` 的说明）；它存在只为让正常关
+## 一个字都不用写，正常关的时序也因此只有一份事实。
 ## 「准备…安放…植物」由 `can_play_ready_set_plant()` 把关（首周目 1-1 / 1-2、不选卡的关不播）；
 ## 结算的掉落写 `complete_loot`（留空 = 宿主按 `LootAwards` 的关卡表算）。
 func run_common_flow(host: Node) -> void:

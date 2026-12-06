@@ -7,6 +7,10 @@ extends BattleLevel
 ## 首周目地图：1-2 已经把中间三行铺完，本关**没有铺草动画**（原版
 ## `CutScene::StartLevelIntro()` 只给 1 / 2 / 4 关设 `mSodTime`），进关就是
 ## 未铺草皮底图 + 三行草皮（`mSodPosition = 1000` 的静态画面）。
+##
+## 本关没有任何特殊演出（无教程 / 无铺草 / 无戴夫）：**不覆写 `run_flow()`**，
+## 走基类默认的 `run_common_flow()`（预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算）。
+## 1-4 起有铺草演出的关才自己排流程。
 
 
 func _init() -> void:
@@ -32,25 +36,3 @@ func _init() -> void:
 	]
 	## 原版本关通关奖励是坚果墙种子包（掉落系统未接，`gain()` 只记日志）
 	complete_loot = "wall_nut_seed_packet"
-
-
-func run_flow(host: Node) -> void:
-	bind_host(host)
-	var zombie_list: Array[StringName] = [&"pvz:normal", &"pvz:cone"]
-	await preview_zombie(zombie_list)
-	if _is_cancelled():
-		return
-	await choose_card()
-	if _is_cancelled():
-		return
-	await init_lawn_mover()
-	if _is_cancelled():
-		return
-	## 1-3 起首轮也播「准备…安放…植物」（原版只跳过 1-1 / 1-2 首轮）
-	await ready_set_plant()
-	if _is_cancelled():
-		return
-	await start_battle()
-	if _is_cancelled():
-		return
-	await gain(complete_loot)
