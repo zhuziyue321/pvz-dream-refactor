@@ -51,6 +51,10 @@ var velocity: Vector2 = Vector2.ZERO
 var age: float = 0.0
 ## 还能再打穿几个目标：0 = 命中即收场；-1 = 无限穿透（原版星星）
 var pierce_left: int = 0
+## 单颗子弹的伤害范围位覆盖；-1 = 用 `definition.damage_flags`。
+## 仙人掌同一颗「尖刺」数据要在低姿态只打地面、高姿态只打空中，靠这个分叉（原版同一份数据、
+## 两个 `GetDamageRangeFlags()` 返回值）。
+var damage_flags_override: int = -1
 
 ## 静态贴图子弹的 `Sprite` 子节点（与 `Animator` 二选一）
 var _sprite: Sprite2D = null
@@ -360,6 +364,13 @@ func get_collision_rect() -> Rect2:
 			return Rect2(position, Vector2(40.0, 40.0))
 
 
+## 本次伤害用哪套范围位：有单颗覆盖就用覆盖，否则取数据表
+func get_damage_flags() -> int:
+	if damage_flags_override >= 0:
+		return damage_flags_override
+	return definition.damage_flags if definition != null else 0
+
+
 ## 这个目标现在能不能打：活着 + 敌对 + 本次飞行还没打过 + 伤害范围位放行
 func can_hit(target: Entity) -> bool:
 	if target == null or not is_alive():
@@ -371,8 +382,7 @@ func can_hit(target: Entity) -> bool:
 	if _hit_targets.has(target.get_instance_id()):
 		return false
 	var zombie := target as Zombie
-	if zombie != null and definition != null \
-			and not zombie.effected_by_damage(definition.damage_flags):
+	if zombie != null and not zombie.effected_by_damage(get_damage_flags()):
 		return false
 	return true
 
@@ -464,7 +474,7 @@ func _apply_splash(primary: Entity) -> void:
 			continue
 		if not zombie.is_boss() and zombie.lane != lane:
 			continue
-		if not zombie.effected_by_damage(definition.damage_flags):
+		if not zombie.effected_by_damage(get_damage_flags()):
 			continue
 		if rect_overlap_x(rect, zombie.get_zombie_rect()) < 0.0:
 			continue

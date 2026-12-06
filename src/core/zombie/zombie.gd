@@ -1825,6 +1825,23 @@ func show_pool_tube() -> void:
 		zombie_animator.add_shown_prefix(&"Zombie_duckytube")
 
 
+## 从空中落进泳池（原版 `LandFlyer()` 的池子分支）：直接淹死，不套鸭子圈
+##
+## 气球僵尸是唯一能「飞过水、在半空被打爆」的种：原版落地那一刻 `IsOnPool()` 就
+## `mZombieHeight = HEIGHT_IN_TO_POOL` + 水花 + `DieNoLoot()`，不会变成水面行走的普僵。
+func drown() -> void:
+	if not is_alive():
+		return
+	_in_pool = true
+	_airborne = false
+	set_visual_offset(0.0)
+	if shadow != null:
+		shadow.visible = false
+	pool_splash()
+	_play_pool_splash(POOL_SPLASH_SOUND)
+	die()
+
+
 ## 出水（原版 `CheckForPool()` 的 `mInPool = false` 分支）：摘掉鸭子圈 / 波纹，换回走路
 func exit_pool(with_sound: bool = true) -> void:
 	if not _in_pool:
