@@ -6,7 +6,9 @@ extends Control
 ## 玉米卷 / 洒水壶 / 僵尸纸条 / 银·金向日葵，各有各的版面（原版 `AwardScreen::Draw()` 的分支）。
 ##
 ## 版面按原版 800x600 板坐标摆，整块在窗口里居中（超宽屏两边留黑边）。
-## 文字是中文口径（本项目没有原版多语言表），文案对应原版 `_S("[NEW_PLANT]")` 这类键。
+## 文案一律照原版中文 LawnStrings 的键（`[NEW_PLANT]` / `[GOT_TROPHY]` / `[FOUND_NOTE]` …；
+## 字符串表在原版 `properties/LawnStrings.txt`），改字先查那张表，别自己写。
+## 例外只有两处：`MONEY_BAG` 这一屏原版没有、奖杯第三行的模式判定没接，注释里都标了。
 ##
 ## 用法（宿主 `battle_screen`）：
 ##   var screen := AwardScreen.new()
@@ -234,38 +236,45 @@ func _fill() -> void:
 		LootDef.Award.SEED_PACKET:
 			_fill_seed()
 		LootDef.Award.TROPHY:
-			_fill_item("获得奖杯", "奖杯", "又一座奖杯到手了。", LootRegistry.TROPHY_TEXTURE, 1.0, ITEM_TOP)
+			## [GOT_TROPHY] / [TROPHY]；原版第三行按模式与奖杯数在 [CHALLENGE_UNLOCKED] /
+			## [GET_MORE_TROPHIES] 之间选，本项目只有一条挑战关、通关后没有新迷你游戏解锁，固定用后者
+			_fill_item("你得到了一座奖杯！", "奖杯", "继续收集奖杯吧！",
+				LootRegistry.TROPHY_TEXTURE, 1.0, ITEM_TOP)
 		LootDef.Award.SHOVEL:
-			_fill_item("获得铁铲", "铁铲", "可以把种错的植物铲掉了。",
+			_fill_item("你得到一把铁铲！", "铁铲", "让你挖出一株植物",
 				LootRegistry.SHOVEL_TEXTURE, 1.0, ITEM_TOP)
 		LootDef.Award.ALMANAC:
-			_fill_item("获得《郊区年鉴》", "郊区年鉴", "植物与僵尸的图鉴。",
+			_fill_item("你发现了大图鉴！", "大图鉴", "记载所有你遇到的植物和僵尸",
 				LootRegistry.ALMANAC_TEXTURE, 1.0, SMALL_ITEM_TOP)
 		LootDef.Award.CAR_KEYS:
-			_fill_item("获得车钥匙", "车钥匙", "戴夫的车又能开了。",
+			_fill_item("你发现了疯子戴夫的车钥匙！", "疯子戴夫的车钥匙",
+				"你现在可以访问\n疯子戴夫的商店了！",
 				LootRegistry.CAR_KEYS_TEXTURE, 1.0, SMALL_ITEM_TOP)
 		LootDef.Award.TACO:
-			_fill_item("获得玉米卷", "玉米卷", "戴夫最爱的玉米卷。",
+			_fill_item("你发现了一个玉米卷！", "玉米卷", "这个玉米卷到底能做什么呢？",
 				LootRegistry.TACO_TEXTURE, 1.0, SMALL_ITEM_TOP)
 		LootDef.Award.WATERING_CAN:
-			_fill_item("获得洒水壶", "洒水壶", "禅境花园里的植物渴了。",
+			_fill_item("你发现了个洒水壶！", "洒水壶", "现在你可以玩\n花园模式了！",
 				LootRegistry.WATERING_CAN_TEXTURE, 1.0, SMALL_ITEM_TOP)
 		LootDef.Award.NOTE:
 			_fill_note()
 		LootDef.Award.CREDITS_NOTE:
 			_fill_credits_note()
 		LootDef.Award.SILVER_SUNFLOWER:
-			_fill_item("你赢了！", "银向日葵奖杯", "冒险模式通关了，还有 48 座奖杯等着你。",
+			_fill_item("你击败了僵尸之王！", "白银向日葵奖杯",
+				"祝贺！你成功地挡住了僵尸的进攻！现在，你的草坪安全了……不过这只是暂时的！",
 				LootRegistry.SUNFLOWER_TROPHY_TEXTURE, AWARD_SUNFLOWER_SCALE,
 				130.0, Rect2(0.0, 0.0, LootRegistry.SUNFLOWER_TROPHY_CEL.size.x,
 					LootRegistry.SUNFLOWER_TROPHY_CEL.size.y))
 		LootDef.Award.GOLD_SUNFLOWER:
-			_fill_item("你击败了所有僵尸！", "金向日葵奖杯", "48 座奖杯全部到手，草地安全了。",
+			_fill_item("你得到了黄金向日葵奖杯", "黄金向日葵奖杯",
+				"哇！你赢得了全部的奖杯！现在是时候挑战更多的无限模式了！还有，别忘了照顾你的花园！",
 				LootRegistry.SUNFLOWER_TROPHY_TEXTURE, AWARD_SUNFLOWER_SCALE,
 				130.0, Rect2(LootRegistry.SUNFLOWER_TROPHY_CEL.size.x, 0.0,
 					LootRegistry.SUNFLOWER_TROPHY_CEL.size.x,
 					LootRegistry.SUNFLOWER_TROPHY_CEL.size.y))
 		LootDef.Award.MONEY_BAG:
+			## 原版没有这一屏（重复通关只掉金币），文案是本项目自己补的
 			_fill_item("获得钱袋", "钱袋", "重打过的关卡只给一袋金币。",
 				LootRegistry.MONEY_BAG_TEXTURE, 1.0, ITEM_TOP)
 	_style_buttons()
@@ -276,7 +285,7 @@ func _fill() -> void:
 ## 第三行是植物的一句话说明（原版 `Plant::GetToolTip()` → `[<植物名>_TOOLTIP]`）；
 ## 模组植物没写 `desc` 时退回「阳光 / 冷却」这行统计，别留个空框。
 func _fill_seed() -> void:
-	_title.text = "获得新植物！"
+	_title.text = "你得到一株新植物！"
 	var plant := PlantRegistry.find(ModLoader.registries, _loot.plant_id)
 	_award.text = _loot.display_name
 	if plant == null:
@@ -340,7 +349,7 @@ func _fill_credits_note() -> void:
 
 ## 纸条版面的标题（原版 `FONT_DWARVENTODCRAFT24` / `Color(255,200,0)` / 基线 y=70）
 func _show_note_title() -> void:
-	_title.text = "找到一张纸条"
+	_title.text = "你发现了张纸条"
 	_title.add_theme_color_override("font_color", NOTE_TITLE_COLOR)
 	_place_on_baseline(_title, TITLE_FONT_SIZE, NOTE_TITLE_BASELINE)
 	_award.text = ""
@@ -411,7 +420,7 @@ func _style_buttons() -> void:
 	if next_level in [15, 25, 35, 45]:
 		_start_label.text = "继续"
 	else:
-		_start_label.text = "下一关"
+		_start_label.text = "下一关！"
 	## 原版：`!HasFinishedAdventure() && aLevel <= 3` 时不给「主菜单」（前两关一路打下去）
 	_menu.visible = next_level > 3
 
