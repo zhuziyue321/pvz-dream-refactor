@@ -34,7 +34,10 @@ func run(_host: Node) -> void:
 
 #region 等待工具（等一个条件的事件用）
 ## 等待秒数（走场景树计时器，游戏暂停时一起停）
-func wait_seconds(host: Node, seconds: float) -> void:
+##
+## `host` 故意**不标 `Node`**：协程醒来时宿主可能已被释放，`Variant` 里留的是「已释放实例」，
+## 传给带类名的形参会直接抛 `previously freed is not a subclass of Node`，连判空都进不去。
+func wait_seconds(host, seconds: float) -> void:
 	if seconds <= 0.0:
 		return
 	## 流程跑到一半宿主被销毁（玩家退出关卡 / 探针结束本关）时别再往下等，
@@ -48,18 +51,21 @@ func wait_seconds(host: Node, seconds: float) -> void:
 func wait_until(host: Node, condition: Callable, timeout: float = 0.0) -> void:
 	var waited := 0.0
 	while true:
+		## 先判宿主再动它：宿主已被释放时不能再传给 `wait_seconds(node, ...)` 那类带类型形参
+		if not _is_host_alive(host):
+			return
 		if condition.call():
 			return
 		if timeout > 0.0 and waited >= timeout:
 			Log.warn("战斗流程事件等待超时，继续下一个事件：%s" % note)
 			return
 		await wait_seconds(host, POLL_STEP)
-		if not _is_host_alive(host):
-			return
 		waited += POLL_STEP
 #endregion
 
 
 ## 宿主是否还能用（流程协程醒来的第一件事一律先问这个）
-func _is_host_alive(host: Node) -> bool:
-	return host != null and is_instance_valid(host) and host.is_inside_tree()
+##
+## 同上，形参不能标 `Node`：已释放的实例进不了类型检查，只会在主循环里抛错。
+func _is_host_alive(host) -> bool:
+	return is_instance_valid(host) and host.is_inside_tree()
