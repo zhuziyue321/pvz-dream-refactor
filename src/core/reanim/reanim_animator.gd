@@ -210,6 +210,45 @@ func get_animation_names() -> Array[StringName]:
 	return names
 
 
+## 场景里按节点名取部件（节点名 = reanim track 名，如 `Anim_stem` / `Anim_face`）；没有时 null
+##
+## 分层播放要用身体层的 `anim_stem` / 头层的 `anim_face` 当挂点（原版
+## `AttachToAnotherReanimation` 挂的就是这两条轨道）。
+func get_sprite(node_name: StringName) -> Sprite2D:
+	for sprite: Sprite2D in _sprites:
+		if String(sprite.name) == String(node_name):
+			return sprite
+	return null
+
+
+## 把场景里的部件全部藏掉
+##
+## `AnimationPlayer.stop()` 只停推进、不回滚属性（Godot 4 没有自动 RESET），一次性叠层
+## （眨眼）播完必须自己收，否则最后一帧的贴图会留在画面上。
+func hide_sprites() -> void:
+	for sprite: Sprite2D in _sprites:
+		sprite.visible = false
+
+
+## 某段动画现在的播放位置（秒）；没在播返回 -1
+func get_playback_position(anim_name: StringName) -> float:
+	for player: AnimationPlayer in _players:
+		if player.current_animation == anim_name:
+			return player.current_animation_position
+	return -1.0
+
+
+## 把正在播的某段动画定位到指定秒（`update = true` 时立刻写属性）
+##
+## 手动推进的实例在 `play()` 之后不会马上写第一帧，分层播放靠它采样起始姿势
+## （原版 `mFrameBasePose = mFrameStart` 那条基准帧）。
+func seek_animation(anim_name: StringName, seconds: float, update: bool = true) -> void:
+	for player: AnimationPlayer in _players:
+		if player.current_animation != anim_name:
+			continue
+		player.seek(seconds, update)
+
+
 ## 某段动画里 `_ground` 轨道的「整段位移 / 关键帧数」：`{distance, frames}`；没有时返回 `{}`
 ##
 ## 原版 `Reanimation::GetTrackVelocity("_ground")` 按相邻帧的横坐标差算瞬时速度，

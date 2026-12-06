@@ -62,13 +62,17 @@ func _setup_behavior() -> void:
 	behavior = component
 
 
-## 植物播放器：`PlantAnimator`（角色别名走 `PlantDef`，待机优先 `full_idle`）
+## 植物播放器：`PlantAnimator`（角色别名走 `PlantDef`；战斗里优先分层播放）
+##
+## 豌豆系（有 `idle` + `head_idle` + `shooting` + `blink`）走 `setup_layered()`：
+## 身体 / 头 / 眨眼三层叠播，等于原版 `mBodyReanimID` + `mHeadReanimID` + `mBlinkReanimID`。
+## 其它植物（以及分层场景缺挂点）退回单场景 `setup()`，行为与原来一致。
 func _create_animator() -> ReanimAnimator:
 	var plant_animator := PlantAnimator.new()
-	if not plant_animator.setup(definition):
-		plant_animator.free()
-		return null
-	return plant_animator
+	if plant_animator.setup_layered(definition):
+		return plant_animator
+	plant_animator.free()
+	return null
 
 
 ## 影子参数：原版 `Plant::DrawShadow()` 的偏移 / 缩放 / 无影子名单，见 `ShadowProfile`
