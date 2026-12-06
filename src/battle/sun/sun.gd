@@ -19,6 +19,8 @@ extends Node2D
 ## 被收走（已飞到卡槽）时发一次：参数是这颗的价值
 signal collected(value: int)
 
+## 画在所有行实体 / 粒子之上（`Suns` 层，Dream 取 4002；行实体最高 295、粒子 4000）
+const Z_INDEX := 4002
 ## 阳光面值（天降阳光 = 原版 `GetSunValue()` 的 `COIN_SUN` = 25）
 const DEFAULT_VALUE := 25
 ## 原版 60x60 框中心相对左上角的偏移；根节点是 reanim 原点，所以外部摆位要加它
@@ -77,6 +79,7 @@ var _accel_y := 0.0
 
 
 func _ready() -> void:
+	z_index = Z_INDEX
 	_pick_button.pressed.connect(_on_pick_button_pressed)
 	set_process(true)
 

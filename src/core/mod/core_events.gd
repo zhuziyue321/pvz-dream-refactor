@@ -83,6 +83,8 @@ const BATTLE_ZOMBIE_SPAWNED := &"battle.zombie_spawned"
 const BATTLE_ZOMBIE_DIED := &"battle.zombie_died"
 ## 一只僵尸走进房子：`{zombie, lane}`
 const BATTLE_ZOMBIE_HOUSE_REACHED := &"battle.zombie_house_reached"
+## 一行的小推车被僵尸触发（原版 LawnMower::StartMower）：`{lane}`
+const BATTLE_LAWN_MOWER_TRIGGERED := &"battle.lawn_mower_triggered"
 ## 暂停 / 恢复：`{paused: bool}`
 const BATTLE_PAUSED := &"battle.paused"
 #endregion

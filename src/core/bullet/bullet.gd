@@ -140,6 +140,11 @@ func _log_tag() -> String:
 #endregion
 
 
+## 子弹压在同一行的僵尸(30) / 小推车(40)之上（Dream：`lane * 50 + 45`）
+func _z_index_offset() -> int:
+	return 45
+
+
 #region 发射 / 运动
 ## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用
 func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> void:

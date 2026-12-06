@@ -131,6 +131,22 @@ func spawn_from_plant(at: Vector2, value: int) -> Sun:
 	return sun
 
 
+## 教程专属：按关卡给的落点掉一颗阳光（原版 1-1 教学当场掉一颗，不走节拍器）
+##
+## 与天降阳光同一套实体 / 入账链路，只是横向与落地 y 由关卡脚本指定。
+func spawn_tutorial(at: Vector2, value: int) -> Sun:
+	if _manager == null or _layer == null:
+		Log.warn("教程阳光：阳光层还没接上，这一颗被丢弃")
+		return null
+	var sun := _create_sun(value)
+	if sun == null:
+		return null
+	sun.position = Vector2(at.x, SPAWN_START_Y + Sun.CENTER_OFFSET.y)
+	_layer.add_child(sun)
+	sun.begin_fall(at.y)
+	return sun
+
+
 ## 造一颗阳光并接上入账口（不入树：位置 / 运动由调用方给）
 func _create_sun(value: int) -> Sun:
 	var instance := AssetRegistry.instantiate(SUN_SCENE)

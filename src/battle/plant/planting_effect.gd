@@ -25,8 +25,9 @@ extends Node2D
 const TICK_RATE := 100.0
 ## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要一次性推完整个寿命
 const MAX_TICKS_PER_FRAME := 5
-## 画在植物 / 僵尸之上（`PlantPlacementPreview.GHOST_Z_INDEX` 同值）
-const Z_INDEX := 100
+## 画在所有行实体之上（`RENDER_LAYER_TOP`，与 `TodParticle.DEFAULT_Z_INDEX` 同值）。
+## 取 4000 是 Dream 的顶层基准：行实体最高 `5 * 50 + 45 = 295`，留足余量。
+const Z_INDEX := 4000
 
 ## 泥土粒子贴图：320x80 = **8 列 × 2 行**，每格 40x40（原版 `IMAGE_DIRTSMALL`，`ImageRow = 0`）
 const DIRT_TEXTURE := "res://pak/images/dirtsmall.png"
