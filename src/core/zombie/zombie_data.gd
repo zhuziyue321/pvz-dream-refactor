@@ -271,7 +271,14 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 10,
 		"weight": 2000,
 		"health": 1350,
-		"flags": {},
+		## 原版 `ZombieInitialize()` 的冰车分支：`mAnimFrames = 2`、`mAnimTicksPerFrame = 8`；
+		## 实际车速由 `UpdateZamboni()` 的曲线给（x=700 → 0.25、x=300 → 0.05），这里只是兜底
+		"speed_min": 0.6,
+		"speed_max": 0.6,
+		"ticks_per_frame": 8,
+		"attack_rect": [10, -13, 133, 140],
+		"zombie_rect": [0, -13, 153, 140],
+		"flags": {&"is_zamboni": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
 	},
@@ -286,7 +293,15 @@ const ZOMBIES: Array[Dictionary] = [
 		"wave": 10,
 		"weight": 2000,
 		"health": 270,
-		"flags": {},
+		## 原版 `ZombieInitialize()`：车体算一类防具（`HELMTYPE_BOBSLED`，300 耐久），
+		## 四只队员在同一具 reanim 里，车速固定 `mVelX = 0.6`
+		"helmet": &"bobsled",
+		"helmet_health": 300,
+		"speed_min": 0.6,
+		"speed_max": 0.6,
+		"attack_rect": [-50, 0, 275, 115],
+		"zombie_rect": [-50, 0, 275, 115],
+		"flags": {&"is_bobsled": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
 	},
@@ -302,7 +317,11 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 1500,
 		"health": 500,
 		"death_rate": 14,
-		"flags": {&"is_aquatic": true},
+		## 原版 `ZombieInitialize()`：`mAnimTicksPerFrame = 6`，攻击框草地 `(30,0,30,115)`、
+		## 骑海豚时 `(-29,0,70,115)`（切换靠 `ZombieDolphinComponent`）
+		"ticks_per_frame": 6,
+		"attack_rect": [30, 0, 30, 115],
+		"flags": {&"is_aquatic": true, &"is_dolphin_rider": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
 	},

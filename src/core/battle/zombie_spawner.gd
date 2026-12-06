@@ -251,6 +251,10 @@ func _row_allows(zombie_id: StringName, row: int, wave_index: int,
 			return false
 	elif ZombieWaves.is_pool_only(zombie_id):
 		return false
+	## 原版 `Board::RowCanHaveZombieType()`：雪橇车只出在已经有冰道的行
+	if zombie_id == &"pvz:bobsled" \
+			and (map == null or map.get_ice_min_x(row) >= IceTrail.NO_ICE_X):
+		return false
 	if map != null and map.is_roof_stage() and not ZombieWaves.can_walk_roof(zombie_id):
 		return false
 	## 非泳池关的舞王要保证上下两行能站伴舞，只落中间行

@@ -243,6 +243,9 @@ const ANIM_GASP := &"gasp"
 const ANIM_SURFACE := &"surface"
 ## 潜水僵尸跳水（`jumpinpool`，播一次停住；跳完由 `ZombiePoolComponent` 接泳姿）
 const ANIM_JUMP_IN := &"jumpinpool"
+## 海豚骑士：骑在海豚上（`ride` 循环）、海豚跃过一株（`dolphinjump` 播一次停住）
+const ANIM_RIDE := &"ride"
+const ANIM_DOLPHIN_JUMP := &"dolphinjump"
 ## 在水里淹死：普通系播 `waterdeath`（只往下沉，不做倒地那一套）
 const ANIM_DIE_WATER := &"die_water"
 ## 舞王 / 伴舞：太空步入场、指天定格、举手循环
@@ -276,6 +279,13 @@ var dancer: ZombieDancerComponent = null
 var backup_dancer: ZombieBackupDancerComponent = null
 ## 泳池进出（原版 `CheckForPool()`）：挂鸭子圈 / 潜水僵尸入水，只有水道行会动
 var pool: ZombiePoolComponent = null
+
+## 冰车：碾植物 + 铺冰道（原版 `UpdateZamboni()` / `CheckSquish(ATTACKTYPE_DRIVE_OVER)`）
+var zamboni: ZombieZamboniComponent = null
+## 雪橇车：只在冰道上滑，滑完起跳下车（原版 `UpdateZombieBobsled()`）
+var bobsled: ZombieBobsledComponent = null
+## 海豚骑士：草地 / 入水 / 骑海豚 / 跃一株 / 水里走（原版 `UpdateZombieDolphinRider()`）
+var dolphin: ZombieDolphinComponent = null
 
 ## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
 var summon_service: Callable = Callable()
@@ -320,6 +330,8 @@ var _motion_hold := false
 var _newspaper_mad := false
 ## 行走时读哪一支 `_ground`：太空步 / 舞蹈走步会临时覆盖（默认 `walk`）
 var _walk_role_override := &""
+## 暂时不许啃：雪橇车滑行段（原版 `CheckIfPreyCaught()` 只认 `PHASE_ZOMBIE_NORMAL`）
+var _eat_blocked := false
 ## 是否已进入水道水面（原版 `mInPool`）：鸭子圈 / 水面波纹只在进水后显示，
 ## 潜水僵尸进水后改播 `swim`。进出判定在 `ZombiePoolComponent`
 var _in_pool := false
@@ -449,6 +461,24 @@ func _setup_behavior() -> void:
 	add_child(pool)
 	pool.setup(self)
 
+	if definition.is_zamboni():
+		zamboni = ZombieZamboniComponent.new()
+		zamboni.name = "ZamboniComponent"
+		add_child(zamboni)
+		zamboni.setup(self)
+
+	if definition.is_bobsled():
+		bobsled = ZombieBobsledComponent.new()
+		bobsled.name = "BobsledComponent"
+		add_child(bobsled)
+		bobsled.setup(self)
+
+	if definition.is_dolphin_rider():
+		dolphin = ZombieDolphinComponent.new()
+		dolphin.name = "DolphinComponent"
+		add_child(dolphin)
+		dolphin.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -497,6 +527,13 @@ func _setup_animation_states() -> void:
 		anim_state.register(ANIM_JUMP_IN, ZombieDef.ROLE_JUMP_IN_POOL, false, 16.0 / REANIM_FPS)
 		if not anim_state.state_finished.is_connected(_on_animation_state_finished):
 			anim_state.state_finished.connect(_on_animation_state_finished)
+	## 海豚骑士：入水跳水与潜水同一段 `jumpinpool`；骑海豚（`ride` 循环）与
+	## 海豚跃一株（`dolphinjump` 播一次停住，落地由 `ZombieDolphinComponent` 接 `walk`）
+	if definition != null and definition.is_dolphin_rider():
+		anim_state.register(ANIM_JUMP_IN, ZombieDef.ROLE_JUMP_IN_POOL, false, 16.0 / REANIM_FPS)
+		anim_state.register(ANIM_RIDE, ZombieDef.ROLE_RIDE, true,
+				Callable(self, "_walk_anim_speed"))
+		anim_state.register(ANIM_DOLPHIN_JUMP, ZombieDef.ROLE_DOLPHIN_JUMP, false, 10.0 / REANIM_FPS)
 	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
 	if definition != null and not definition.is_snorkel() \
 			and definition.has_animation(ZombieDef.ROLE_WATER_DEATH):
@@ -604,11 +641,28 @@ func play_walk(blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
 			blend_seconds)
 
 
+## 换一支走路动作播（雪橇车滑行段播 `push`）：覆盖角色直到下一次 `play_walk()`
+##
+## `restart = true`：同一支 ANIM_WALK 已经在播时（出场默认就先播了 `walk`）也要按新角色重放
+func play_walk_as(role: StringName, blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
+	if state == State.DIE:
+		return false
+	state = State.WALK
+	_walk_role_override = role
+	return play_state(ANIM_WALK, false, true, AnimationStateMachine.NO_SPEED,
+			blend_seconds)
+
+
 ## 现在走路该播哪个角色：撑杆跳过之前是 `run`（原版 `ZombieInitialize()` 的 `anim_run`），
 ## 落地后 `_vaulted = true`，改播不带杆的 `walk`
 func get_walk_role() -> StringName:
 	if _walk_role_override != &"":
 		return _walk_role_override
+	## 海豚骑士按相位换动作：草地 `walkdolphin`、骑海豚 `ride`、落水后 `walk`
+	if dolphin != null:
+		var dolphin_role := dolphin.get_walk_role()
+		if dolphin_role != &"":
+			return dolphin_role
 	## 潜水僵尸在水里只露呼吸管（原版 `PHASE_SNORKEL_WALKING_IN_POOL` 播 `anim_swim`）
 	if is_swimming():
 		return ZombieDef.ROLE_SWIM
@@ -659,6 +713,14 @@ func start_eating() -> void:
 		play_eat()
 
 
+## 暂时不许啃（雪橇车滑行段：原版 `mZombiePhase != PHASE_ZOMBIE_NORMAL` 时
+## `CheckIfPreyCaught()` 直接返回，车没过完不会停下来吃）
+func set_eat_blocked(value: bool) -> void:
+	_eat_blocked = value
+	if value and state == State.EAT:
+		play_walk(0.0)
+
+
 ## 潜水僵尸跳水（原版 `PHASE_SNORKEL_INTO_POOL` 的 `anim_jumpinpool`，16fps、播一次停住）
 ##
 ## 返回这段动画按倍率算的秒数；没有这条动画（模组品种）返回 0，调用方直接接泳姿
@@ -672,6 +734,21 @@ func play_pool_jump() -> float:
 	var anim_name := definition.get_animation_name(ZombieDef.ROLE_JUMP_IN_POOL)
 	var length := animator.get_animation_length(anim_name)
 	return length / (16.0 / REANIM_FPS)
+
+
+## 海豚骑士跃过一株（原版 `anim_dolphinjump`，`PLAY_ONCE_AND_HOLD`、10 fps）
+##
+## 返回动画按倍率算的秒数（0 = 没有这条动画）；落地由 `ZombieDolphinComponent` 接 `walk`
+func play_dolphin_jump() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_DOLPHIN_JUMP, false, false, AnimationStateMachine.NO_SPEED, 0.0):
+		return 0.0
+	if animator == null or definition == null:
+		return 0.0
+	var anim_name := definition.get_animation_name(ZombieDef.ROLE_DOLPHIN_JUMP)
+	var length := animator.get_animation_length(anim_name)
+	return length / (10.0 / REANIM_FPS)
 
 
 ## 目标没了 / 走开：切回走路（已在走或已死时忽略）
@@ -743,7 +820,7 @@ func can_walk() -> bool:
 
 ## 现在能不能开始啃：定格（看傻 / 指天 / 从墓碑里爬出来）期间不找目标
 func can_eat() -> bool:
-	return is_alive() and has_head() and state != State.VAULT \
+	return not _eat_blocked and is_alive() and has_head() and state != State.VAULT \
 			and state != State.MOWERED and state != State.STUN \
 			and state != State.RISE
 
@@ -751,6 +828,11 @@ func can_eat() -> bool:
 ## 舞王 / 伴舞的「这一拍站住」：行为状态仍是 WALK，只是行走组件不推进
 func set_motion_hold(value: bool) -> void:
 	_motion_hold = value
+
+
+## 临时指定走路角色（雪橇车滑行段播 `push`）；`play_walk()` 会把它清掉
+func set_walk_role_override(role: StringName) -> void:
+	_walk_role_override = role
 
 
 func is_motion_held() -> bool:
@@ -909,6 +991,10 @@ func get_attack_rect() -> Rect2:
 		## 原版 `PHASE_SNORKEL_WALKING_IN_POOL`：`mZombieAttackRect = Rect(-5, 0, 55, 115)`
 		## （整只往前趴，嘴比站姿更靠左）
 		rect = SNORKEL_POOL_ATTACK_RECT
+	elif dolphin != null:
+		## 原版 `UpdateZombieDolphinRider()` 按相位改框：草地 `(30,0,30,115)`、
+		## 骑海豚 `(-29,0,70,115)`、跃起 `(50,0,20,115)`、落水行走 `(30,0,30,115)`
+		rect = dolphin.get_attack_rect()
 	elif definition != null and definition.attack_rect.size != Vector2.ZERO:
 		rect = definition.attack_rect
 	else:

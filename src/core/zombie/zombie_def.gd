@@ -36,6 +36,13 @@ const ROLE_WATER_DEATH := &"waterdeath"
 const ROLE_MOONWALK := &"moonwalk"
 const ROLE_POINT := &"point"
 const ROLE_ARMRAISE := &"armraise"
+## 海豚骑士：带着海豚在草地上走（`walkdolphin`）、骑在游着的海豚上（`ride`）、
+## 海豚跃过一株（`dolphinjump`，播一次停住，落水后接 `walk`）
+const ROLE_WALK_DOLPHIN := &"walkdolphin"
+const ROLE_RIDE := &"ride"
+const ROLE_DOLPHIN_JUMP := &"dolphinjump"
+## 雪橇车滑行：原版 `PlayZombieReanim("anim_push")`（四人推着雪橇滑）
+const ROLE_PUSH := &"push"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -262,6 +269,21 @@ func is_pole_vaulter() -> bool:
 ## 潜水僵尸（原版 `ZOMBIE_SNORKEL`）：泳池行走到水边跳水，之后只露呼吸管
 func is_snorkel() -> bool:
 	return bool(flags.get(&"is_snorkel", false))
+
+
+## 冰车（原版 `ZOMBIE_ZAMBONI`）：开过去碾植物、车头铺冰道，没有 `_ground` 轨道
+func is_zamboni() -> bool:
+	return bool(flags.get(&"is_zamboni", false))
+
+
+## 雪橇车（原版 `ZOMBIE_BOBSLED`）：只在冰道上滑，滑完起跳下车变普通僵尸
+func is_bobsled() -> bool:
+	return bool(flags.get(&"is_bobsled", false))
+
+
+## 海豚骑士（原版 `ZOMBIE_DOLPHIN_RIDER`）：带着海豚走 / 骑 / 跃过一株后落水行走
+func is_dolphin_rider() -> bool:
+	return bool(flags.get(&"is_dolphin_rider", false))
 
 
 ## 夜晚三种：读报 / 橄榄球 / 舞王（伴舞由舞王召唤，不单独出怪）

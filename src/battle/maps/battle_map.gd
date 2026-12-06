@@ -159,6 +159,8 @@ var _origin := Vector2.ZERO
 var _cells: Dictionary = {}
 ## 雾层（只有 `setting.is_fog` 时存在）
 var _fog_overlay: ColorRect = null
+## 冰道（冰车铺出来的那条；只有冰车走过的行才有内容，节点本身常驻）
+var _ice_trail: IceTrail = null
 
 ## 失败过场门内景两层（`Terrain` 之后 / `Lawn` 之后各一层；平时为 null）
 var _door_bottom: Control = null
@@ -251,6 +253,7 @@ func activate(scene_setting: BattleSceneSetting) -> bool:
 	_build_cells()
 	_build_pool_water()
 	_build_fog()
+	_build_ice()
 	relayout()
 	_play_intro()
 	activated.emit(setting)
@@ -632,6 +635,39 @@ func get_fog_alpha() -> float:
 func set_fog_alpha(alpha: float) -> void:
 	if _fog_overlay != null:
 		_fog_overlay.color.a = clampf(alpha, 0.0, 1.0)
+#endregion
+
+
+#region 冰道（原版 `Board::mIceMinX` / `DrawIce()`）
+## 建冰道层：挂在 `Terrain` 里、泳池水面之后（冰只落在陆地行，不会盖到水面上）
+##
+## 冰车走过才往里写内容，空场时它只是一张透明画布；重开 / 换关时先拆旧的。
+func _build_ice() -> void:
+	if terrain == null:
+		return
+	_remove_child_named(terrain, "IceTrail")
+	_ice_trail = null
+	var trail := IceTrail.new()
+	trail.name = &"IceTrail"
+	terrain.add_child(trail)
+	trail.setup(self)
+	_ice_trail = trail
+
+
+## 冰车在这一行铺冰：最左端推到 `min_x`，计时器顶回 30 秒（原版 `UpdateZamboni()`）
+func lay_ice(row: int, min_x: float) -> void:
+	if _ice_trail != null:
+		_ice_trail.lay(row, min_x)
+
+
+## 这一行最左端有冰的 x（800 = 没冰）；雪橇车用它判「还在不在冰道上」
+func get_ice_min_x(row: int) -> float:
+	return _ice_trail.get_min_x(row) if _ice_trail != null else IceTrail.NO_ICE_X
+
+
+## 某个 x 在不在冰上
+func has_ice_at(row: int, x: float) -> bool:
+	return _ice_trail.has_ice(row, x) if _ice_trail != null else false
 #endregion
 
 

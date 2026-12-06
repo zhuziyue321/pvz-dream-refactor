@@ -1,8 +1,12 @@
 extends BattleLevel
-## 冒险 3-7：后院·泳池，30 波。
+## 冒险 3-7：后院·泳池，30 波。冰车 + 雪橇车 + 潜水僵尸混编。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+##
+## 出怪表照原版 `gZombieAllowedLevels` 第 27 关：铁桶 / 潜水回归，冰车与雪橇车继续承压；
+## 铁桶与潜水都能进泳池，冰车只走陆地行（`ZombieWaves.can_enter_pool` 不含它）。
+## 机制细节与已知差异见 `docs/模块/关卡3-6~3-9.md`。
 
 func _init() -> void:
 	adventure_level = 27

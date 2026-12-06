@@ -116,6 +116,10 @@ func _process(delta: float) -> void:
 		return
 	if not ZombieWaves.can_enter_pool(_zombie.id):
 		return
+	## 海豚骑士的进出水归 `ZombieDolphinComponent`（700~720 跳水 / 左沿出水），
+	## 不能同时走普通系的 680 线，否则两套判定抢同一只
+	if _zombie.definition != null and _zombie.definition.is_dolphin_rider():
+		return
 	## 原版 `CheckForPool()`：气球这类飞行的即便在水道行也不进水
 	if _zombie.is_flying():
 		return

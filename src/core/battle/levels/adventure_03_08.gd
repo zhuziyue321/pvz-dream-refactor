@@ -1,8 +1,12 @@
 extends BattleLevel
-## 冒险 3-8：后院·泳池，20 波。
+## 冒险 3-8：后院·泳池，20 波。海豚骑士（`pvz:dolphin_rider`）首登场。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+##
+## 出怪表照原版 `gZombieAllowedLevels` 第 28 关：路障 + 海豚骑士。
+## 海豚骑士只从水道行出（`ZombieWaves.POOL_ONLY_IDS`）：带海豚走进水里、骑过去，
+## 遇到第一株植物就跃过去，落水后按普通水里走继续啃。见 `docs/模块/关卡3-6~3-9.md`。
 
 func _init() -> void:
 	adventure_level = 28

@@ -1,8 +1,13 @@
 extends BattleLevel
-## 冒险 3-6：后院·泳池，20 波。
+## 冒险 3-6：后院·泳池，20 波。冰车（`pvz:zomboni`）与雪橇车（`pvz:bobsled`）首登场。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+##
+## 冰车开过的地方会留下冰道（`BattleMap.lay_ice()`），雪橇车只能沿着冰道滑：
+## 离开冰道每 tick 掉 6 点（600/秒），没冰就散架。两者 `first_wave` 都是 10，
+## 所以本关的雪橇车天然跟在冰车后面出厂。机制细节与已知差异见
+## `docs/模块/关卡3-6~3-9.md`。
 
 func _init() -> void:
 	adventure_level = 26
