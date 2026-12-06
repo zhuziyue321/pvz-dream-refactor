@@ -11,8 +11,9 @@ extends DropItem
 ##      `IMAGE_AWARDPICKUPGLOW` 柔光呼吸 + `IMAGE_DOWNARROW` 下箭头上下浮动）；
 ##      **不会自己消失**（原版奖励不在消失计时里）；
 ##   3. **点击**：立刻 `picked` 交给宿主（入账 / 散钱 / 开始淡出），自己按原版
-##      `Coin::UpdateCollected()` 飞向棋盘 `(400, 200)`、`mDisappearCounter` 0→400 tick
-##      把缩放从 1.01 拉到 2.0，然后退场。飞行期间棋盘在背后淡出，颁奖屏盖上来。
+##      `Coin::UpdateCollected()` 飞向棋盘 `(400, 200)`：位置 350 tick、缩放 400 tick 到 2 倍，
+##      到了就**停在中心**——原版这一段没有 `Die()`，奖励要等 600 tick 的白场把他连棋盘一起
+##      盖掉；所以本类也**不自己 `queue_free()`**，跟着场景一起被释放。
 ##
 ## 坐标口径：本节点挂在 `UILayer`（屏幕坐标），原点 = 战利品中心；
 ## 物理仍按原版板坐标算（宿主传 [member board_rect] = 800x600 在屏幕上的矩形）。
@@ -41,8 +42,10 @@ const GROUND_MAX := 521.0
 ## 闪光半周期（`GetFlashingColor(mCoinAge, 75)`：0.75 秒一个来回）
 const FLASH_HALF_SECONDS := 0.75
 const FLASH_MIN := 55.0 / 255.0
-## 点开后飞向棋盘中心：4 秒，缩放 1.01→2.0（原版 `mDisappearCounter` 0→400 tick）
-const FLY_SECONDS := 4.0
+## 点开后飞向棋盘中心：位置 350 tick（3.5 s）走 `CURVE_EASE_OUT`，
+## 缩放 400 tick（4 s）走 `CURVE_EASE_IN_OUT`，1.01→2.0（原版 `mDisappearCounter` 0→350 / 0→400）
+const FLY_MOVE_SECONDS := 3.5
+const FLY_SCALE_SECONDS := 4.0
 const FLY_SCALE_START := 1.01
 const FLY_SCALE_END := 2.0
 ## 点击框的最小边长与图标外的留白（原版 `MouseHitTest()` 用 `mWidth/mHeight` + `aExtraClickSize`）
@@ -91,6 +94,9 @@ var _arrow: Sprite2D = null
 var _arrow_base_y := 0.0
 ## 飞向哪儿（屏幕坐标，通常是棋盘中心）
 var _fly_target := Vector2.ZERO
+## 飞行起点 / 终点（原版 `mCollectX/mCollectY` → `aDestX/aDestY`）
+var _fly_from := Vector2.ZERO
+var _fly_to := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -278,7 +284,7 @@ func is_clicked() -> bool:
 	return _clicked
 
 
-## 飞行是否已经播完（节点这时已经被释放或正要释放）
+## 飞行是否已经播完（播完就停在棋盘中心，节点还活着，等白场 / 场景切换收走）
 func is_finished() -> bool:
 	return _state == State.DONE
 #endregion
@@ -306,25 +312,43 @@ func _collect() -> void:
 	_start_fly()
 
 
-## 原版 `UpdateCollected()` 的奖励分支：0→400 tick 里从原地飞到 (400,200) 并放大到 2 倍
+## 原版 `UpdateCollected()` 的奖励分支：位置 0→350 tick 飞到 `(400, 200)`、缩放 0→400 tick 到 2 倍
+##
+## 两条轨道在原版是分开的（位置 350 tick、缩放 400 tick），所以这里也拆成两个 tween；
+## 曲线照 `TodAnimateCurveFloat` 的 `CURVE_EASE_OUT`（`2t - t²`）与
+## `CURVE_EASE_IN_OUT`（`TodCurveS(TodCurveS(t))`，两次 smoothstep），见 [method _apply_fly_move]。
 func _start_fly() -> void:
 	var half := _size()
-	var destination := _fly_target - half * 0.5
-	var seconds := FLY_SECONDS
+	_fly_from = position
+	_fly_to = _fly_target - half * 0.5
 	scale = Vector2.ONE * FLY_SCALE_START
-	var fly := create_tween().set_parallel()
-	fly.tween_property(self, "position", destination, seconds) \
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	fly.tween_property(self, "scale", Vector2.ONE * FLY_SCALE_END, seconds) \
-		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	fly.finished.connect(_on_fly_finished)
+	var move := create_tween()
+	move.tween_method(_apply_fly_move, 0.0, 1.0, FLY_MOVE_SECONDS)
+	var grow := create_tween()
+	grow.tween_method(_apply_fly_scale, 0.0, 1.0, FLY_SCALE_SECONDS)
+	grow.finished.connect(_on_fly_finished)
 	set_process(false)
 
 
-## 飞到棋盘中央：这一件到此为止（颁奖屏马上盖上来）
+## 位置轨道：原版 `TodAnimateCurveFloat(0, 350, ..., CURVE_EASE_OUT)`，`TodCurveInvQuad` = `2t - t²`
+func _apply_fly_move(t: float) -> void:
+	position = _fly_from.lerp(_fly_to, 2.0 * t - t * t)
+
+
+## 缩放轨道：原版 `TodAnimateCurveFloat(0, 400, ..., CURVE_EASE_IN_OUT)`，
+## `TodCurveS(t) = t²(3-2t)`，套两次再插值
+func _apply_fly_scale(t: float) -> void:
+	var eased := t * t * (3.0 - 2.0 * t)
+	eased = eased * eased * (3.0 - 2.0 * eased)
+	scale = Vector2.ONE * lerpf(FLY_SCALE_START, FLY_SCALE_END, eased)
+
+
+## 飞到棋盘中央：停在中心不再动（原版 `UpdateCollected()` 到 400 tick 就没有后续）
+##
+## **不要在这里 `queue_free()`**：原版奖励收进中心后一直画着，等 `FadeOutLevel()` 的白场
+## 把他连棋盘一起盖住；提前删掉会让玩家看到「卡面凭空消失、光团还在」。
 func _on_fly_finished() -> void:
 	_state = State.DONE
-	queue_free()
 #endregion
 
 
