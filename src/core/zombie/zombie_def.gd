@@ -30,6 +30,18 @@ const ROLE_JUMP := &"jump"
 const DEFAULT_WALK_SPEED_MIN := 0.23
 const DEFAULT_WALK_SPEED_MAX := 0.37
 
+## 原版 `Zombie::CanLoseBodyParts()` 排除的僵尸：这些类型 `mHasHead` 恒 true，不会掉头掉手
+## （冰车 / 蹦极 / 投石车 / 巨人 / 红眼 / 雪橇队；飞行与僵王由 flags 判）。
+## 其中冰车 / 投石车另有本体 < 200 的残血流失，见 `get_drain_health_threshold()`。
+const NO_BODY_PARTS_IDS: Array[StringName] = [
+	&"pvz:zomboni",
+	&"pvz:bungee",
+	&"pvz:catapult",
+	&"pvz:gargantuar",
+	&"pvz:redeye_gargantuar",
+	&"pvz:bobsled",
+]
+
 ## 角色 → 依次尝试的动作后缀
 ##
 ## 特殊种没有通用动作名：舞王 / 蹦极 / 僵王 / 冰车没有 `walk`（`moonwalk` / `bungi_drop` /
@@ -76,6 +88,11 @@ var walk_speed_max: float = DEFAULT_WALK_SPEED_MAX
 ## 定速类型（旗帜 0.45 / 撑杆跳 0.66~0.68 / 橄榄球 …）原版不进那个分支、仍是 12；
 ## 撑杆跳在 `ZombieInitialize()` 里单独改成 6，所以这里按类型覆盖。
 var ticks_per_frame: int = 0
+## 倒地动画帧率（原版 `Zombie::PlayDeathAnim()` 的 `aDeathAnimRate`）
+##
+## 0 = 原版默认分支 `RandRangeFloat(24.0, 30.0)`（每次死亡现抽）；
+## 橄榄球 / 蹦极 24、巨人 14、矿工 18、雪人 14、僵王 18 … 这些定速类型显式写。
+var death_rate: float = 0.0
 ## 头盔血量上限（原版 `mHelmHealth`；0 = 没有头盔：路障 370 / 铁桶 1100）
 var helmet_health: int = 0
 ## 头盔种类（`cone` / `bucket`）：决定藏哪个部件、掉落粒子和破损贴图
@@ -117,6 +134,7 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 	def.walk_speed_min = maxf(def.walk_speed_min, 0.01)
 	def.walk_speed_max = maxf(def.walk_speed_max, def.walk_speed_min)
 	def.ticks_per_frame = maxi(int(data.get("ticks_per_frame", 0)), 0)
+	def.death_rate = maxf(float(data.get("death_rate", 0.0)), 0.0)
 	def.helmet_health = maxi(int(data.get("helmet_health", 0)), 0)
 	def.helmet_kind = StringName(data.get("helmet", ""))
 	def.shield_health = maxi(int(data.get("shield_health", 0)), 0)
@@ -187,6 +205,40 @@ func is_flying() -> bool:
 
 func is_pole_vaulter() -> bool:
 	return bool(flags.get(&"is_pole_vaulter", false))
+
+
+## 原版 `Zombie::CanLoseBodyParts()`：会不会掉胳膊 / 掉头
+##
+## 排除冰车 / 蹦极 / 投石车 / 巨人 / 红眼巨人 / 僵王 / 飞行 / 带雪橇的雪橇队；
+## 这些类型 `mHasHead` 恒 true，不会掉头（冰车 / 投石车的 <200 流失另算）。
+func can_lose_body_parts() -> bool:
+	return not is_boss() and not is_flying() and not NO_BODY_PARTS_IDS.has(id)
+
+
+## 原版 `Zombie::Update()` 的 `isDying` 附加线：冰车 / 投石车本体 < 200 也开始残血流失
+##
+## 这两种不能掉头（`mHasHead` 恒 true），但原版单独补了 `mBodyHealth < 200` 的 dying 分支；
+## 返回 0 表示只看掉头。
+func get_drain_health_threshold() -> int:
+	if id == &"pvz:zomboni" or id == &"pvz:catapult":
+		return 200
+	return 0
+
+
+## 原版 `Zombie::CheckForBoardEdge()` 的 `aEdgeX`（进屋 / 无头撞线的判定线）
+##
+## 普通 -100；巨人 / 红眼 / 撑杆跳 -150；投石车 / 橄榄球 / 冰车 -175；
+## 舞王 / 伴舞 / 潜水 -130。无头僵尸的 1800 撞线是这条 + 70。
+func get_board_edge() -> float:
+	match id:
+		&"pvz:gargantuar", &"pvz:redeye_gargantuar", &"pvz:pole_vaulter":
+			return -150.0
+		&"pvz:catapult", &"pvz:football", &"pvz:zomboni":
+			return -175.0
+		&"pvz:backup_dancer", &"pvz:dancer", &"pvz:snorkel":
+			return -130.0
+		_:
+			return -100.0
 
 
 ## 旗帜僵尸：要往 `Zombie_flaghand` 上挂旗杆（原版 `AttachReanim`）

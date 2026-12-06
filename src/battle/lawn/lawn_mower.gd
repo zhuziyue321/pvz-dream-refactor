@@ -321,6 +321,10 @@ func _mow_in_lane() -> void:
 			continue
 		if zombie.lane != lane or zombie.is_mowed():
 			continue
+		## 原版 `LawnMower::Update()`：待命中的车只被「有头」僵尸主动触发；
+		## 掉头（临界以下）的僵尸走到车头也不发车。已经冲起来的车照碾。
+		if state == State.READY and not zombie.has_head():
+			continue
 		if not _hits(zombie, attack):
 			continue
 		mow_zombie(zombie)

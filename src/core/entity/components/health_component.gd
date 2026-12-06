@@ -5,15 +5,16 @@ extends Node
 ## 为什么单独一个节点而不是宿主上的两个 `var`：植物与僵尸都要「上限 / 当前 / 扣血 / 死亡」，
 ## 把这几件事收进一个组件，将来加护盾、减伤、分段外观（坚果三段）都改这一处，宿主不用动。
 ##
-## 死亡信号只发一次：血量到 0 后 `take_damage()` / `kill()` 再调用都不再发（宿主 `die()` 也有一次守卫）。
+## 边界：本组件只做**纯血量结算**（`apply_damage()` / `heal()` / `kill()`）。
+## 伤害的修饰（模组事件 `entity.damage`、宿主 `Entity._modify_damage()`）与 `entity.damaged`
+## 都在 `Entity.take_damage()` 那一条管线里，见 `docs/模块/伤害.md` §2 —— 别在这里再发一遍。
+##
+## 死亡信号只发一次：血量到 0 后 `apply_damage()` / `kill()` 再调用都不再发（宿主 `die()` 也有一次守卫）。
 
 ## 血量变化（扣血 / 回血 / 处决都会发；参数是**变化后**的当前值与上限）
 signal health_changed(current: int, maximum: int)
 ## 血量归零（只在第一次归零时发）
 signal died()
-
-## 伤害前事件里「实际打出去多少」的键（模组改这个数就是减伤 / 增伤）
-const DAMAGE_AMOUNT_KEY := &"amount"
 
 ## 血量上限（至少 1：0 上限的实体没有意义，装配时就夹住）
 var maximum: int = 1
@@ -32,34 +33,13 @@ func is_alive() -> bool:
 	return current > 0
 
 
-## 扣血，返回扣完剩余；`amount <= 0` 或已死不做事（伤害值不走负数加血）
+## 扣血（纯结算），返回扣完剩余；`amount <= 0` 或已死不做事
 ##
-## 扣血前发 `entity.damage`（**可取消、可改伤害**），扣血后发 `entity.damaged`；
-## 处决（`kill()`）不经过这里 —— 伤害事件不该拦住「铲子 / 清场」这类非战斗死亡。
-func take_damage(amount: int) -> int:
+## 修饰与事件都不在这里：调用方只该从 `Entity.take_damage()` 进来，本函数只负责改数字。
+func apply_damage(amount: int) -> int:
 	if amount <= 0 or current <= 0:
 		return current
-	var host := get_parent()
-	var payload := CoreEvents.emit(CoreEvents.ENTITY_DAMAGE, {
-		"entity": host,
-		DAMAGE_AMOUNT_KEY: amount,
-		"cancelled": false,
-	})
-	if bool(payload.get(ModEventBus.CANCEL_KEY, false)):
-		return current
-	var applied := int(payload.get(DAMAGE_AMOUNT_KEY, amount))
-	if applied <= 0:
-		return current
-	var before := current
-	var left := _apply_delta(-applied)
-	CoreEvents.emit(CoreEvents.ENTITY_DAMAGED, {
-		"entity": host,
-		"amount": before - left,
-		"requested": amount,
-		"health": left,
-		"maximum": maximum,
-	})
-	return left
+	return _apply_delta(-amount)
 
 
 ## 回血，返回回完剩余；已死不复活（要复活就重建实体，别把死掉的节点拉回来）

@@ -15,8 +15,7 @@ extends Node
 
 ## 草坪格子宽（原版 `mX - plantX - 80` 里的 80）
 const CELL_WIDTH := 80.0
-## 同行植物判定：与 `ZombieEatComponent` 同一个矩形重叠口径
-const PLANT_RECT_SIZE := Vector2(80.0, 80.0)
+## 同行植物判定：与 `ZombieEatComponent` 同一个矩形重叠口径（植物占格问 `Plant.get_collision_rect()`）
 const MIN_OVERLAP := 20.0
 ## 音效（原版 `UpdateZombiePolevaulter()` 的定时事件）
 const GRASSSTEP_FOLEY := "res://pak/sounds/grassstep.ogg"
@@ -108,7 +107,7 @@ func _find_target() -> Plant:
 		var plant := child as Plant
 		if plant == null or not plant.is_alive() or plant.lane != _zombie.lane:
 			continue
-		if _rect_overlap(rect, Rect2(plant.position, PLANT_RECT_SIZE)) >= MIN_OVERLAP:
+		if _rect_overlap(rect, plant.get_collision_rect()) >= MIN_OVERLAP:
 			return plant
 	return null
 

@@ -22,8 +22,12 @@ const SECONDS_PER_TICK := 0.01
 const GROUND_RATE_CONSTANT := 47.0
 ## 原版 `Zombie::UpdateZombie()` 每逻辑帧把 y 往目标靠，最多 ±1px
 const MAX_Y_STEP_PER_TICK := 1.0
-## 原版 `GameConstants.h` 的 `BOARD_EDGE`：普通僵尸 `mX <= -100` 且有头 → 进屋
+## 原版 `GameConstants.h` 的 `BOARD_EDGE`：默认进屋线；特殊类型由 `ZombieDef.get_board_edge()` 覆盖
 const BOARD_EDGE := -100.0
+## 原版 `Zombie::CheckForBoardEdge()`：无头僵尸 `mX <= aEdgeX + 70` 时吃一发 1800
+## （flags 9：不经护盾 / 不闪白），不会触发 `ZombiesWon()`
+const HEADLESS_EDGE_MARGIN := 70.0
+const HEADLESS_EDGE_DAMAGE := 1800
 
 ## 本只僵尸的速度（px/tick，出场时抽定；只用来定动画帧率）
 var speed := 0.0
@@ -85,7 +89,20 @@ func _process(delta: float) -> void:
 		return
 	_zombie.position.x += _take_step(delta) * _forward_sign()
 	_follow_row_y(delta)
-	if _zombie.position.x <= BOARD_EDGE:
+	## 原版 `CheckForBoardEdge()` 的 `aEdgeX` 按类型取（普通 -100 / 撑杆 -150 / 冰车 -175 …）
+	var edge := BOARD_EDGE
+	if _zombie.definition != null:
+		edge = _zombie.definition.get_board_edge()
+	## 无头僵尸不吃「进屋判负」，到 edge+70 直接吃 1800
+	if _zombie.position.x <= edge + HEADLESS_EDGE_MARGIN and not _zombie.has_head():
+		_zombie.take_body_damage(HEADLESS_EDGE_DAMAGE)
+		if not _zombie.is_alive():
+			passive = true
+			return
+	if _zombie.position.x <= edge:
+		## 无头僵尸继续往左（上面每帧补 1800，正常一发就死），不会触发 `ZombiesWon()`
+		if not _zombie.has_head():
+			return
 		passive = true
 		_zombie.on_reached_house()
 

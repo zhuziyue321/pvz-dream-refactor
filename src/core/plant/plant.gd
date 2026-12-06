@@ -14,6 +14,12 @@ extends Entity
 ## 朝向：植物原画朝右（`_native_facing() = 1`），被魅惑朝左由 `set_facing(-1)` 镜像，
 ## 本类不收口「魅惑」这件事本身。
 
+## 占格碰撞框尺寸（原版 `Plant::PlantInitialize()` 的 `mWidth/mHeight = 80x80`）
+##
+## 吃植物（`ZombieEatComponent`）/ 撑杆跳（`ZombieVaultComponent`）/ 调试框都以它为准，
+## 组件别再各存一份 `PLANT_RECT_SIZE`。
+const COLLISION_SIZE := Vector2(80.0, 80.0)
+
 ## 本株在注册表里的定义（`setup()` 成功后才有）
 var definition: PlantDef = null
 ## 行为组件（射击 / 产阳光 / 爆炸 / 吞食；没有行为的植物为 null）
@@ -130,10 +136,23 @@ func play_sleep() -> bool:
 ## 眨眼（一次性，播完回待机）
 func play_blink() -> bool:
 	return play_state(PlantDef.ROLE_BLINK, false, true)
+
+
+## 白闪（0 = 原样，1 = 最亮）：原版 `mEatenFlashCountdown` 折算的 additive 提亮
+##
+## 产阳光植物「冒阳光前憋亮」就靠它（见 `PlantSunComponent`）；以后被啃的闪红 / 高亮也走这个口。
+func set_flash(amount: float) -> void:
+	if animator != null:
+		animator.set_flash(amount)
 #endregion
 
 
 #region 数据转发
+## 碰撞矩形（原版 `mWidth x mHeight` 铺在种植锚点上的 80x80；坐标 = 草坪层坐标）
+func get_collision_rect() -> Rect2:
+	return Rect2(position, COLLISION_SIZE)
+
+
 ## 种子包阳光消耗（原版 `mSeedCost`）
 func get_sun_cost() -> int:
 	return definition.sun_cost if definition != null else 0

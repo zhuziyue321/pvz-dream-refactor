@@ -231,7 +231,7 @@ const FIRE_SPEED := 2.0
 const FIRE_SCALE := Vector2(0.7, 0.4)
 const FIRE_FALLBACK_SECONDS := 1.0
 
-## 一次命中：撞击音 + 粒子 / 火焰（僵尸闪白由 `Zombie.take_damage()` 那一路负责）
+## 一次命中：撞击音 + 粒子 / 火焰（僵尸闪白由 `Zombie._on_damaged()` 那一路负责）
 static func play(zombie: Zombie, bullet: Bullet) -> void:
 	if zombie == null or not is_instance_valid(zombie) or bullet == null \
 			or not is_instance_valid(bullet) or bullet.definition == null:

@@ -8,6 +8,8 @@ extends Node2D
 ##   · 朝向：`facing`（1 右 / -1 左）→ 镜像动画（原画朝向由子类的 `_native_facing()` 声明）；
 ##   · 动画：持有 `animator`（具体播放器由子类给），`play_role()` / `play_animation()` 转发；
 ##   · 血量：状态本体在 `HealthComponent` 子节点，本类只转发（红线 6）；
+##   · 伤害：唯一入口 `take_damage()`，管线 = 事件总线（模组）→ `_modify_damage()`（宿主继承）
+##     → 扣血 → 事件总线 `entity.damaged` → `_on_damaged()`；整次伤害装在一个字典里（键见 `DamageKeys`）；
 ##   · 生命周期：`died` / `removed` 两个信号，`die()` → 一次性的 `_on_died()` 收场。
 ##
 ## 不做什么：行走 / 啃食 / 开火 / 产阳光 / 爆炸 / 睡眠判定一律不在这里 ——
@@ -231,12 +233,14 @@ func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 ## 按动画状态播放（子类在 `_setup_animation_states()` 里登记状态）
 ##
 ## [param force] 越过终态锁；[param restart] 同状态也重播；[param speed] >= 0 覆盖登记倍率
+## [param blend_seconds] > 0 时从当前姿势混过去（原版换动作的 `theBlendTime`）
 func play_state(state: StringName, force: bool = false, restart: bool = false,
-		speed: float = AnimationStateMachine.NO_SPEED) -> bool:
+		speed: float = AnimationStateMachine.NO_SPEED,
+		blend_seconds: float = 0.0) -> bool:
 	if anim_state == null:
 		Log.warn("%s：还没有动画状态机，状态 %s 被忽略" % [_log_tag(), String(state)])
 		return false
-	return anim_state.play(state, force, restart, speed)
+	return anim_state.play(state, force, restart, speed, blend_seconds)
 
 
 func stop_animation() -> void:
@@ -258,6 +262,16 @@ func get_current_state() -> StringName:
 
 
 #region 血量
+## 伤害标记：位号照原版 `DamageFlags`（`ConstEnums.h`），未接的位先空着
+##
+## 伤害类型不在这个枚举里：`pvz:type` 是 `pvz:` 命名空间的 id，注册表见 `DamageKeys.TYPES`。
+enum DamageFlag {
+	BYPASSES_SHIELD = 1 << 0,        ## 原版 `DAMAGE_BYPASSES_SHIELD`：跳过护盾 / 头盔，直接打本体
+	HITS_SHIELD_AND_BODY = 1 << 1,   ## 原版 `DAMAGE_HITS_SHIELD_AND_BODY`：护盾与本体各吃满额
+	NO_FLASH = 1 << 3,               ## 原版 `DAMAGE_DOESNT_CAUSE_FLASH`：不触发受击闪白
+}
+
+
 func is_alive() -> bool:
 	return health != null and health.is_alive() and not _death_started
 
@@ -270,12 +284,59 @@ func get_max_health() -> int:
 	return health.maximum if health != null else 0
 
 
-## 扣血并转发；返回剩余血量。死亡由血量组件的 `died` 信号接管（走 `die()`）
-func take_damage(amount: int) -> int:
+## 扣血（唯一入口）：所有伤害都从这里过，管线的唯一实现（见 `模块/伤害.md` §2）
+##
+## [param damage] 就是那本伤害字典（`DamageKeys.create()` 或模组自建；核心键会自动补齐），
+## 也是 `entity.damage` / `entity.damaged` 的 payload —— 没有第二份上下文对象。
+## ① 模组：`entity.damage`（可取消 / 改 `pvz:amount`、`pvz:flags`、`pvz:type` 与效果键如 `pvz:chill`，
+##    也可以往里面加自己命名空间的键）
+## ② 宿主：`_modify_damage(damage)`（继承钩子：护盾 / 无敌 / 减伤，返回真正打到血量的量）
+## ③ 扣血：`HealthComponent.apply_damage()`（纯血量，不再发事件）
+## ④ `entity.damaged`（同一本字典，已写入 `pvz:absorbed` / `pvz:applied` / `pvz:health` /
+##    `pvz:maximum`）+ `_on_damaged(damage)`（受击反应 / 附加效果）
+##
+## 返回剩余血量；死亡由血量组件的 `died` 信号接管（走 `die()`）。
+func take_damage(damage: Dictionary) -> int:
 	if health == null:
-		Log.warn("%s：还没有血量组件，扣血 %d 被忽略" % [_log_tag(), amount])
+		Log.warn("%s：还没有血量组件，扣血被忽略" % _log_tag())
 		return 0
-	return health.take_damage(amount)
+	DamageKeys.normalize(damage, self)
+	if DamageKeys.amount(damage) <= 0 or not is_alive():
+		return get_health()
+	## ① 模组：事件总线。payload 就是这本字典，监听可在原地增删改
+	CoreEvents.emit(CoreEvents.ENTITY_DAMAGE, damage)
+	if bool(damage.get(ModEventBus.CANCEL_KEY, false)):
+		return get_health()
+	if DamageKeys.amount(damage) <= 0:
+		return get_health()
+	## ② 宿主：继承钩子。护甲 / 无敌在这里扣，剩下的才落到血量
+	var body_damage := maxi(_modify_damage(damage), 0)
+	damage[DamageKeys.ABSORBED] = maxi(DamageKeys.amount(damage) - body_damage, 0)
+	## ③ 扣血（纯血量，不发事件）
+	var before := health.current
+	var left := health.apply_damage(body_damage) if body_damage > 0 else before
+	damage[DamageKeys.APPLIED] = before - left
+	damage[DamageKeys.HEALTH] = left
+	damage[DamageKeys.MAXIMUM] = health.maximum
+	## ④ 扣血之后：事件 + 宿主反应。死亡流程可能已在 apply 里跑完，两个回调都允许碰到已死实体
+	CoreEvents.emit(CoreEvents.ENTITY_DAMAGED, damage)
+	_on_damaged(damage)
+	return left
+
+
+## 受伤修饰（继承钩子）：模组事件之后、扣血之前，受伤实体自己决定「这一发实际吃多少」
+##
+## 默认原样放行。护甲 / 无敌 / 比例减伤在这里扣，返回真正打到血量的量（<= 0 = 全被吃掉）。
+## **不要覆盖 `take_damage()`**：那会跳过事件总线与结算结果，模组就看不到这一发了。
+func _modify_damage(damage: Dictionary) -> int:
+	return DamageKeys.amount(damage)
+
+
+## 扣血之后的宿主反应（继承钩子）：受击闪白 / 掉部件 / 状态变化 / 认领附加效果
+##
+## 无论打了多少都会调：护甲吃干净时 `pvz:applied == 0`，但仍是「挨了一下」。
+func _on_damaged(damage: Dictionary) -> void:
+	pass
 
 
 func heal(amount: int) -> int:

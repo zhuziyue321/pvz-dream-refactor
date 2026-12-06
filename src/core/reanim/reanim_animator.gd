@@ -26,6 +26,24 @@ const GROUND_TRACK_PATH := NodePath("_ground:position")
 ## 上面那条轨道在场景里的节点名
 const GROUND_NODE_NAME := "_ground"
 
+## 闪白 shader：单遍里做原版「正常画一遍 + additive 再画一遍」的合成
+##
+## 原版把 additive 那一遍的顶点色写成 `Color(grayness, grayness, grayness, 255)`，
+## 混合口径 `SRCALPHA/ONE`（`D3DInterface::SetupDrawMode()`），最终像素是
+## `c + tex.rgb * (grayness / 255) * alpha` —— 加的是**被原图调制的白**，暗部加得少，
+## 于是整体提亮泛白但保留明暗层次。这里在单遍里直接做同样的加法，
+## 不要退化成「加一个常数白」（那会把暗部也顶到纯白，变成白色剪影）。
+const HIT_FLASH_SHADER := """
+shader_type canvas_item;
+uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec4 tex = texture(TEXTURE, UV);
+	COLOR.rgb = min(COLOR.rgb + tex.rgb * hit_flash * COLOR.a, vec3(1.0));
+}
+"""
+## 上面 shader 的 uniform 名
+const FLASH_PARAM := &"hit_flash"
+
 ## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
 var _body: Node2D = null
 ## 场景里全部 `AnimationPlayer`（含 `AnimLib`）
@@ -38,6 +56,11 @@ var _ground_sprite: Sprite2D = null
 var _current_name: StringName = &""
 ## 是否手动推进（遮罩用）
 var _manual_advance := false
+## 换动作时的姿势混合：总时长 / 剩余（秒），对应原版 `Reanimator::PlayReanim` 的 `theBlendTime`
+var _blend_total := 0.0
+var _blend_left := 0.0
+## 混合起点：`Sprite2D` → `{position, rotation, scale, skew, self_modulate}`
+var _blend_pose: Dictionary = {}
 ## 默认隐藏 / 强制显示的节点名前缀
 var _hidden_prefixes: PackedStringArray = PackedStringArray()
 var _shown_prefixes: PackedStringArray = PackedStringArray()
@@ -49,6 +72,25 @@ var _shown_prefixes: PackedStringArray = PackedStringArray()
 var _force_visible: Dictionary = {}
 ## 日志前缀（"PlantAnimator" / "ZombieAnimator"）
 var _log_name := "ReanimAnimator"
+## 白闪强度（0~1，原版 additive 那一遍的亮度）；材质第一次要用时才建
+var _flash := 0.0
+## 整层共用的闪白材质（植物 / 子弹一路够用；僵尸按身体 / 头盔 / 盾分三路，见子类）
+var _flash_layer_material: ShaderMaterial = null
+
+## 循环口径的本地副本缓存：`{源 Animation: {LOOP_LINEAR / LOOP_NONE: Animation}}`
+##
+## 为什么不能直接写 `Animation.loop_mode`：R2GA 生成的动画被**同一场景的所有实例共享**
+## （`AssetRegistry` 缓存 `PackedScene`，`.tres` 也是缓存加载）。卡面 / 落点幽灵走
+## `play_static()`（`loop = false`）时会把共享资源改成不循环 —— 场上正在循环的向日葵
+## 转到末尾就停住（`AnimationPlayer` 到段尾才读这个值）。
+##
+## 这里按「源资源 + 想要的口径」留一份副本：同一口径全场共用一份（每个动作最多两份），
+## 播放前把它换进**本实例独占的库**，共享资源一个字节都不写。进程级缓存，不随场景切换清空。
+static var _loop_variants: Dictionary = {}
+## 副本 → 原始资源：`_loop_variant()` 先把传进来的副本归一回源，避免来回切换时反复复制
+static var _loop_origins: Dictionary = {}
+## 闪白用的 shader：全场编一份就够（同一份源码建多个 `Shader` 会各编一遍）
+static var _flash_shader: Shader = null
 
 
 ## 实例化并挂上动画场景；失败返回 false（已打日志，调用方不必判空后再打）
@@ -77,6 +119,9 @@ func _setup_scene(scene_path: String, label: String, manual_advance: bool = fals
 		Log.error("%s：动画场景里没有 AnimationPlayer（%s）" % [_log_name, scene_path])
 		return false
 	for player: AnimationPlayer in _players:
+		## 换成实例独占的库：条目仍指向共享的 `Animation`（不复制数据），
+		## 只为「改某一条的循环口径」时能只动自己这一份，见 `_apply_loop_variant()`
+		player.libraries = {&"": _make_instance_library(player)}
 		player.animation_finished.connect(_on_player_animation_finished)
 		if _manual_advance:
 			player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
@@ -127,8 +172,10 @@ func clear_visible_union() -> void:
 ## `speed` 是原版 `mAnimRate / FPS` 的比例：1.0 = reanim 原始帧率。
 ## `start_time` 是起始相位（秒，超出长度时按循环取余）：原版预览僵尸
 ## 会把 `mAnimTime` 随机丢到 0~0.99 秒，见 `ZombiePreview`。
+## `blend_seconds` > 0 时把**切换前那一帧的姿势**混到新动画上（原版 `theBlendTime`）：
+## 原版僵尸倒地要混 20 帧，硬切会让手 / 脚 / 头一帧内平移十几像素。
 func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
-		start_time: float = 0.0) -> bool:
+		start_time: float = 0.0, blend_seconds: float = 0.0) -> bool:
 	if anim_name == &"":
 		return false
 	if _players.is_empty():
@@ -137,11 +184,13 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 	for player: AnimationPlayer in _players:
 		if not player.has_animation(anim_name):
 			continue
+		## 混合起点只能取「切换前的画面」，必须在停掉旧动画之前抓
+		_begin_blend(blend_seconds)
 		_stop_all()
 		var animation := player.get_animation(anim_name)
 		if animation != null:
-			## 动画资源是共享缓存：同一动作在所有实例上用同一个 loop 口径
-			animation.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+			## 循环口径按实例换副本，不写共享资源（否则卡面一播静态就把全场待机停住）
+			_apply_loop_variant(player, anim_name, animation, loop)
 		player.play(anim_name, -1.0, speed)
 		_current_name = anim_name
 		if start_time > 0.0 and animation != null and animation.length > 0.0:
@@ -149,6 +198,8 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 		if _manual_advance:
 			player.advance(0.0)
 			_apply_mask()
+			## 混合第一帧停在起点的姿势上，别让首帧先闪一下新动画的第 0 帧
+			_apply_blend(0.0)
 		return true
 	Log.warn("%s：场景里没有动画 %s" % [_log_name, String(anim_name)])
 	return false
@@ -171,12 +222,13 @@ func play_static(anim_name: StringName) -> bool:
 
 
 ## 按角色播放；角色 → 动画名由子类的 `_resolve_role()` 决定
-func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+func play_role(role: StringName, loop: bool = true, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	var anim_name := resolve_role_name(role)
 	if anim_name == &"":
 		Log.warn("%s：没有角色 %s 对应的动画" % [_log_name, String(role)])
 		return false
-	return play(anim_name, loop, speed)
+	return play(anim_name, loop, speed, 0.0, blend_seconds)
 
 
 ## 角色 → 完整动画名（只查不播）：状态机要拿完整名凑可见并集 / 判「有没有这段」
@@ -295,6 +347,29 @@ func set_facing_left(face_left: bool) -> void:
 		_body.scale.x = -1.0 if face_left else 1.0
 
 
+## 整只淡出（原版 `Zombie::DrawReanim()` 把 `mZombieFade` 折算成整层 alpha）：
+## 乘在场景根上，压不到动画每帧写的 `self_modulate` 轨道，两者相乘正好
+func set_body_alpha(alpha: float) -> void:
+	if _body != null:
+		_body.modulate.a = clampf(alpha, 0.0, 1.0)
+
+
+## 白闪强度（0 = 原样，1 = 最亮）：原版 `mExtraAdditiveColor` 的 additive 提亮
+##
+## 材质第一次要闪的时候才建（不闪的实例一个 shader 都不占），建好后整层共用一份。
+## 强度是乘在**原图颜色**上的加法，不是加常数白 —— 口径见 `HIT_FLASH_SHADER`。
+func set_flash(amount: float) -> void:
+	_flash = clampf(amount, 0.0, 1.0)
+	if _flash_layer_material == null:
+		if _sprites.is_empty():
+			return
+		_flash_layer_material = ShaderMaterial.new()
+		_flash_layer_material.shader = _make_flash_shader()
+		for sprite: Sprite2D in _sprites:
+			sprite.material = _flash_layer_material
+	_flash_layer_material.set_shader_parameter(FLASH_PARAM, _flash)
+
+
 #region 子类扩展
 ## 角色 → 完整动画名；子类覆盖
 func _resolve_role(_role: StringName) -> StringName:
@@ -316,6 +391,126 @@ func _process(delta: float) -> void:
 			player.advance(delta)
 	_apply_mask()
 	_after_advance()
+	## 混合放在最后：先让动画 / 遮罩 / 覆盖都写完，再把姿势往起点拉回去
+	_apply_blend(delta)
+
+
+## 把某条动画换成「想要循环口径」的那一份（只动本实例的库）
+##
+## 源本来就是这口径（且全场没人写过它）时直接共用源，不再复制：
+## 常见情形是「战斗里循环 + 卡面定格」两派，每个动作最多留两份。
+func _apply_loop_variant(player: AnimationPlayer, anim_name: StringName,
+		source: Animation, loop: bool) -> void:
+	var library := player.get_animation_library(&"")
+	if library == null:
+		return
+	var wanted := _loop_variant(source, loop)
+	if library.get_animation(anim_name) != wanted:
+		library.add_animation(anim_name, wanted)
+
+
+## 取某个循环口径的动画（见 `_loop_variants` 的说明）
+##
+## 传进来的可能是上一次换进去的副本，先归一回**场景里那份原始资源**再查缓存 ——
+## 否则「循环 → 不循环 → 循环」来回切会一次复制一份，越攒越多。
+func _loop_variant(source: Animation, loop: bool) -> Animation:
+	if _loop_origins.has(source):
+		source = _loop_origins[source] as Animation
+	var mode := Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+	var by_mode: Dictionary = _loop_variants.get(source, {})
+	if by_mode.has(mode):
+		return by_mode[mode] as Animation
+	if source.loop_mode == mode:
+		by_mode[mode] = source
+		_loop_variants[source] = by_mode
+		return source
+	var variant := _copy_animation(source)
+	if variant == null:
+		Log.warn("%s：动画 %s 复制不出副本，循环口径按原始资源走" % [_log_name, source.resource_name])
+		return source
+	variant.loop_mode = mode
+	_loop_origins[variant] = source
+	by_mode[mode] = variant
+	_loop_variants[source] = by_mode
+	return variant
+
+
+## 复制一份「只用来改循环口径」的动画
+##
+## 优先按 `.tres` 路径重新加载一份不进缓存的实例：R2GA 把每个动作都导成了单独的
+## `.tres`，轨道数据由加载器原样读回，不复制轨道本身（内存成本只是一份壳）。
+## 没有路径的动画（R2GA 的 `ALL_ANIMS` 这类内嵌子资源）才退回 `duplicate()`，
+## 拿回来的轨道数对不上就放弃 —— 宁可维持原口径，也不要拿一条空动画把画面播没。
+func _copy_animation(source: Animation) -> Animation:
+	if source.resource_path != "":
+		var loaded := ResourceLoader.load(source.resource_path, "Animation",
+				ResourceLoader.CACHE_MODE_IGNORE)
+		if loaded is Animation:
+			return loaded as Animation
+	var copy := source.duplicate() as Animation
+	if copy == null or copy.get_track_count() != source.get_track_count():
+		return null
+	return copy
+
+
+## 本实例独占的动画库：条目仍指向场景里那份共享 `Animation`，只是库本身归自己
+func _make_instance_library(player: AnimationPlayer) -> AnimationLibrary:
+	var library := AnimationLibrary.new()
+	for anim_name: String in player.get_animation_list():
+		var animation := player.get_animation(anim_name)
+		if animation != null:
+			library.add_animation(StringName(anim_name), animation)
+	return library
+
+
+## 闪白用的 shader：整层共用一份
+func _make_flash_shader() -> Shader:
+	if _flash_shader == null:
+		_flash_shader = Shader.new()
+		_flash_shader.code = HIT_FLASH_SHADER
+	return _flash_shader
+
+
+## 记下混合起点（切动作前调）；`seconds <= 0` / 没有上一段画面时清空
+func _begin_blend(seconds: float) -> void:
+	_blend_pose.clear()
+	_blend_total = 0.0
+	_blend_left = 0.0
+	if seconds <= 0.0 or not _manual_advance or _current_name == &"":
+		return
+	for sprite: Sprite2D in _sprites:
+		_blend_pose[sprite] = {
+			"position": sprite.position,
+			"rotation": sprite.rotation,
+			"scale": sprite.scale,
+			"skew": sprite.skew,
+			"self_modulate": sprite.self_modulate,
+		}
+	_blend_total = seconds
+	_blend_left = seconds
+
+
+## 把当前（新动画写完的）姿势往混合起点插值：权重 0 = 完全是起点，1 = 完全是新动画
+func _apply_blend(delta: float) -> void:
+	if _blend_pose.is_empty() or _blend_total <= 0.0:
+		return
+	if delta > 0.0:
+		_blend_left = maxf(_blend_left - delta, 0.0)
+	var weight := 1.0 - _blend_left / _blend_total
+	for key: Variant in _blend_pose:
+		var sprite := key as Sprite2D
+		if sprite == null or not is_instance_valid(sprite):
+			continue
+		var from: Dictionary = _blend_pose[key]
+		sprite.position = (from["position"] as Vector2).lerp(sprite.position, weight)
+		sprite.rotation = lerpf(float(from["rotation"]), sprite.rotation, weight)
+		sprite.scale = (from["scale"] as Vector2).lerp(sprite.scale, weight)
+		sprite.skew = lerpf(float(from["skew"]), sprite.skew, weight)
+		sprite.self_modulate = (from["self_modulate"] as Color).lerp(
+				sprite.self_modulate, weight)
+	if _blend_left <= 0.0:
+		_blend_pose.clear()
+		_blend_total = 0.0
 
 
 func _collect_nodes(root: Node) -> void:

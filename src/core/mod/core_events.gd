@@ -13,7 +13,8 @@ extends RefCounted
 ##     `card.*` `hand.*` 卡槽与手持 / `user.*` 用户 / `settings.*` `key.*` 设置 /
 ##     `adventure.*` 冒险进度 / `registry.*` 注册表 / `sound.*` 音效；
 ##   · payload 是 `Dictionary`；**可取消事件**（`entity.damage`、`battle.plant_placing`）约定
-##     监听把 `payload["cancelled"]` 置 true，或改写 `payload["amount"]` / `payload["sun_cost"]`；
+##     监听把 `payload[ModEventBus.CANCEL_KEY]` 置 true，或改写 `payload["amount"]` / `payload["sun_cost"]`
+##     （`entity.damage` 的 payload 就是伤害字典，键见 `DamageKeys`，可改输入键、加自己命名空间的键）；
 ##   · `emit()` 返回同一个 payload，调用方读监听留下的结果。
 ##
 ## 事件清单与 payload 字段见 `docs/架构.md` §4。
@@ -91,9 +92,13 @@ const BATTLE_PAUSED := &"battle.paused"
 
 
 #region 实体 / 子弹
-## **可取消、可改伤害**：扣血之前：`{entity, amount, cancelled}`；监听可改 `amount`
+## **可取消、可改伤害**：扣血之前，payload 就是伤害字典（键见 `DamageKeys`）：
+## `pvz:entity` / `pvz:amount` / `pvz:requested` / `pvz:source` / `pvz:flags` / `pvz:type`，
+## 以及摊平的效果键（`pvz:chill` / `pvz:freeze` / `pvz:butter`）。
+## 模组可改输入键、加自己命名空间的键；取消看 `ModEventBus.CANCEL_KEY`（`cancelled`）
 const ENTITY_DAMAGE := &"entity.damage"
-## 扣血之后：`{entity, amount, requested, health, maximum}`
+## 扣血之后：同一本字典，另含 `pvz:absorbed` / `pvz:applied` / `pvz:health` / `pvz:maximum`
+## `pvz:applied` = 真正扣到血量上的量，`pvz:absorbed` = 被护盾 / 无敌吃掉的量
 const ENTITY_DAMAGED := &"entity.damaged"
 ## 回血之后：`{entity, amount, health, maximum}`
 const ENTITY_HEALED := &"entity.healed"
@@ -101,7 +106,7 @@ const ENTITY_HEALED := &"entity.healed"
 const ENTITY_DIED := &"entity.died"
 ## 实体从场上移除：`{entity, cause}`
 const ENTITY_REMOVED := &"entity.removed"
-## 子弹命中：`{bullet, target, damage, source}`
+## 子弹命中：`{bullet, target, damage, source, type, effects}`（`source` = 发射者，`type` / `effects` 跟伤害一致）
 const BULLET_HIT := &"bullet.hit"
 #endregion
 

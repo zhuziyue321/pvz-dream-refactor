@@ -8,7 +8,8 @@ extends Entity
 ##   zombie.set_cell(2)         ## 僵尸只占行（列恒为 -1）
 ##
 ## 行为边界（白天五种已接完）：走路（`ZombieWalkComponent`）/ 啃食（`ZombieEatComponent`）/
-## 动画切换 / 本体血量 + 头盔护盾与掉部件 / 进屋判负 / 倒地演出后消失 归这里；
+## 动画切换 / 本体血量 + 头盔护盾与掉部件 / **掉头后的临界（残血流失，`ZombieCriticalValueComponent`）** /
+## 进屋判负 / 倒地演出后消失 归这里；
 ## 撑杆跳另有 `ZombieVaultComponent`，旗帜另有旗杆挂件。
 ## 冰车 / 巨人 / 蹦极等其它场景的特殊行为还没移植。
 ##
@@ -18,8 +19,20 @@ extends Entity
 ## 走进房子（原版 `Board::ZombiesWon()` 的触发点）：由行走组件到 `BOARD_EDGE` 时发一次
 signal reached_house()
 
-## 倒地动画播完后多久兜底移除（动画信号丢失时不至于留个不动的死僵尸）
-const DIE_FALLBACK_SECONDS := 3.0
+## 原版 `Zombie::PlayDeathAnim()` 的倒地帧率：普通僵尸 `RandRangeFloat(24.0, 30.0)`
+## （数据表 `death_rate` 覆盖定速类型，见 `ZombieDef.death_rate`）
+const DEATH_ANIM_RATE_MIN := 24.0
+const DEATH_ANIM_RATE_MAX := 30.0
+## 原版 `PlayDeathAnim()` 的 `theBlendTime = 20`：换倒地动作前混 20 个动画帧
+##
+## 不混的话，走路循环到一半直接切倒地第 0 帧，手 / 脚 / 头会在一帧内平移十几像素。
+const DEATH_BLEND_FRAMES := 20.0
+## 原版 `Zombie::UpdateDeath()`：倒地动画播完 `mZombieFade = 100`（tick）后 `DieNoLoot()`；按秒存
+const DEATH_FADE_SECONDS := 1.0
+## 原版 `DrawReanim()` 的 `alpha = 255 * mZombieFade / 10`：只有最后 10 tick（0.1 秒）在淡出
+const DEATH_FADE_ALPHA_SECONDS := 0.1
+## 动画信号兜底：倒地时长之外多留这么多秒，免得信号丢了留个不动的尸体
+const DIE_FALLBACK_MARGIN := 0.5
 
 ## 原版 `LawnMoweredZombie.reanim` 的 8 帧（`mAnimRate = 8` → 每帧 0.125 秒）：
 ## 被碾后本体只做变换（翻滚 + 位移 + 缩扁），播完即 `DieWithLoot()`；
@@ -47,14 +60,15 @@ const EAT_ANIM_RATE := 36.0
 ## 原版走路 `mAnimTicksPerFrame`：`mVelX < 0.3` 时 12 tick/帧，否则 15
 const WALK_TICKS_PER_FRAME_SLOW := 12.0
 const WALK_TICKS_PER_FRAME_FAST := 15.0
-## 原版 `Zombie::UpdateDamageStates()` 的两档阈值（按本体血量上限的比例）
-const ARM_LOST_HEALTH_RATIO := 2.0 / 3.0
-const HEAD_LOST_HEALTH_RATIO := 1.0 / 3.0
+## 原版 `Zombie::UpdateDamageStates()` / `GetBodyDamageIndex()` 的两档阈值：
+## 掉胳膊 `< 2/3`、掉头 `< 1/3`，都是整数除法口径（判阈走 `is_body_below()`）
 
 ## 原版 `Zombie::ApplyChill(true)`：`mChilledCounter = 1000` tick = 10 秒
 const CHILL_SECONDS := 10.0
 ## 原版 `Zombie::GetZombieRect()` 的默认框（相对僵尸原点；其余僵尸类型共用这一份）
 const ZOMBIE_RECT := Rect2(36.0, 0.0, 42.0, 115.0)
+## 伤害数字的层级偏移：压在本行僵尸之上、下一行实体之下（行步长 50）
+const DAMAGE_NUMBER_Z_OFFSET := 2
 ## 掉胳膊：原版 `SetupReanimForLostArm()` 按类型分支 —— 只藏**下臂和手**，
 ## 大臂留着并把贴图换成断口（同函数 `SetImageOverride(..., IMAGE_REANIM_ZOMBIE_*_UPPER2)`）。
 ## 表字段：`hidden` 要藏的前缀 / `upper` 留下的大臂 track / `upper_broken` 断口贴图 /
@@ -104,6 +118,34 @@ const VAULT_POLE_TRACKS: Array[StringName] = [
 ## 撑杆跳起跳动画倍率（原版 `ApplyAnimRate(24.0)` → 24 / 12 fps）
 const JUMP_ANIM_SPEED := 2.0
 
+## 烧死的阈值（原版 `Zombie::ApplyBurn()`）：**总血量**（本体 + 头盔 + 护盾 + 飞行）
+## ≥ 1800 的僵尸只吃 1800 点伤害，其余无视剩余血量直接烧死
+const BURN_DAMAGE := 1800
+## 烧死后的炭黑尸体（原版 `Zombie::ApplyBurn()` 的 `REANIM_ZOMBIE_CHARRED*` 分支）
+const CHARRED_SCENE := "res://assets/reanim/zombies/zombie_charred/Zombie_charred.tscn"
+const CHARRED_SCENES := {
+	&"pvz:imp": "res://assets/reanim/zombies/zombie_charred_imp/Zombie_charred_imp.tscn",
+	&"pvz:digger": "res://assets/reanim/zombies/zombie_charred_digger/Zombie_charred_digger.tscn",
+	&"pvz:zamboni": "res://assets/reanim/zombies/zombie_charred_zamboni/Zombie_charred_zamboni.tscn",
+	&"pvz:catapult": "res://assets/reanim/zombies/zombie_charred_catapult/Zombie_charred_catapult.tscn",
+	&"pvz:gargantuar": "res://assets/reanim/zombies/zombie_charred_gargantuar/Zombie_charred_gargantuar.tscn",
+	&"pvz:redeye_gargantuar": "res://assets/reanim/zombies/zombie_charred_gargantuar/Zombie_charred_gargantuar.tscn",
+}
+## 炭黑尸体的基准落点（原版 `mPosX + 22, mPosY - 10`）与按类型的修正
+const CHARRED_OFFSET := Vector2(22.0, -10.0)
+const CHARRED_OFFSETS := {
+	&"pvz:imp": Vector2(-6.0, 0.0),
+	&"pvz:zamboni": Vector2(61.0, -16.0),
+	&"pvz:catapult": Vector2(-36.0, -20.0),
+	&"pvz:gargantuar": Vector2(-15.0, -10.0),
+	&"pvz:redeye_gargantuar": Vector2(-15.0, -10.0),
+}
+## R2GA 场景里「整条 reanim 时间轴」的内联动画名（碎落 / 眨眼都在里面）
+const CHARRED_ANIMATION := &"ALL_ANIMS"
+## 炭黑尸体播完后的停留 / 淡出秒数：原版不主动淡出，这里避免残渣一直堆在草坪上
+const CHARRED_HOLD_SECONDS := 1.2
+const CHARRED_FADE_SECONDS := 0.5
+
 ## 僵尸的当前行为状态（动画与互斥口径；位移 / 啃食由组件推进）
 enum State {
 	WALK,
@@ -137,6 +179,8 @@ var eat: ZombieEatComponent = null
 var vault: ZombieVaultComponent = null
 ## 受击闪白 / 护甲回弹组件（三层计时器，状态只存组件里）
 var hit_flash: ZombieHitFlashComponent = null
+## 临界值组件（本体血量 < 1/3 掉头后的残血流失；阈值 / 进入状态只存组件里）
+var critical: ZombieCriticalValueComponent = null
 
 ## 头盔 / 护盾的血量与上限（原版 `mHelmHealth` / `mShieldHealth`；0 = 已经掉了或本来没有）
 var helmet_health := 0
@@ -156,6 +200,12 @@ var _has_head := true
 var _vaulted := false
 ## 是否已被推车碾到（状态单独存一份，避免同一帧多次 `mow_down()`）
 var _mowed := false
+## 是否已经被烧过（原版 `mZombieBurnt`：同一只只烧一次，活下来的也不再变炭黑）
+var _burned := false
+## 倒地动画播完后的尸体淡出（原版 `mZombieFade`）：剩余 tick 数
+var _death_fade_left := 0.0
+## 淡出是否已经开始（`_dispose()` 只放行一次由 `Entity` 保证，这里只管别重复开）
+var _death_fade_started := false
 var _mow_elapsed := 0.0
 var _mow_start_pos := Vector2.ZERO
 var _mow_start_scale := Vector2.ONE
@@ -212,6 +262,13 @@ func _setup_behavior() -> void:
 	add_child(hit_flash)
 	hit_flash.setup(self)
 
+	## 临界值与掉头同一刻开始：组件只按血量判阈并推进残血流失，
+	## 掉部件的贴图 / 粒子仍归 `_update_damage_states()`
+	critical = ZombieCriticalValueComponent.new()
+	critical.name = "CriticalValueComponent"
+	add_child(critical)
+	critical.setup(self)
+
 
 ## 登记僵尸动画状态：走 / 啃 / 跳 / 倒地（`Entity._setup_entity()` 调，此时播放器已就绪）
 ##
@@ -225,7 +282,8 @@ func _setup_animation_states() -> void:
 	anim_state.register(ANIM_EAT, ZombieDef.ROLE_EAT, true,
 			Callable(self, "_eat_anim_speed"))
 	anim_state.register(ANIM_VAULT, ZombieDef.ROLE_JUMP, false, JUMP_ANIM_SPEED)
-	anim_state.register(ANIM_DIE, ZombieDef.ROLE_DIE, false, 1.0, &"", true)
+	anim_state.register(ANIM_DIE, ZombieDef.ROLE_DIE, false,
+			Callable(self, "_die_anim_speed"), &"", true)
 
 
 ## 状态机要的走路角色（撑杆跳过之前 `run`）
@@ -281,6 +339,9 @@ func _install_flag_pole() -> void:
 func _process(delta: float) -> void:
 	if state == State.MOWERED:
 		_advance_mowed(delta)
+		return
+	if state == State.DIE:
+		_advance_death_fade(delta)
 		return
 	if _chill_left <= 0.0:
 		return
@@ -408,6 +469,18 @@ func _eat_anim_speed() -> float:
 	return EAT_ANIM_RATE * (0.5 if is_chilled() else 1.0) / REANIM_FPS
 
 
+## 倒地动画倍率：原版 `PlayDeathAnim()` 的 `aDeathAnimRate`（默认 24~30 fps）
+func _die_anim_speed() -> float:
+	return get_death_anim_rate() / REANIM_FPS
+
+
+## 这次倒地该用多少 fps：数据表给了按类型，没给就照原版在 24~30 里随机抽
+func get_death_anim_rate() -> float:
+	if definition != null and definition.death_rate > 0.0:
+		return definition.death_rate
+	return randf_range(DEATH_ANIM_RATE_MIN, DEATH_ANIM_RATE_MAX)
+
+
 ## 动画倍率变了（冰冻开始 / 结束）：按当前状态重播一遍，让新倍率生效
 ##
 ## 走 `replay()` 而不是 `play_walk()/play_eat()`：状态名没变，只需要重新解析 Callable 倍率，
@@ -499,6 +572,115 @@ func get_zombie_rect() -> Rect2:
 #endregion
 
 
+#region 燃烧
+## 原版 `Zombie::ApplyBurn()`：樱桃炸弹 / 火爆辣椒 / 火焰豌豆的「烧死」口径
+##
+## 和普通扣血的差别（这是伤害语义，不是数值）：
+##   · 总血量（本体 + 头盔 + 护盾）≥ 1800 → 只吃 1800 点（巨人剩 1200），不换尸体；
+##   · 其余**无视剩余血量直接烧死**，先掉头盔 / 护盾，再以炭黑尸体替换本体。
+## 返回是否「烧死」——少血的死法只可能是 `take_damage()` 打死，不算烧死（成就计数用）。
+## [param source] 伤害来源（放火的植物），会进 `entity.damage` payload。
+func apply_burn(source: Node = null) -> bool:
+	if not is_alive() or _burned:
+		return false
+	var total := get_health() + helmet_health + shield_health
+	## 原版这一支**不置** `mZombieBurnt`：巨人这类活下来的，下一颗樱桃照样再吃 1800
+	if is_boss() or total >= BURN_DAMAGE:
+		## 原版 `TakeDamage(1800, 18U)`：护盾与本体各吃满额；位 4（不留尸体）还没接
+		return take_damage(DamageKeys.create(BURN_DAMAGE, source,
+				Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_BURN)) <= 0
+	_burned = true
+	## 原版先 `DropHelm(0)` / `DropShield(0)`：按「完好」贴图掉，炭黑尸体上不留盔甲
+	if helmet_health > 0:
+		helmet_health = 0
+		_drop_helm(0)
+	if shield_health > 0:
+		shield_health = 0
+		_drop_shield(0)
+	## 烧死顺带清掉冰冻（原版 `RemoveIceTrap()` 一类）
+	_chill_left = 0.0
+	_refresh_anim_speed()
+	## 原版换尸体的同时本体不再画：影子 / 行走 / 啃食 / 受击反馈都停
+	if shadow != null:
+		shadow.visible = false
+	if walk != null:
+		walk.passive = true
+	if eat != null:
+		eat.set_process(false)
+	if vault != null:
+		vault.set_process(false)
+	if hit_flash != null:
+		hit_flash.set_process(false)
+	if animator != null:
+		animator.visible = false
+	_spawn_charred()
+	die()
+	return true
+
+
+## 原版 `AddReanimation(aCharredPosX, aCharredPosY, mRenderOrder, REANIM_ZOMBIE_CHARRED*)`
+##
+## 用 R2GA 场景里内联的 `ALL_ANIMS`（眨眼 + 碎落整条时间轴）：单独导出的
+## `Zombie_charred_crumble.tres` 是坏的（R2GA 把 43 帧压成了 1 帧），别再引它。
+func _spawn_charred() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var scene_path := String(CHARRED_SCENES.get(id, CHARRED_SCENE))
+	var body := AssetRegistry.instantiate(scene_path) as Node2D
+	if body == null:
+		Log.warn("Zombie：炭黑尸体 %s 建不起来，跳过" % scene_path)
+		return
+	body.name = "ZombieCharred"
+	body.position = position + CHARRED_OFFSET + (CHARRED_OFFSETS.get(id, Vector2.ZERO) as Vector2)
+	body.z_index = z_index
+	parent.add_child(body)
+	var player := _find_all_anims_player(body)
+	if player == null:
+		Log.warn("Zombie：炭黑尸体 %s 没有 %s 动画" % [scene_path, String(CHARRED_ANIMATION)])
+		_schedule_charred_fade(body, CHARRED_HOLD_SECONDS)
+		return
+	## 原版 `mAnimRate *= RandRangeFloat(0.9, 1.1)`
+	player.speed_scale = randf_range(0.9, 1.1)
+	player.play(CHARRED_ANIMATION)
+	var length := player.get_animation(CHARRED_ANIMATION).length / player.speed_scale
+	_schedule_charred_fade(body, length + CHARRED_HOLD_SECONDS)
+
+
+## R2GA 场景的整条时间轴挂在 `AnimLib` 上（动画名 `ALL_ANIMS`）
+static func _find_all_anims_player(root: Node) -> AnimationPlayer:
+	var direct := root.get_node_or_null("AnimLib") as AnimationPlayer
+	if direct != null and direct.has_animation(CHARRED_ANIMATION):
+		return direct
+	for node in root.find_children("*", "AnimationPlayer", true, false):
+		var player := node as AnimationPlayer
+		if player != null and player.has_animation(CHARRED_ANIMATION):
+			return player
+	return null
+
+
+## 炭黑尸体播完（停在碎渣末帧）等一会儿再淡出，别留一地节点
+static func _schedule_charred_fade(body: Node2D, delay: float) -> void:
+	var tree := body.get_tree()
+	if tree == null:
+		return
+	tree.create_timer(maxf(delay, 0.0)).timeout.connect(_fade_charred.bind(body))
+
+
+static func _fade_charred(body: Node2D) -> void:
+	if not is_instance_valid(body) or not body.is_inside_tree():
+		return
+	var tween := body.create_tween()
+	tween.set_parallel(true)
+	for node in body.find_children("*", "Sprite2D", true, false):
+		var sprite := node as Sprite2D
+		if sprite != null:
+			tween.tween_property(sprite, "modulate:a", 0.0, CHARRED_FADE_SECONDS)
+	tween.set_parallel(false)
+	tween.tween_callback(body.queue_free)
+#endregion
+
+
 #region 数据转发
 ## 原版 `mZombieValue`（出怪价值）
 func get_value() -> int:
@@ -524,33 +706,68 @@ func is_flying() -> bool:
 
 
 #region 受伤 / 掉部件
-## 扣血后按原版 `Zombie::UpdateDamageStates()` 判掉胳膊 / 掉头
+## 本体血量是否低于临界值（满血的 1/3；状态由 `ZombieCriticalValueComponent` 维护）
+func is_below_critical() -> bool:
+	return critical != null and critical.is_below_critical()
+
+
+## 是否还有头（原版 `mHasHead`）：掉头后 false —— 不触发待命推车、不判进屋负、开始残血流失
+func has_head() -> bool:
+	return _has_head
+
+
+## 本体直伤（原版 `TakeDamage(..., 9)` = `DAMAGE_BYPASSES_SHIELD | DAMAGE_DOESNT_CAUSE_FLASH`）
 ##
-## 阈值按本体血量上限算：< 2/3 掉胳膊、< 1/3 掉头；掉头后僵尸还会继续走
-## （原版要等 `HasLevelAwardDropped()` 才立刻播死亡，这里没接奖励掉落，血量归零才走死亡流程）。
-func take_damage(amount: int) -> int:
-	if amount <= 0:
-		return get_health()
-	## 原版 `Zombie::TakeDamage()` 的扣除顺序：飞行血 → 护盾 → 头盔 → 本体
+## 残血流失 / 无头僵尸撞线走这条：不经护盾 / 头盔、不闪白；打完仍按 `UpdateDamageStates()` 判掉部件。
+func take_body_damage(amount: int, damage_type: StringName = DamageKeys.TYPE_LOSS) -> int:
+	return take_damage(DamageKeys.create(amount, null,
+			Entity.DamageFlag.BYPASSES_SHIELD | Entity.DamageFlag.NO_FLASH, damage_type))
+
+
+## 受伤修饰（继承钩子）：护盾 → 头盔 → 本体，返回真正打到本体血量的量
+##
+## 原版 `Zombie::TakeDamage()` 的扣除顺序；`BYPASSES_SHIELD` 直接打本体，
+## `HITS_SHIELD_AND_BODY` 让护盾与本体各吃满额（铁网门 / 烧死的 18U）。飞行血还没接。
+## 护甲把这一发吃干净（返回 0）时本体血量不动，也不会掉胳膊 / 掉头 —— 那在 `_on_damaged()` 里判。
+func _modify_damage(damage: Dictionary) -> int:
+	var amount := DamageKeys.amount(damage)
+	if DamageKeys.has_flag(damage, Entity.DamageFlag.BYPASSES_SHIELD):
+		return amount
 	var remaining := amount
-	var shield_hit := false
-	var helmet_hit := false
 	if shield_health > 0:
 		var shield_before := shield_health
 		remaining = _take_shield_damage(remaining)
-		shield_hit = shield_health < shield_before
+		if shield_health < shield_before:
+			DamageKeys.add_hit_layer(damage, &"shield")
+		if DamageKeys.has_flag(damage, Entity.DamageFlag.HITS_SHIELD_AND_BODY):
+			remaining = amount
 	if remaining > 0 and helmet_health > 0:
 		var helmet_before := helmet_health
 		remaining = _take_helm_damage(remaining)
-		helmet_hit = helmet_health < helmet_before
-	if remaining <= 0:
-		## 护甲把这一发吃干净了：本体血量不动，也不触发掉胳膊 / 掉头
-		_play_hit_flash(shield_hit, helmet_hit, false)
-		return get_health()
-	var left := super.take_damage(remaining)
-	_play_hit_flash(shield_hit, helmet_hit, true)
-	_update_damage_states()
-	return left
+		if helmet_health < helmet_before:
+			DamageKeys.add_hit_layer(damage, &"helm")
+	return remaining
+
+
+## 扣血后的宿主反应（继承钩子）：按实际吃伤害的层闪白、认领附加效果、本体掉血再判掉部件
+##
+## 顺序照原版：`TakeDamage()` 里先亮受击层，`Projectile::DoImpact()` 之后才 `ApplyChill()`
+## （首次冰冻的 `flash_all()` 要压在我们的受击闪白之后）。
+func _on_damaged(damage: Dictionary) -> void:
+	var applied := int(damage.get(DamageKeys.APPLIED, 0))
+	if not DamageKeys.has_flag(damage, Entity.DamageFlag.NO_FLASH):
+		_play_hit_flash(DamageKeys.has_hit_layer(damage, &"shield"),
+				DamageKeys.has_hit_layer(damage, &"helm"), applied > 0)
+	## 伤害数字：残血流失（每 0.05 秒一发）不弹，避免掉头后刷屏
+	if StringName(damage.get(DamageKeys.TYPE, DamageKeys.TYPE_NORMAL)) != DamageKeys.TYPE_LOSS:
+		_show_damage_number(DamageKeys.amount(damage))
+	if applied > 0:
+		_update_damage_states()
+	## 附加效果：减速骑在伤害上（寒冰豌豆），是字典的顶层键 `pvz:chill`；
+	## 护甲吃干净也照样减速（原版 chill 与扣血分开结算）
+	if damage.has(DamageKeys.CHILL):
+		var seconds := DamageKeys.effect_seconds(damage, DamageKeys.CHILL)
+		apply_chill(seconds if seconds > 0.0 else CHILL_SECONDS)
 
 
 ## 坚果保龄球命中（原版 `Plant::UpdateBowling()` 的 `FindTargetZombie` 分支）：
@@ -558,19 +775,34 @@ func take_damage(amount: int) -> int:
 ##   · 其他护盾（报纸 / 梯子）→ 只扣护盾 400；
 ##   · 有头盔 → 只扣头盔 900（铁桶 1100 要撞两下才掉，第三次才死）；
 ##   · 都没有 → 本体 1800。
-func take_bowling_hit() -> void:
+## [param source] 伤害来源（滚过来的坚果），会进 `entity.damage` payload。
+func take_bowling_hit(source: Node = null) -> void:
 	if shield_health > 0:
 		if definition != null and definition.shield_kind == &"door":
-			take_damage(1800)
+			take_damage(DamageKeys.create(1800, source,
+					Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_EXPLOSION))
 		else:
-			_take_shield_damage(400)
+			var overflow := _take_shield_damage(400)
 			_play_hit_flash(true, false, false)
+			_show_damage_number(400 - overflow)
 		return
 	if helmet_health > 0:
-		_take_helm_damage(900)
+		var overflow := _take_helm_damage(900)
 		_play_hit_flash(false, true, false)
+		_show_damage_number(900 - overflow)
 		return
-	take_damage(1800)
+	take_damage(DamageKeys.create(1800, source, 0, DamageKeys.TYPE_EXPLOSION))
+
+
+## 受伤时弹一个红色伤害数字（设置「显示僵尸受伤」开启才画）
+##
+## 挂在草坪层而不是僵尸下面：数字不跟着僵尸走，散开后留在原地淡出。
+## 数值用 `pvz:amount`（含护盾 / 头盔吃掉的量），所以打铁桶 / 铁网门也能看到数字。
+func _show_damage_number(amount: int) -> void:
+	if not GameplaySettings.is_show_damage() or amount <= 0 or not is_inside_tree():
+		return
+	DamageNumber.spawn(get_parent(), get_zombie_rect().get_center(),
+			z_index + DAMAGE_NUMBER_Z_OFFSET, amount)
 
 
 ## 按实际吃伤害的那一层点亮受击反馈（护甲吃干净时本体不亮）
@@ -678,11 +910,23 @@ func get_shield_health() -> int:
 func _update_damage_states() -> void:
 	if health == null or not health.is_alive():
 		return
-	var ratio := health.get_ratio()
-	if _has_arm and ratio < ARM_LOST_HEALTH_RATIO:
+	## 原版 `CanLoseBodyParts()`：冰车 / 蹦极 / 投石车 / 巨人 / 僵王 / 飞行 / 雪橇队不掉部件
+	if definition != null and not definition.can_lose_body_parts():
+		return
+	if _has_arm and is_body_below(2, 3):
 		_drop_arm()
-	if _has_head and ratio < HEAD_LOST_HEALTH_RATIO:
+	if _has_head and critical != null and critical.is_below_critical():
 		_drop_head()
+
+
+## 原版整数除法口径：`mBodyHealth < mBodyMaxHealth * 分子 / 分母`
+## （`270 * 2 / 3 = 180` 时 180 不掉、179 才掉，与 `ratio < 2/3` 差一血的部分对齐）
+func is_body_below(numerator: int, denominator: int) -> bool:
+	if health == null or denominator <= 0:
+		return false
+	@warning_ignore("integer_division")
+	var threshold := health.maximum * numerator / denominator
+	return health.current < threshold
 
 
 ## 掉胳膊：藏**下臂 + 手**、大臂留着换断口贴图（原版 `SetupReanimForLostArm()`），
@@ -743,19 +987,21 @@ func on_reached_house() -> void:
 
 
 #region 收场
-## 倒地：播完 `death` 再消失（原版僵尸要留下尸体一段时间，这里先按「播完即清」）
+## 倒地：按原版 `PlayDeathAnim()` 切 `death`（24~30 fps、混 20 帧），播完停在末帧，
+## 再按 `UpdateDeath()` 让尸体停 0.9 秒、最后 0.1 秒淡出才移除
 func _on_died() -> void:
 	state = State.DIE
-	## 被碾的僵尸已经翻滚出去了（原版 `UpdateMowered()` 直接 `DieWithLoot()`），
-	## 不再叠一遍倒地动画
-	if _mowed:
+	## 被碾 / 被烧：原版 `DieWithLoot()` 是整只立刻消失（尸体已经换成炭黑的那具了）
+	if _mowed or _burned:
 		_dispose()
 		return
 	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
 	if shadow != null:
 		shadow.visible = false
 	## 倒地是动画状态机的终态（`locked`）：播完停在末帧，普通切换打不动
-	if not play_state(ANIM_DIE):
+	var rate := get_death_anim_rate()
+	var speed := rate / REANIM_FPS
+	if not play_state(ANIM_DIE, false, false, speed, DEATH_BLEND_FRAMES / rate):
 		_dispose()
 		return
 	var zombie_animator := animator as ZombieAnimator
@@ -765,13 +1011,49 @@ func _on_died() -> void:
 		anim_state.state_finished.connect(_on_animation_state_finished)
 	## 动画信号兜底：播放器停着 / 场景里没有 death 时不会来信号，到点直接清
 	if is_inside_tree():
-		get_tree().create_timer(DIE_FALLBACK_SECONDS).timeout.connect(_dispose)
+		get_tree().create_timer(_death_sequence_seconds(speed)).timeout.connect(_dispose)
+
+
+## 从切倒地到实体消失的秒数：倒地动画本身 + 尸体停留淡出 + 余量（兜底计时用）
+func _death_sequence_seconds(speed: float) -> float:
+	var length := 0.0
+	if animator is ZombieAnimator:
+		length = (animator as ZombieAnimator).get_current_animation_length()
+	return length / maxf(speed, 0.01) + DEATH_FADE_SECONDS + DIE_FALLBACK_MARGIN
 
 
 ## 状态机报「一次性状态播完」：只有倒地该收场（跳跃由 `ZombieVaultComponent` 接力）
 func _on_animation_state_finished(finished_state: StringName) -> void:
 	if finished_state == ANIM_DIE:
+		_start_death_fade()
+
+
+## 原版 `UpdateDeath()` 的 `mZombieFade = 100`：尸体按倒地末帧停住，最后一小段才淡出
+func _start_death_fade() -> void:
+	if _death_fade_started:
+		return
+	_death_fade_started = true
+	_death_fade_left = DEATH_FADE_SECONDS
+	_apply_death_fade()
+
+
+## 每帧递减尸体停留计数：1 秒 → 0，计数到 0 才 `DieNoLoot()`（= `_dispose()`）
+func _advance_death_fade(delta: float) -> void:
+	if not _death_fade_started or _death_fade_left <= 0.0:
+		return
+	_death_fade_left = maxf(_death_fade_left - delta, 0.0)
+	_apply_death_fade()
+	if _death_fade_left <= 0.0:
 		_dispose()
+
+
+## 原版 `DrawReanim()`：`alpha = ClampInt(255 * mZombieFade / 10, 0, 255)`
+## → 前 0.9 秒整只不透明，最后 0.1 秒线性淡到 0
+func _apply_death_fade() -> void:
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	zombie_animator.set_body_alpha(_death_fade_left / DEATH_FADE_ALPHA_SECONDS)
 
 
 func _log_tag() -> String:

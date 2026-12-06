@@ -27,8 +27,6 @@ const EAT_INTERVAL := float(TICKS_BETWEEN_EATS) / TICKS_PER_SECOND
 const ATTACK_RECT := Rect2(50.0, 0.0, 20.0, 115.0)
 ## 原版 `GetRectOverlap(...) >= 20` 才算咬到
 const MIN_OVERLAP := 20.0
-## 植物占格（原版 `Plant::PlantInitialize()` 的 `mWidth/mHeight = 80x80`）
-const PLANT_RECT_SIZE := Vector2(80.0, 80.0)
 ## 一帧最多补结算几口：卡顿（delta 变大）时不至于一口气咬穿整株
 const MAX_BITES_PER_FRAME := 4
 
@@ -48,6 +46,12 @@ func setup(host: Zombie) -> void:
 
 func _process(delta: float) -> void:
 	if _zombie == null or not _zombie.is_alive():
+		return
+	## 原版 `CheckIfPreyCaught()` 的 `!mHasHead` 分支：掉头后不再找目标 / 咬植物。
+	## 原版这时 `mIsEating` 不会复位（会卡在啃食动画直到残血流失死亡），本作让它回走路，
+	## 差异记在 `docs/模块/僵尸.md` §6。
+	if not _zombie.has_head():
+		_zombie.stop_eating()
 		return
 	## 撑杆跳起跳前不啃植物：那一整段由 `ZombieVaultComponent` 接管
 	if _zombie.definition != null and _zombie.definition.is_pole_vaulter() \
@@ -71,7 +75,7 @@ func _bite() -> void:
 		_zombie.stop_eating()
 		return
 	_zombie.start_eating()
-	target.take_damage(DAMAGE_PER_EAT)
+	target.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
 	if not target.is_alive():
 		## 这一口咬死了：清掉引用，下一次判定（≤ 4 tick 后）自动恢复走路
 		target = null
@@ -90,7 +94,7 @@ func _find_prey() -> Plant:
 			continue
 		if plant.lane != _zombie.lane:
 			continue
-		if _rect_overlap(attack, Rect2(plant.position, PLANT_RECT_SIZE)) >= MIN_OVERLAP:
+		if _rect_overlap(attack, plant.get_collision_rect()) >= MIN_OVERLAP:
 			return plant
 	return null
 

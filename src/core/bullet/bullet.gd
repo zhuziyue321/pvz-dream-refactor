@@ -12,10 +12,11 @@ extends Entity
 ##   · 运动：`straight` / `lobbed` / `threepeater` / `puff` / `backwards` / `star` / `homing`
 ##     （照原版 `ProjectileMotion`，表里是每 tick 口径，运行时 × `TICKS_PER_SECOND`）；
 ##   · 生命周期：`lifetime` 到期 / 命中后按穿透决定收场；
-##   · 命中：阵营自检 → 扣血 → `hit_target` → `_after_hit()` → 穿透 / `die()`。
+##   · 命中：阵营自检 → 扣血（伤害带类型 / 来源 / 附加效果）→ `hit_target` → `_after_hit()` → 穿透 / `die()`。
 ##
-## 效果：`chills` 这类**数据标记**在 `_after_hit()` 里统一结算；溅射 / 眩晕等还没接的
-## 效果留给子类覆盖 `_after_hit()`，命中演出覆盖 `_on_died()`，新弹道覆盖 `_drive(delta)`。
+## 效果：`chills` 这类**数据标记**不在这里结算 —— 它们随伤害字典（`DamageKeys`）交给受伤实体
+## （僵尸的 `_on_damaged()` 认 `chill`），模组因此能在 `entity.damage` 里增删效果。
+## 溅射 / 眩晕等还没接的效果、命中演出（`_after_hit()`）与收场（`_on_died()`）留给子类覆盖。
 ## **本类不认识任何具体子弹**。
 ##
 ## 建法：
@@ -267,20 +268,24 @@ func can_hit(target: Entity) -> bool:
 	return not _hit_targets.has(target.get_instance_id())
 
 
-## 命中：自检 → 扣血 → `hit_target` → 子类扩展 → 按穿透决定继续飞还是收场
+## 命中：自检 → 扣血（子弹本身是这次伤害的直接来源）→ `hit_target` → 子类扩展 → 按穿透决定继续飞还是收场
 ##
 ## 返回是否真的结算了（同阵营 / 中立 / 重复命中 / 已死不结算，返回 false）。
 func hit(target: Entity) -> bool:
 	if not can_hit(target):
 		return false
 	_hit_targets.append(target.get_instance_id())
-	target.take_damage(damage)
+	var damage_type := _damage_type()
+	var damage_effects := _damage_effects()
+	target.take_damage(DamageKeys.create(damage, self, 0, damage_type, damage_effects))
 	hit_target.emit(target)
 	CoreEvents.emit(CoreEvents.BULLET_HIT, {
 		"bullet": self,
 		"target": target,
 		"damage": damage,
 		"source": source,
+		"type": damage_type,
+		"effects": damage_effects,
 	})
 	_after_hit(target)
 	if pierce_left < 0:
@@ -292,19 +297,37 @@ func hit(target: Entity) -> bool:
 	return true
 
 
-## 命中后的效果（减速 / 溅射 / 眩晕这类「看数据标记」的通用效果都在这里）
-##
-## 白日植物的子弹只用到 `chills`（寒冰豌豆）；火豌豆的 `burns`、玉米的 `stuns` 等
-## 要等僵尸侧的燃烧 / 眩晕状态落地再加。
-func _after_hit(target: Entity) -> void:
+## 这发子弹的伤害类型（给模组 / 宿主判断用；结算本身不靠它）
+func _damage_type() -> StringName:
 	if definition == null:
-		return
+		return DamageKeys.TYPE_NORMAL
+	if definition.chills():
+		return DamageKeys.TYPE_CHILL
+	if definition.burns():
+		return DamageKeys.TYPE_FIRE
+	if definition.is_splash():
+		return DamageKeys.TYPE_EXPLOSION
+	return DamageKeys.TYPE_NORMAL
+
+
+## 骑在伤害上的附加效果（受伤实体自己认领，僵尸认 `pvz:chill`）
+##
+## 效果现在是字典顶层键，不再有 `pvz:effects` 子字典。目前只有减速；
+## 燃烧（`burns`）/ 眩晕（`stuns`）/ 黄油（`butters`）要等僵尸侧状态落地后
+## 在这里加键、并在 `Zombie._on_damaged()` 加对应分支 —— 数据标记已经在了，缺的是结算。
+func _damage_effects() -> Dictionary:
+	if definition != null and definition.chills():
+		return {DamageKeys.CHILL: Zombie.CHILL_SECONDS}
+	return {}
+
+
+## 命中后的表现层效果（溅射 / 撞击音 / 火焰）；伤害本身已经在 `take_damage()` 里结算完
+##
+## 命中演出照原版 `Projectile::DoImpact()`；受击闪白与冰冻由僵尸的 `_on_damaged()` 负责。
+func _after_hit(target: Entity) -> void:
 	var zombie := target as Zombie
 	if zombie != null:
-		## 命中溅射 + 撞击音（原版 `Projectile::DoImpact()`）；闪白在 `Zombie.take_damage()`
 		ZombieParticles.hit(zombie, self)
-		if definition.chills():
-			zombie.apply_chill()
 #endregion
 
 

@@ -117,8 +117,9 @@ func is_playing() -> bool:
 ## [param force] 越过 `locked` 锁
 ## [param restart] 状态名相同也重播（冰冻开始 / 结束这类倍率变化走它）
 ## [param speed] >= 0 时覆盖登记倍率（植物开火由组件按 `shoot_fps` 现算）
+## [param blend_seconds] > 0 时从当前画面姿势混过去（原版 `theBlendTime`；僵尸倒地要混 20 帧）
 func play(state: StringName, force: bool = false, restart: bool = false,
-		speed: float = NO_SPEED) -> bool:
+		speed: float = NO_SPEED, blend_seconds: float = 0.0) -> bool:
 	if state == &"":
 		return false
 	var raw: Variant = _states.get(state)
@@ -148,7 +149,7 @@ func play(state: StringName, force: bool = false, restart: bool = false,
 		return true
 	var previous := _current
 	_leave_state()
-	if not _animator.play_role(role, loop, rate):
+	if not _animator.play_role(role, loop, rate, blend_seconds):
 		_current = &""
 		_playing_name = &""
 		_fallback = &""

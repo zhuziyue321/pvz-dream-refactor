@@ -149,9 +149,10 @@ func _resolve_role(role: StringName) -> StringName:
 
 #region 分层播放
 ## 角色播放：分层实例把角色分给对应的层，其余口径与单场景一致
-func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+func play_role(role: StringName, loop: bool = true, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if not _layered:
-		return super(role, loop, speed)
+		return super(role, loop, speed, blend_seconds)
 	match role:
 		PlantDef.ROLE_IDLE:
 			return _play_idle_layers()
@@ -166,21 +167,21 @@ func play_role(role: StringName, loop: bool = true, speed: float = 1.0) -> bool:
 				Log.warn("PlantAnimator：%s 没有角色 %s 对应的动画"
 					% [String(definition.id), String(role)])
 				return false
-			return _body_layer.play(anim_name, loop, speed)
+			return _body_layer.play(anim_name, loop, speed, 0.0, blend_seconds)
 
 
 ## 完整动画名直通：分层实例按「射击 / 眨眼 / 其它」分到对应层
 func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
-		start_time: float = 0.0) -> bool:
+		start_time: float = 0.0, blend_seconds: float = 0.0) -> bool:
 	if not _layered:
-		return super(anim_name, loop, speed, start_time)
+		return super(anim_name, loop, speed, start_time, blend_seconds)
 	if anim_name == _shoot_anim:
 		return _play_shoot_layers(speed)
 	if anim_name == _blink_anim:
 		return _play_blink_layer()
 	if anim_name == &"":
 		return false
-	return _body_layer.play(anim_name, loop, speed, start_time)
+	return _body_layer.play(anim_name, loop, speed, start_time, blend_seconds)
 
 
 ## 卡面这类静态姿势只走单场景（`setup()`）；分层实例不提供
@@ -227,6 +228,16 @@ func set_facing_left(face_left: bool) -> void:
 		super(face_left)
 		return
 	scale.x = -1.0 if face_left else 1.0
+
+
+## 白闪：分层实例要三层一起亮（原版只有身体一份 `mExtraAdditiveColor`，头 / 眨眼是挂在它上面的）
+func set_flash(amount: float) -> void:
+	super(amount)
+	if not _layered:
+		return
+	for layer in [_body_layer, _head_layer, _blink_layer]:
+		if layer != null:
+			layer.set_flash(amount)
 #endregion
 
 

@@ -82,10 +82,12 @@ func find_zombie_in_rect(rect: Rect2) -> Zombie:
 ## 圆形范围内的僵尸（原版 `Board::KillAllZombiesInRadius()`）
 ##
 ## [param row_range] = 0 只打同行，1 = 上下各扩一行；判定用「圆心到僵尸矩形的距离 ≤ 半径」。
+## 行过滤照原版：`row_range == 0` 时僵王不受行限制（原版 `(!IsBoss || rowDist != 0)` 那个条件）。
 func get_zombies_in_radius(center: Vector2, radius: float, row_range: int) -> Array[Zombie]:
 	var out: Array[Zombie] = []
 	for zombie in get_zombies():
-		if absi(zombie.lane - plant.lane) > row_range:
+		if not (zombie.is_boss() and row_range == 0) \
+				and absi(zombie.lane - plant.lane) > row_range:
 			continue
 		if distance_to_rect(center, zombie.get_zombie_rect()) > radius:
 			continue

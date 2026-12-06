@@ -116,7 +116,7 @@ func _on_lane_center() -> void:
 		if explosive:
 			_explode()
 			return
-		target.take_bowling_hit()
+		target.take_bowling_hit(self)
 		_play_sound(IMPACT_SOUND)
 	if lane <= 0:
 		_dir = 1
@@ -158,7 +158,7 @@ func _explode() -> void:
 				continue
 			if not _circle_rect_overlap(center, EXPLOSION_RADIUS, zombie.get_zombie_rect()):
 				continue
-			zombie.take_damage(EXPLOSION_DAMAGE)
+			zombie.take_damage(DamageKeys.create(EXPLOSION_DAMAGE, self, 0, DamageKeys.TYPE_EXPLOSION))
 	_spawn_explosion_flash(center)
 	_play_sound(EXPLOSION_SOUND)
 	_finish()

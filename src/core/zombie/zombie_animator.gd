@@ -29,20 +29,8 @@ var _sprite_cache: Dictionary = {}
 
 ## 受击闪白：一层一个 shader uniform（原版三层各自的 `m*JustGotShotCounter`）
 ##
-## 原版 `Zombie::DrawReanim()` 把闪白写成「正常画一遍之后，再用 `DRAWMODE_ADDITIVE`
-## 把同一张 cel 画一遍」，那一遍的顶点色是 `Color(grayness, grayness, grayness, 255)`，
-## 混合口径 `SRCALPHA/ONE`（`D3DInterface::SetupDrawMode()`），所以最终像素是
-## `c + tex.rgb * (grayness / 255) * alpha`——加的是**被原图调制的白**，暗部加得少，
-## 于是僵尸整体提亮泛白但保留明暗层次。这里在单遍里直接做同样的加法，
-## 不要退化成「加一个常数白」（那会把暗部也顶到纯白，变成白色剪影）。
-const HIT_FLASH_SHADER := """
-shader_type canvas_item;
-uniform float hit_flash : hint_range(0.0, 1.0) = 0.0;
-void fragment() {
-	vec4 tex = texture(TEXTURE, UV);
-	COLOR.rgb = min(COLOR.rgb + tex.rgb * hit_flash * COLOR.a, vec3(1.0));
-}
-"""
+## shader 本身与植物共用（`ReanimAnimator.HIT_FLASH_SHADER`，口径见那边的注释）；
+## 差别只在分组数量：僵尸按身体 / 头盔 / 盾牌各给一份材质，植物整层一份够用。
 var _hit_flash_shader: Shader = null
 ## 分组（`body` / `helmet` / `shield`）→ 独立 ShaderMaterial，互不串光
 var _flash_materials: Dictionary = {}
@@ -141,6 +129,12 @@ func set_hit_flash(body: float, helmet: float, shield: float) -> void:
 	_set_group_flash(&"shield", shield)
 
 
+## 僵尸不走基类那一路「整层一份材质」：那会把三层分组材质盖成一份，掉头盔 / 掉盾就分不出来了。
+## 要闪就 `set_hit_flash()`。
+func set_flash(_amount: float) -> void:
+	pass
+
+
 ## 护甲回弹像素（0~3）：原版把渲染原点右移，这里直接加到 track 的局部 x 上
 func set_hit_recoil(helmet: float, shield: float) -> void:
 	_hit_recoil[&"helmet"] = maxf(helmet, 0.0)
@@ -160,8 +154,8 @@ func get_current_animation_length() -> float:
 
 ## 播动画后立刻做一次后处理：换动作的第一帧就要有破损贴图 / 挂件位置
 func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
-		start_time: float = 0.0) -> bool:
-	var ok := super.play(anim_name, loop, speed, start_time)
+		start_time: float = 0.0, blend_seconds: float = 0.0) -> bool:
+	var ok := super.play(anim_name, loop, speed, start_time, blend_seconds)
 	if ok:
 		_after_advance()
 	return ok
@@ -263,8 +257,11 @@ func _set_group_flash(group: StringName, amount: float) -> void:
 
 
 ## 每次 advance 之后把回弹量加到 track 局部 x 上（原版是加在渲染原点上）
+##
+## 只在动画还在推进时加：轨道停住（倒地末帧、尸体停留）后位置不再被每帧重写，
+## 再往上加就会一路漂出去。
 func _apply_hit_recoil() -> void:
-	if _hit_recoil.is_empty():
+	if _hit_recoil.is_empty() or not is_playing():
 		return
 	for sprite: Sprite2D in _sprites:
 		var group: StringName = _sprite_groups.get(String(sprite.name), &"body")
