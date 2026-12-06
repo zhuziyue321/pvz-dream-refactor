@@ -2,8 +2,9 @@ extends BattleLevel
 ## 冒险 1-1：前院·白天，4 波，全程只出普通僵尸。
 ##
 ## 原版这一关是教程关，整条流程都写在本文件里（一关专属机制留在关卡脚本，红线 7）：
-## 展示僵尸 → 选卡 → 相机归位 → 铺草皮 → 小推车入场 → 放开操作 → 新手教程（首次通关）
-## → 开战 → 结算。已通关过则不播教程，改播「准备…安放…植物」红字（Dream 同口径）。
+## 展示僵尸 → 设置卡槽（首周目 1-1 不弹选卡，卡槽由关卡直接给）→ 相机归位 → 铺草皮
+## → 小推车入场 → 放开操作 → 新手教程（首次通关）→ 开战 → 结算。
+## 已通关过则跳过教程，改播「准备…安放…植物」红字（Dream 同口径）。
 ##
 ## 首周目地图只有中间一行铺草皮（`background1unsodded.jpg` + `sod1row.jpg` 从左往右铺开，
 ## 原版 `Board::Draw()` 的 `mLevel == 1 && IsFirstTimeAdventureMode()` 分支），二周目给满 5 行。
@@ -43,12 +44,19 @@ func run_flow(host: Node) -> void:
 
 	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
 	await preview_zombie(zombie_list)
-	## 选卡；当前工程卡槽按解锁进度自动填好，流程自动放行
-	await choose_card()
-	await camera_back()
+	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`：首周目 mLevel <= 7 为 false）：
+	## 卡槽由关卡直接设定，等铺完草皮再落下；重打 / 二周目才弹选卡界面。
+	var choosing := uses_seed_chooser()
+	if choosing:
+		await choose_card()
+	else:
+		await camera_back()
 	## 铺草皮：原版镜头归位（TimePanLeftEnd）与起卷（TimeRollSodStart）同时刻，
 	## 2 秒铺完再让推车/教程继续（首周目只有中间一行）
 	await roll_sod()
+	## 铺完草皮才把卡槽放下来（原版固定卡组关的 TimeSeedBankOnStart 后移到 aTimePrepareEnd）
+	if not choosing:
+		await set_seed_bank()
 	## 小推车从屏幕外滚进来（不等到位，接着走教程）
 	await init_lawn_mover()
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪

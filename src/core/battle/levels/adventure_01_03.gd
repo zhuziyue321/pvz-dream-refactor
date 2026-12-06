@@ -40,7 +40,13 @@ func run_flow(host: Node) -> void:
 		},
 	])
 	await preview_zombie()
-	await choose_card()
+	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`）：卡槽由关卡直接设定，
+	## 镜头归位后紧接卡槽落下；重打 / 二周目才弹选卡界面（`choose_card()` 内部会归位）
+	if uses_seed_chooser():
+		await choose_card()
+	else:
+		await camera_back()
+		await set_seed_bank()
 	await init_lawn_mover()
 	await ready_set_plant()
 	await start_battle()

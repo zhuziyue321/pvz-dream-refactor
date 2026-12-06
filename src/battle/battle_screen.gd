@@ -272,7 +272,8 @@ func _ready() -> void:
 	_create_seed_bank()
 	if not _create_hud():
 		return
-	## 要选卡的关卡：从进关起卡槽卡片与铲子先不画（原版过场里卡槽是空的，选完才落卡）
+	## 能选卡的关（含首周目 1-1~1-7 —— 它们不弹选卡界面，但卡槽同样是过场里才出来）：
+	## 从进关起卡槽卡片与铲子 / 菜单木牌先不画，选卡确认或 `set_seed_bank()` 时才撤
 	if _level_def != null and _level_def.can_choose_cards:
 		_hud.set_chooser_mode(true)
 	if not _create_flow():
@@ -2042,9 +2043,9 @@ func _on_plant_removed_for_tutorial(plant: Plant) -> void:
 
 ## 放开玩家操作（教程排在开战之前，靠这一步把草坪打开）
 ##
-## 没有选卡界面的关卡（传送带 / 预选卡组）里，「卡槽栏落下」就排在这一拍：
-## 原版固定卡组关卡把 `TimeSeedBankOnStart` 整体后移到草皮铺完、开打之前
-## （`CutScene` 的 `aTimePrepareEnd`），正好是玩家能动手的那一刻。
+## 卡槽栏落下**不归这里管**：首周目 1-1~1-7 由流程的 `set_seed_bank()` 在铺草皮之后落，
+## 传送带关由自己的 `show_seed_bank()` 落；这里默认顺手补一次只是为了兜底
+## （`_reveal_seed_bank()` 幂等，已经落过就不再动）。
 ##
 ## [param reveal_seed_bank] 1-5 首周目铲子教学传 false：只放开手（能拿铲子 / 铲植物），
 ## 传送带整条继续藏在屏幕上方 —— 原版教学期间卡槽不出现，铲子单独画。
@@ -2075,6 +2076,59 @@ func show_seed_bank() -> float:
 	var already := _hud.is_seed_bank_revealed()
 	_reveal_seed_bank()
 	return 0.0 if already else BattleHud.SEED_BANK_SLIDE_TIME
+
+
+## 流程 `set_seed_bank()` 的入口：**不弹选卡界面**，按关卡卡组直接把卡槽填好再落下来
+##
+## 原版 `Board::InitLevel()` 的「卡槽错误的关卡」分支：`!ChooseSeedsOnCurrentLevel()` 时
+## 按 `GetNumSeedsInBank()`（= min(卡槽上限, 已解锁植物数)）依次填前 N 种植物，全程没有选卡界面；
+## 卡槽条则整体后移到 `CutScene` 的 `aTimePrepareEnd` 那一拍才落下（首周目 1-1~1-7）。
+##
+## [param card_ids] 空 = 关卡 `starting_cards` / 解锁进度（`BattleLevel.get_starting_cards()`）；
+## 非空 = 本步显式指定的卡组（模组关卡中途换卡用）。
+## 返回卡槽落下还要多久（秒），流程事件据此停到落位（与小推车那一步对齐）。
+func set_seed_bank(card_ids: Array[StringName] = []) -> float:
+	if _leaving or _level_def == null:
+		return 0.0
+	if _seed_bank == null:
+		Log.warn("战斗场景：没有卡槽，设置卡槽被跳过")
+		return 0.0
+	if _seed_bank.is_conveyor:
+		Log.warn("战斗场景：本关是传送带，设置卡槽请改用 setup_conveyor()")
+		return 0.0
+	var cards := _resolve_cards(card_ids) if not card_ids.is_empty() \
+		else _level_def.get_starting_cards(ModLoader.registries)
+	if cards.is_empty():
+		Log.error("战斗场景：设置卡槽时没有可用卡片")
+		return 0.0
+	## 进关时 `_create_seed_bank()` 已经按同一份卡组装配好了：这时只把卡槽放下来，
+	## 不再重设——重设会把这期间已经走掉的冷却打回起点，也和阳光余额无关
+	var rebuilt := false
+	if not _bank_has_cards(cards):
+		## 只换卡组，不动阳光：传当前余额（原版固定卡组关种的也是关卡开局那笔钱）
+		if not _seed_bank.setup(cards, _seed_bank.sun):
+			Log.error("战斗场景：设置卡槽失败（卡组为空）")
+			return 0.0
+		rebuilt = true
+	if _hud != null:
+		## 选卡界面那套「卡片 / 铲子 / 菜单木牌先藏」要撤掉：它们跟卡槽一起回到画面
+		_hud.set_chooser_mode(false)
+		if rebuilt:
+			_hud.setup(_seed_bank)
+	Log.info("战斗场景：设置卡槽（%d 张卡%s）"
+		% [cards.size(), "" if rebuilt else "，沿用进关时那份"])
+	return show_seed_bank()
+
+
+## 卡槽里现在是不是正好是这组卡（按 id 与顺序比）
+func _bank_has_cards(cards: Array[CardDef]) -> bool:
+	if _seed_bank == null or _seed_bank.packets.size() != cards.size():
+		return false
+	for i in cards.size():
+		var packet := _seed_bank.packets[i]
+		if packet == null or packet.card == null or packet.card.id != cards[i].id:
+			return false
+	return true
 
 
 ## 流程 `setup_conveyor()` 的入口：装配 / 重配传送带卡槽

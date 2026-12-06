@@ -24,11 +24,19 @@ extends RefCounted
 ##   func run_flow(host: Node) -> void:
 ##       bind_host(host)
 ##       await preview_zombie()
-##       await choose_card()
+##       if uses_seed_chooser():
+##           await choose_card()
+##       else:
+##           await camera_back()
+##           await set_seed_bank()
 ##       await init_lawn_mover()
 ##       await ready_set_plant()
 ##       await start_battle()
 ##       await gain()
+##
+## `set_seed_bank()` 那支是**原版首周目 1-1~1-7**：这几关不弹选卡界面
+## （`Board::ChooseSeedsOnCurrentLevel()` 对「首周目 && mLevel <= 7」返回 false），
+## 卡槽由关卡直接设定（见 `uses_seed_chooser()`）。
 ##
 ## 有教程 / 铺草 / 戴夫 / 传送带 / 特殊节奏的关在这七步中间插自己的事件：
 ##
@@ -69,6 +77,8 @@ const SECOND_ROUND_MIN_WAVES := 20
 const SECOND_ROUND_EXTRA_WAVES := 10
 ## 每个大关几小关（原版 `LEVELS_PER_AREA`）
 const LEVELS_PER_AREA := 10
+## 首周目「关卡自己定卡槽」的最后一关（原版 `Board::ChooseSeedsOnCurrentLevel()` 的 `mLevel > 7`）
+const FIXED_BANK_LAST_LEVEL := 7
 
 ## 注册表 key（`pvz:adventure_01_01`；由 `BattleLevels.create()` 填）
 var level_id: StringName = &""
@@ -95,7 +105,11 @@ var is_final_boss: bool = false
 ## 空串 = 按 `LootAwards` 的关卡表算；这个字段只当**显式覆盖**（模组 / 特殊关），
 ## 重打 / 二周目 / 挑战那几支由 `battle_screen._pick_level_loot()` 判（见 `模块/战利品.md` §3）。
 var complete_loot: String = ""
-## 能不能选卡（原版传送带 / 预选卡填满的关卡不能选；`false` 时 `run_flow()` 整步跳过选卡）
+## 这一关能不能选卡（原版传送带 / 预选卡填满的关卡不能选）
+##
+## `false` 时流程连「设置卡槽」都不走（卡槽由传送带 / `starting_cards` 自己管）。
+## 注意它**不是**「这一趟弹不弹选卡界面」：首周目 1-1~1-7 是 `can_choose_cards = true`
+## 但也不弹选卡（`uses_seed_chooser()` 另外判），卡槽改由 `set_seed_bank()` 设定。
 var can_choose_cards: bool = true
 ## 开局阳光（原版 `Board::mSunMoney`，多数冒险关 50；特殊关在脚本里覆盖）
 var starting_sun: int = 50
@@ -178,6 +192,28 @@ func has_camera_init_x() -> bool:
 
 
 #region 卡槽（出战卡组）
+## 这一趟进关弹不弹选卡界面（原版 `Board::ChooseSeedsOnCurrentLevel()`）
+##
+## 返回 false 的两种：
+##   · `can_choose_cards = false`（传送带 / 预选卡填满）；
+##   · **首周目 1-1~1-7**：原版这几关整段没有选卡，卡槽由 `Board::InitLevel()` 直接填。
+## 冒险通关过一轮（`finished_adventure > 0`）后 1-1~1-7 恢复选卡。
+##
+## 关卡脚本照它分两支：`if uses_seed_chooser(): await choose_card() else: await set_seed_bank()`。
+func uses_seed_chooser() -> bool:
+	if not can_choose_cards:
+		return false
+	return not is_first_time_early_level()
+
+
+## 是否是「首周目 1-1~1-7」这类由关卡直接设定卡槽的关
+## （原版 `IsFirstTimeAdventureMode() && mLevel <= 7`，另一路 `!can_choose_cards` 不在本判据里）
+func is_first_time_early_level() -> bool:
+	if adventure_level < 1 or adventure_level > FIXED_BANK_LAST_LEVEL:
+		return false
+	return AdventureProgress.get_round() <= 1
+
+
 ## 本关已经解锁的植物数（原版 `LawnApp::GetSeedsAvailable()` 的口径）
 ##
 ## 原版从关卡号推：每大关 8 种，1-5 / 1-10 这两小关的奖励不是新植物；
@@ -198,11 +234,12 @@ func get_unlocked_plant_count() -> int:
 	return clampi(count, 1, total)
 
 
-## 本关的卡槽卡组（**不经过选卡界面**时的默认值）：`starting_cards` 优先，
+## 本关的卡槽卡组（**不经过选卡界面**时的卡组）：`starting_cards` 优先，
 ## 否则取解锁进度前 [member card_slot_count] 张。
 ##
-## 需要选卡的关卡在 `choose_card()` 之后会用玩家选出的卡重填 `SeedBank`；
-## 不能选卡的关卡（`can_choose_cards = false`）直接用这份默认卡组。
+## 三处用：进关建卡槽（`battle_screen._create_seed_bank()`）、传送带关、
+## 以及不弹选卡的关那一步 `set_seed_bank()`（首周目 1-1~1-7 / 预选卡关）。
+## 需要选卡的关卡在 `choose_card()` 之后会用玩家选出的卡重填 `SeedBank`。
 ## 关卡脚本要固定卡组就写 `starting_cards = [&"pvz:peashooter", ...]`。
 func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 	var cards: Array[CardDef] = []
@@ -322,13 +359,13 @@ func bind_host(host: Node) -> void:
 
 ## 预览僵尸（原版开场预览：摆出怪表 + 停 1.5 秒 + 镜头右移 2 秒 + 停一下再看下一步）
 ##
-## 右移到位后的停留按原版过场时间轴分两档：选卡关到选卡面板滑入（`TimePanRightEnd` 3500 →
-## `TimeSeedChoserSlideOnStart` 4000 = 0.5 秒）；不选卡的关直接等到左移开始（`TimePanLeftStart`
-## 4500 = 1.0 秒）。
+## 右移到位后的停留按原版过场时间轴分两档：**这一趟要弹选卡**的关到选卡面板滑入
+## （`TimePanRightEnd` 3500 → `TimeSeedChoserSlideOnStart` 4000 = 0.5 秒）；不弹选卡的关
+## 直接等到左移开始（`TimePanLeftStart` 4500 = 1.0 秒）。
 func preview_zombie(zombie_ids: Array[StringName] = []) -> void:
 	var event := BattleEventShowZombie.new()
 	event.zombie_ids = zombie_ids
-	event.hold_seconds = 0.5 if can_choose_cards else 1.0
+	event.hold_seconds = 0.5 if uses_seed_chooser() else 1.0
 	await _run_event(event, "展示僵尸")
 
 
@@ -337,9 +374,25 @@ func show_zombie(zombie_ids: Array[StringName] = []) -> void:
 	await preview_zombie(zombie_ids)
 
 
-## 选卡：宿主按已填好的卡槽直接放行；不能选卡的关卡由 `can_choose_cards` 整步跳过
+## 选卡：弹原版 `SeedChooserScreen` 让玩家挑卡组，确认后写回卡槽
+##
+## 只在 `uses_seed_chooser()` 为 true 时调；首周目 1-1~1-7 换成 [method set_seed_bank]。
 func choose_card() -> void:
 	await _run_event(BattleEventChooseCard.new(), "选卡")
+
+
+## 设置卡槽：不弹选卡界面，按关卡卡组（或 [param cards] 显式指定）填好卡槽并让它落下
+##
+## 原版首周目 1-1~1-7：`Board::InitLevel()` 按「已解锁植物的前 N 张」填卡槽，
+## `CutScene` 在镜头归位 / 铺草皮之后才让卡槽条落下来（这一段原版没有独立事件，
+## 本作收成一步，见 `BattleEventSetSeedBank`）。
+##
+## 排在这一关的「选卡」位置 —— 铺草皮的关放在 `roll_sod()` 之后（原版 `aTimePrepareEnd` 之后），
+## 没草皮的关紧跟 `camera_back()`。
+func set_seed_bank(cards: Array[StringName] = []) -> void:
+	var event := BattleEventSetSeedBank.new()
+	event.cards = cards
+	await _run_event(event, "设置卡槽")
 
 
 ## 开战：战斗段交给 `battle_flow` 表里的流程实现（阶段 / 波次 / 倒计时）
@@ -450,8 +503,8 @@ func reveal_shovel() -> void:
 
 ## 卡槽 / 传送带整条从屏幕上方落下（原版 `CutScene` 的 `TimeSeedBankOnStart ~ End`，0.25 秒）
 ##
-## 选卡关不用写：`choose_card()` 内部会放。**传送带 / 预选卡关要自己排这一步**
-## （1-5 是铲子教学结束、开打之前那一拍）。
+## 选卡关不用写：`choose_card()` 内部会放。首周目 1-1~1-7 也不用单独写：
+## `set_seed_bank()` 自带落下。**传送带关要自己排这一步**（1-5 是铲子教学结束、开打之前那一拍）。
 func show_seed_bank() -> void:
 	await _run_event(BattleEventShowSeedBank.new(), "卡槽落下")
 
@@ -482,6 +535,9 @@ func start_conveyor() -> void:
 ##   · 首周目 1-1 / 1-2（`IsFirstTimeAdventureMode() && aLevel <= 2`）：那两关是教程关，
 ##     1-1 自己排流程、1-2 在关卡脚本里按「已通关」覆写本方法；
 ##   · 不选卡的特殊模式（我是僵尸 / 砸罐子 / 保龄球…）：这里用 `can_choose_cards` 兜住。
+##
+## **别改成 `uses_seed_chooser()`**：首周目 1-3~1-7 虽然也不选卡，原版照样播红字
+## （那一支只按 `aLevel > 2` 判），用 `uses_seed_chooser()` 会让这几关整段没演出。
 ## 流程在「小推车入场」与「开战」之间调它（原版 `aTimeReadySetPlant`）。
 func can_play_ready_set_plant() -> bool:
 	return can_choose_cards

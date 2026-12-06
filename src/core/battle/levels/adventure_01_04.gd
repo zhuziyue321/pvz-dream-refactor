@@ -46,9 +46,17 @@ func run_flow(host: Node) -> void:
 	])
 
 	await preview_zombie(zombie_list)
-	await choose_card()
+	## 首周目 1-1~1-7 没有选卡：卡槽由关卡直接设定（重打 / 二周目才弹选卡界面）
+	var choosing := uses_seed_chooser()
+	if choosing:
+		await choose_card()
+	else:
+		await camera_back()
 	## 镜头归位之后铺满最后两行（原版 `TimePanLeftEnd == TimeRollSodStart`）
 	await roll_sod()
+	## 铺完草皮才把卡槽放下来（原版固定卡组关的 TimeSeedBankOnStart 后移到 aTimePrepareEnd）
+	if not choosing:
+		await set_seed_bank()
 	await init_lawn_mover()
 	await ready_set_plant()
 	await start_battle()

@@ -5,7 +5,8 @@ extends BattleLevel
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
 ##
 ## 首周目流程（照 Dream `adventure_01_02.gd` + 原版 `CutScene`）：
-## 展示僵尸 → 选卡 → 铺三行草皮 → 小推车入场 → 放开操作 → 向日葵教程 → 开战 → 结算。
+## 展示僵尸 → 设置卡槽（首周目 1-2 不弹选卡）→ 铺三行草皮 → 小推车入场 → 放开操作
+## → 向日葵教程 → 开战 → 结算。
 ## 教程整条写在 `_tutorial_flow()`（红线 7：一关专属机制留在关卡脚本）。
 
 ## 向日葵（本关教程主角；1-2 起解锁第二张卡）
@@ -55,10 +56,18 @@ func run_flow(host: Node) -> void:
 	])
 
 	await preview_zombie(zombie_list)
-	## 选卡（`begin_choose_card()` 内部会把镜头归位）
-	await choose_card()
+	## 首周目 1-1~1-7 没有选卡（原版 `Board::ChooseSeedsOnCurrentLevel()`）：卡槽由关卡直接设定，
+	## 选卡界面只在重打 / 二周目出现；两支都不需要再单独写 `camera_back()`
+	var choosing := uses_seed_chooser()
+	if choosing:
+		await choose_card()
+	else:
+		await camera_back()
 	## 铺三行草皮：原版镜头归位与起卷同时刻，2 秒铺完再放推车 / 教程
 	await roll_sod()
+	## 铺完草皮才把卡槽放下来（原版固定卡组关的 TimeSeedBankOnStart 后移到 aTimePrepareEnd）
+	if not choosing:
+		await set_seed_bank()
 	await init_lawn_mover()
 	## 从这一刻起能点卡 / 种植 / 收阳光，但还没出怪
 	await allow_operation()
