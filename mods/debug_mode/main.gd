@@ -2,13 +2,15 @@ extends ModBase
 ## 调试模式模组：往设置面板挂一个「调试」页签，里面放调试开关 / 按钮
 ##
 ## 页签走 `SettingsPanel.register_page()`，内容由 `SettingsPage` 的 `add_*` 拼。
-## 现在三项：
+## 现在四项：
 ##   · 「创造模式」：打开后当前用户档的所有解锁判断一律放行
 ##     （三个模式 / 图鉴 / 商店 / 花园 / 选关奖杯锁 / 成就墙），用来跳进度测内容；
 ##     战斗里卡槽的「冷却中 / 阳光不足」也放行（`card.use_check`）—— 只免「拦」，
 ##     用掉时照常扣阳光、照常进冷却，不是「无冷却无消耗」；
 ##   · 「直接过关」按钮：把眼前这一关直接过掉 —— 战斗里点 = 本关判胜（照常掉战利品 / 颁奖），
 ##     不在战斗里点 = 把当前该打的那关记成已通关（0 金币）、进度推到下一关；
+##   · 「杀死僵尸」按钮：战斗里点 = 场上所有活着的僵尸一起走 `Zombie.die(默认)` ——
+##     不是 `queue_free()`，倒地动画 / 掉钱 / 波次里的血量统计 / 清场判定都照常；
 ##   · 「按名进关」通道：一个输入框（关卡注册名，即 `level` 表的 id，如
 ##     `pvz:adventure_01_01` / `pvz:minigame_01_bowling`，`pvz:` 前缀可省）+ 一个按钮，
 ##     按名字直接进那一关 —— 冒险关照当前进度算周目 / 重玩，迷你游戏照常写挑战记录。
@@ -27,6 +29,9 @@ var _creator_check: CheckBox = null
 ## 「直接过关」按钮与它下面那行状态（切用户 / 过关后要重刷，所以自己留着引用）
 var _pass_button: Button = null
 var _pass_status: Label = null
+## 「杀死僵尸」按钮与它下面那行状态（只显示本次结果，不随用户重刷）
+var _kill_button: Button = null
+var _kill_status: Label = null
 ## 「按名进关」的输入框 / 按钮 / 状态行（只用来判空，不随用户重刷）
 var _jump_edit: LineEdit = null
 var _jump_button: Button = null
@@ -65,6 +70,13 @@ func _build_page(page: SettingsPage) -> void:
 	pass_row.add_control(_pass_button)
 	_pass_status = page.add_hint("")
 	_refresh_pass_status()
+
+	var kill_row := page.add_row("杀死僵尸")
+	_kill_button = UiStyle.make_button("全部杀死")
+	_kill_button.tooltip_text = "调试：场上活着的僵尸一起走默认倒地流程（动画 / 掉钱照常）"
+	_kill_button.pressed.connect(_on_kill_pressed)
+	kill_row.add_control(_kill_button)
+	_kill_status = page.add_hint("战斗中点击：场上僵尸全部走默认倒地流程（动画 / 掉钱照常）。")
 
 	var jump_row := page.add_row("按名进关")
 	_jump_edit = UiStyle.make_line_edit("", "pvz:adventure_01_01")
@@ -201,6 +213,50 @@ func _find_battle_host() -> Node:
 	if not scene.has_method("get_battle_flow") or not scene.has_method("finish_level"):
 		return null
 	return scene
+#endregion
+
+
+#region 杀死僵尸
+## 点「全部杀死」：场上活着的僵尸逐只走 `die(DeathMethods.DEFAULT)`
+##
+## 走默认死亡方法是这条按钮的全部意义：`Entity.die()` 只挑死亡方法，收场仍是
+## `Zombie._play_default_death()`（倒地 → 停尸 → 淡出 → `queue_free`），
+## 顺带照常发 `zombie_died`（掉落 / 掉钱 / 本波血量统计）与清场判定；
+## 直接 `queue_free()` 会把动画、掉钱、波次血量全跳过。
+##
+## 已经死过（倒地 / 被吞 / 烧死中）的不重复 `die()`：`is_alive()` 已经把这些挡掉。
+## 不在战斗里点只改状态行，什么都不做。
+func _on_kill_pressed() -> void:
+	var host := _find_battle_host()
+	if host == null or not host.has_method("get_battle_manager"):
+		_set_kill_status("不在战斗里：没有僵尸可杀。")
+		return
+	var manager := host.call("get_battle_manager") as BattleManager
+	if manager == null:
+		_set_kill_status("战斗管理器还没建好，进关后再点。")
+		Log.warn("[%s] 杀死僵尸：战斗管理器取不到" % id)
+		return
+	var killed := 0
+	for zombie: Zombie in manager.get_zombies():
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
+			continue
+		## 被推车碾的已经在演自己的收场（翻滚完自己 `die(CRUSH)`），别再插一脚
+		if zombie.is_mowed():
+			continue
+		zombie.die(DeathMethods.DEFAULT)
+		killed += 1
+	if killed <= 0:
+		_set_kill_status("场上没有存活的僵尸。")
+		Log.info("[%s] 调试：杀死僵尸 —— 场上没有存活的僵尸" % id)
+		return
+	_set_kill_status("已让 %d 只僵尸走默认倒地流程（动画 / 掉钱 / 清场照常）。" % killed)
+	Log.info("[%s] 调试：杀死场上所有僵尸（%d 只，死亡方法 = %s）"
+		% [id, killed, String(DeathMethods.DEFAULT)])
+
+
+func _set_kill_status(text: String) -> void:
+	if _kill_status != null and is_instance_valid(_kill_status):
+		_kill_status.text = text
 #endregion
 
 
