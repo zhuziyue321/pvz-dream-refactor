@@ -1,8 +1,13 @@
 extends BattleLevel
-## 冒险 2-9：前院·夜晚，20 波。
+## 冒险 2-9：前院·夜晚，20 波（第 10 / 20 波旗帜）。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+##
+## 原版第 19 关允许表：普通 / 旗帜 / 路障 / 铁网门 / 舞王（伴舞权重 0）。
+## 本关没有新登场僵尸；铁网门与舞王都已在前两关登场。
+## 墓碑 11 座（4 列 1、5 列 2、6 列 2、7 列 3、8 列 3），与 2-7 / 2-8 同一支。
+## 首通奖励不是种子包：第 19 关原版给第二张纸条（`LootRegistry.note_id(2)`）。
 
 func _init() -> void:
 	adventure_level = 19
@@ -10,14 +15,24 @@ func _init() -> void:
 	scene_id = BattleScenes.FRONT_NIGHT
 	wave_count = 20
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 19 关一行；权重 0 的只由固定规则放）
-	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:screen_door", &"pvz:dancer", &"pvz:backup_dancer"]
+	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:screen_door",
+		&"pvz:dancer", &"pvz:backup_dancer"]
+	## 开场墓碑：第 4 列 1 座、第 5 列 2 座、第 6 列 2 座、第 7 列 3 座、第 8 列 3 座
+	grave_stones = [
+		{"col": 4, "count": 1},
+		{"col": 5, "count": 2},
+		{"col": 6, "count": 2},
+		{"col": 7, "count": 3},
+		{"col": 8, "count": 3},
+	]
 
 
-## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
-## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+## 流程：预览僵尸 → 立墓碑 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
+## 首通奖励由 `LootAwards.note_index(19)` 给第二张纸条，这里不写 `complete_loot`。
 func run_flow(host: Node) -> void:
 	bind_host(host)
 	await preview_zombie()
+	await spawn_graves()
 	await choose_card()
 	await init_lawn_mover()
 	await ready_set_plant()

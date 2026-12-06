@@ -11,8 +11,9 @@ extends Node2D
 ## pak 里墓碑是 `Tombstones.jpg`（彩图，黑底）+ `Tombstones_.png`（灰度蒙版）两张，
 ## `_` 结尾的蒙版不能直接当贴图画（那是一整块白色剪影），所以离线烘进 alpha 存到 assets。
 ## 原版 `DrawGraveStone()` 的落点 = 格子左上 + (-4, -9)，底边压在格子底边上方 9 px：
-##   · `look` 决定用第几列 / 第几行（原版 `mGridCelLook` / `mGridCelRow`），
-##     第一行特殊墓碑（`GRIDITEM_STATE_GRAVESTONE_SPECIAL`，2-9 以后才用）取第 0 行；
+##   · `look` 决定用第几列 / 第几行（原版 `mGridCelLook` / `mGridCelRow`）：
+##     顶行（`lane == 0`）固定第 1 行，特殊墓碑（`GRIDITEM_STATE_GRAVESTONE_SPECIAL`）取第 0 行，
+##     其余取第 2~3 行；每关会随机挑一座变特殊（原版 `Board::PickSpecialGraveStone()`）；
 ##   · 升起时只露上半段（原版 `TodAnimateCurve(0, 100, counter, 1000, 0, EASE_IN_OUT)`
 ##     折出来的可见高度），高度到 91 就是完全立起来。
 ##
@@ -199,6 +200,16 @@ func is_risen() -> bool:
 ## 正在消失 / 已经消失
 func is_dying() -> bool:
 	return _dying
+
+
+## 变成特殊墓碑（原版 `Board::PickSpecialGraveStone()` 写 `GRIDITEM_STATE_GRAVESTONE_SPECIAL`）：
+## 贴图换第 0 行那批带字的墓碑，只影响外观；顶行墓碑原版仍画第 1 行（`DrawGraveStone()` 先判 `mGridY == 0`）。
+func make_special() -> void:
+	if lane == 0:
+		return
+	look = look % LOOK_COLUMNS
+	if _tombstone != null:
+		_apply_visible_height(_ease_in_out(_rise) * CEL_SIZE.y)
 
 
 ## 被咬咬碑啃掉（原版 `GridItemDie()`）：淡出后移除

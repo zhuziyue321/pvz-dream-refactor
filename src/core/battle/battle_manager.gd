@@ -709,6 +709,8 @@ func spawn_graves(entries: Array[Dictionary]) -> int:
 			placed += 1
 			created += 1
 	Log.info("墓碑：本关立起 %d 座（%s）" % [created, str(entries)])
+	if created > 0:
+		_pick_special_grave()
 	return created
 
 
@@ -719,6 +721,20 @@ func _can_add_grave(lane: int, col: int) -> bool:
 	return get_grave_at(lane, col) == null and get_plant_at(lane, col) == null
 
 
+## 原版 `Board::PickSpecialGraveStone()`：从已有墓碑里随机挑一座换成第 0 行带字的贴图。
+##
+## 顶行（`lane == 0`）不参与：原版 `DrawGraveStone()` 先判 `mGridY == 0`，顶行永远画第 1 行。
+## 没有可挑的（全在顶行 / 一座都没有）就跳过，只是外观差异，不影响占格与吐僵尸。
+func _pick_special_grave() -> void:
+	var candidates: Array[GraveStone] = []
+	for grave: GraveStone in _graves.values():
+		if is_instance_valid(grave) and grave.lane > 0:
+			candidates.append(grave)
+	if candidates.is_empty():
+		return
+	candidates[_spawn_rng.randi_range(0, candidates.size() - 1)].make_special()
+
+
 func _create_grave(lane: int, col: int) -> GraveStone:
 	var grave := GraveStone.new()
 	grave.name = "GraveStone"
@@ -726,9 +742,11 @@ func _create_grave(lane: int, col: int) -> GraveStone:
 	## 原版 RenderLayer::RENDER_LAYER_GROUND + 5：压在地面上、垫在植物(10)下面
 	grave.z_index = lane * Entity.Z_INDEX_STEP + 5
 	get_battlefield().add_child(grave)
-	## 原版 `mGridCelLook = Rand(NUM_MOUNDS)`：普通墓碑不取第 0 行（那是特殊墓碑）
+	## 原版 `mGridCelLook = Rand(20)`：列 = look % 5，行 = 顶行 1 / 特殊 0 / 其余 2 + look % 2。
+	## 特殊碑在立完之后由 `_pick_special_grave()` 换行，这里先按普通碑选。
+	var row := 1 if lane == 0 else _spawn_rng.randi_range(2, 3)
 	grave.setup(lane, col, _spawn_rng.randi_range(0, GraveStone.LOOK_COLUMNS - 1)
-		+ GraveStone.LOOK_COLUMNS * _spawn_rng.randi_range(1, 3))
+		+ GraveStone.LOOK_COLUMNS * row)
 	_graves[cell_key(lane, col)] = grave
 	grave.removed.connect(_on_grave_removed.bind(grave))
 	return grave
