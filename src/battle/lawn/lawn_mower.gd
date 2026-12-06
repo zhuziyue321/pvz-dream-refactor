@@ -12,8 +12,9 @@ extends Node2D
 ## 被碾的僵尸走 `Zombie.mow_down()`（本体 transform 近似原版 `LawnMoweredZombie`），
 ## 不再是瞬间 `die()`；差异记在 `docs/模块/关卡1-1.md`。
 ##
-## 对齐原版的三处细节：
+## 对齐原版的四处细节：
 ##   · 影子（`Draw()` 的 `IMAGE_PLANTSHADOW`，草地车偏移 `(-7, 47)`、缩放 1.0）；
+##   · 入场：起点 `-80`、250 ms、曲线 `CURVE_EASE_IN_OUT`（= `S(S(t))`），见 `CutScene::AnimateBoard()`；
 ##   · chomp 减速：待命时碾到第一只是 25 tick、冲刺中再碾到是 50 tick（`MowZombie()`）；
 ##   · 草坪车冲上泳池行（`mPosX > 50`）溅水自毁时播 `SOUND_ZOMBIE_ENTERING_WATER`
 ##     （`zombiesplash.ogg`；水池清洁车本作没商店，泳池行一律跑草坪车这条分支）。
@@ -27,14 +28,19 @@ enum State { ROLLING_IN, READY, TRIGGERED, DONE }
 
 ## 待命 x（原版滚进来到 `mPosX = -21`，reanim 原点再按贴图偏移画）
 const STAND_X := -21.0
-## 出场起点兜底（原版 `mPosX = -160`；拿不到地图时用，见 `get_offscreen_x()`）
+## 出生点兜底（原版 `LawnMowerInitialize()` 的 `mPosX = -160`，车还不可见；拿不到地图时用）
 const OFFSCREEN_X := -160.0
 ## 起点离可见区左沿再让出的余量（车体宽度 + 一点空白），保证整辆车都在视野外
 const OFFSCREEN_MARGIN := 120.0
-## 出场时长（原版 `mRollingInCounter` 0→100 tick = 1 秒）
-const ROLL_IN_SECONDS := 1.0
-## 滚进速度（原版 -160 → -21 用 1 秒 ≈ 139 px/s）；起点被视口推远时按它把时长拉长
-const ROLL_IN_SPEED := (STAND_X - OFFSCREEN_X) / ROLL_IN_SECONDS
+## 入场起点：原版开局走 `CutScene::AnimateBoard()` 的 `-80` → `-21`，
+## 不是 `LawnMower::Update()` 里补车那条 `-160` → `-21` 的 100 tick 分支
+## （本作没有商店补车，只照开局这条）
+const ROLL_IN_START_X := -80.0
+## 入场时长（原版 `TimeLawnMowerDuration = 250` ms）
+const ROLL_IN_SECONDS := 0.25
+## 入场均速（原版 `-80` → `-21` 用 0.25 秒 = 236 px/s）；
+## 起点被视口推远时按它把时长拉长，画面上的速度与原版一致
+const ROLL_IN_SPEED := (STAND_X - ROLL_IN_START_X) / ROLL_IN_SECONDS
 ## 冲刺速度（原版 `aSpeed = 3.33` / tick = 333 px/s）
 const MOW_SPEED := 333.0
 ## 碾到僵尸后的减速下限（原版 chomp 曲线末端 `1.0` / tick = 100 px/s）
@@ -71,8 +77,12 @@ var state: State = State.ROLLING_IN
 var manager: BattleManager = null
 
 var _chomp_counter := 0
-## 入场缓动（滚动途中被触发 / 直接落位时要 kill，别把车又拉回待命位）
-var _intro_tween: Tween = null
+## 入场插值（手写而非 `Tween`：原版曲线 `S(S(t))` 在 Godot 里没有对应的 ease/trans）
+var _intro_running := false
+var _intro_delay := 0.0
+var _intro_elapsed := 0.0
+var _intro_seconds := ROLL_IN_SECONDS
+var _intro_start_x := 0.0
 ## 动画播放器（R2GA 烘焙场景）
 var _animator: ReanimAnimator = null
 
@@ -131,6 +141,8 @@ func _process(delta: float) -> void:
 	if manager == null:
 		return
 	match state:
+		State.ROLLING_IN:
+			_advance_intro(delta)
 		State.READY:
 			## 原版 READY 时也扫攻击框；埋在房子边上的僵尸还没走到 BOARD_EDGE 就会被碾
 			_mow_in_lane()
@@ -174,37 +186,55 @@ func setup(battle_manager: BattleManager, row: int, y: float) -> void:
 	set_process(true)
 
 
-## 从屏幕外滚到待命位（原版 `MOWER_ROLLING_IN` 的 100 tick 缓动）
+## 从屏幕外滚到待命位（原版开局`CutScene::AnimateBoard()`：`-80` → `-21`、250 ms、
+## `TodCurves::CURVE_EASE_IN_OUT`）
 ##
-## 起点被视口推远时按 [constant ROLL_IN_SPEED] 把时长拉长，别让车在 1 秒里横穿整个画面。
+## 起点被视口推远时按 [constant ROLL_IN_SPEED] 把时长拉长，别让车在固定时间里横穿整个画面。
 func play_intro(delay: float = 0.0) -> void:
 	if state != State.ROLLING_IN:
 		return
-	var distance := maxf(STAND_X - position.x, 0.0)
-	var seconds := maxf(distance / ROLL_IN_SPEED, 0.05)
-	_intro_tween = create_tween()
-	_intro_tween.tween_interval(delay)
-	_intro_tween.tween_property(self, "position:x", STAND_X, seconds) \
-		.set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_QUAD)
-	_intro_tween.tween_callback(_on_rolled_in)
+	_intro_running = true
+	_intro_delay = maxf(delay, 0.0)
+	_intro_elapsed = 0.0
+	_intro_start_x = position.x
+	_intro_seconds = maxf((STAND_X - _intro_start_x) / ROLL_IN_SPEED, 0.05)
+	set_process(true)
 
 
-## 续玩快照直接落位：车已经在这一局里待命过，不再重播 1 秒入场
+## 入场逐帧推进：`t ∈ [0,1]` 走原版曲线，到 1 就切待命
+func _advance_intro(delta: float) -> void:
+	if not _intro_running:
+		return
+	if _intro_delay > 0.0:
+		_intro_delay = maxf(_intro_delay - delta, 0.0)
+		return
+	_intro_elapsed += delta
+	var t := clampf(_intro_elapsed / _intro_seconds, 0.0, 1.0)
+	position.x = lerpf(_intro_start_x, STAND_X, _tod_ease_in_out(t))
+	if t >= 1.0:
+		_on_rolled_in()
+
+
+## 原版 `TodCurveS()`（`TodCommon.cpp`）：`3t² - 2t³`，即 smoothstep
+static func _tod_curve_s(t: float) -> float:
+	return t * t * (3.0 - 2.0 * t)
+
+
+## 原版 `TodCurves::CURVE_EASE_IN_OUT` = `TodCurveS(TodCurveS(t))`（两次 smoothstep，两端更缓）
+static func _tod_ease_in_out(t: float) -> float:
+	return _tod_curve_s(_tod_curve_s(t))
+
+
+## 续玩快照直接落位：车已经在这一局里待命过，不再重播入场
 func snap_to_ready() -> void:
-	_kill_intro_tween()
+	_intro_running = false
 	position.x = STAND_X
 	state = State.READY
 	set_process(true)
 
 
-## 打断入场缓动（滚动途中被触发 / 直接落位）：否则 tween 会把冲刺中的车拉回待命位
-func _kill_intro_tween() -> void:
-	if _intro_tween != null and _intro_tween.is_valid():
-		_intro_tween.kill()
-	_intro_tween = null
-
-
 func _on_rolled_in() -> void:
+	_intro_running = false
 	if state == State.ROLLING_IN:
 		state = State.READY
 #endregion
@@ -227,7 +257,7 @@ func trigger() -> bool:
 
 func _begin_trigger() -> void:
 	state = State.TRIGGERED
-	_kill_intro_tween()
+	_intro_running = false
 	triggered.emit(lane)
 	## 原版 `StartMower()`：`mAnimRate = 70`（轮子飞转）+ FOLEY_LAWNMOWER
 	if _animator != null:
