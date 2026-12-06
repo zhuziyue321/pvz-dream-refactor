@@ -1935,7 +1935,9 @@ func _play_zombies_won_cutscene() -> void:
 		_hud.clear_shovel()
 	if _hand != null:
 		_hand.clear()
-	## 原版 `TutorialArrowRemove()`：教程箭头 / 提示条不留在过场里
+	## 教程箭头 / 提示条收掉：原版 `TutorialArrowRemove()` 那段在 `Zombie::WalkIntoHouse()` 里是
+	## 注释掉的（`StartZombiesWon()` 也没收），但本作的提示条挂在 `Overlay`(4096) 上，会压在血字
+	## (4094) 之上，冻结后一直挡着 —— 这里按「过场里不留教程 UI」处理（差异见 `模块/失败过场.md`）
 	if _tutorial_advice != null and is_instance_valid(_tutorial_advice):
 		show_tutorial_hint("")
 		point_tutorial_arrow(0, &"")
