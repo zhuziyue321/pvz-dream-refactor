@@ -17,6 +17,8 @@ extends Control
 ##   · 拿在手上：原版 `SeedPacket::MouseDown` 成功那拍 `Deactivate()`（`mActive = false`、
 ##     `mRefreshTime = 0`），`Draw()` 算出 `aPercentDark = 1.0` → 整卡都是那层暗版（黑 75%）；
 ##   · 用不起（阳光不足）：整卡按原版 grayness 128 压暗（×0.5），价格数字也跟着暗；
+##   · 刚能点：原版 `SeedPacket::FlashIfReady()` 贴一张 `IMAGE_SEEDPACKETFLASH` 白闪（`SeedPacketFlash.png`），
+##     判据是 `CanPickUp()`（冷却完 + 阳光够），见 `flash_ready()`；
 ##   · 选卡界面里「已被选走」的格子：留一张整卡压暗的暗版卡（原版 grayness 55，见 `set_ghost_mode()`）。
 ##
 ## 卡面底板 / 卡面植物都在 `clip_contents` 里，超出卡片的部分会被裁掉（原版靠 ClipRect）。
@@ -42,12 +44,14 @@ const DISABLED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 ## 选卡里「已经选走」留在格子的暗版卡：原版 `DrawSeedPacket(..., theGrayness = 55, ...)`，
 ## 55/255 ≈ 0.216，整卡（底板 + 卡面 + 价格）一起压暗
 const GHOST_TINT := Color(0.2157, 0.2157, 0.2157, 1.0)
-## 教程闪烁一轮的 tick 数（原版 `GetFlashingColor(mMainCounter, 75)`，75 tick = 0.75 秒）
-const TUTORIAL_FLASH_TICKS := 75
-## 「刚够买」闪一下的时长 / 亮度（原版是 `PARTICLE_SEED_PACKET_FLASH` 白闪粒子，
-## 本工程没有那套粒子，用一层贴卡白闪替代，见 `docs/模块/阳光.md`）
-const READY_FLASH_SECONDS := 0.3
-const READY_FLASH_ALPHA := 0.65
+## 教程闪烁一轮的秒数（原版 `GetFlashingColor(mMainCounter, 75)`，75 tick = 0.75 秒）
+const TUTORIAL_FLASH_SECONDS := 0.75
+## 「刚能点」白闪贴图：原版 `FlashIfReady()` 的 `PARTICLE_SEED_PACKET_FLASH` 用的就是
+## `IMAGE_SEEDPACKETFLASH`（`pak/particles/SeedPacketFlash.png`，50x70，与卡面同尺寸）
+const FLASH_TEXTURE := "res://pak/particles/SeedPacketFlash.png"
+## 白闪淡出时长：原版粒子 `ParticleDuration 25`、`ParticleAlpha 0 1,40 0`
+##（轨道时间是百分比 ×0.01，40 即寿命的 40%）→ 25 × 0.4 = 10 tick = 0.1 秒
+const READY_FLASH_SECONDS := 0.1
 ## 卡面植物默认缩放 / 落点（原版 `aScale = 0.5`、`aOffsetX = 5`、`aOffsetY = 8 + 1`）
 const THUMBNAIL_DEFAULT_SCALE := 0.5
 const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
@@ -95,13 +99,18 @@ const THUMBNAIL_TABLE := {
 var index: int = -1
 ## 本卡的定义
 var card: CardDef = null
-## 教程是否正指着这张卡：原版 `SeedPacket::Draw()` 在 `TUTORIAL_LEVEL_1_PICK_UP_PEASHOOTER`
-## 状态下把整卡灰度刷成 `GetFlashingColor(mMainCounter, 75)`（55..255 之间来回闪）
+## 教程是否正指着这张卡：原版 `SeedPacket::Draw()` 在 `TUTORIAL_LEVEL_1_PICK_UP_PEASHOOTER` /
+## `TUTORIAL_LEVEL_2_PICK_UP_SUNFLOWER` 状态下把整卡灰度刷成 `GetFlashingColor(mMainCounter, 75)`
+##（55..255 之间来回闪）；**状态本身要求 `CanPickUp()`**，冷却中 / 阳光不够时原版停在
+## `REFRESH_*` 状态、不闪，见 [method refresh]。
 var _tutorial_flash := false
+## 上一帧这张卡是不是「能点」（原版 `SeedPacket::CanPickUp()`：冷却完 + 阳光够），
+## 用来抓 `FlashIfReady()` 的上升沿
+var _pickable := false
 
 var _animator: PlantAnimator = null
-## 「刚够买」白闪层（原版 `FlashIfReady()` 的粒子替代；盖在卡面上、不吃点击）
-var _flash_overlay: ColorRect = null
+## 白闪层：`IMAGE_SEEDPACKETFLASH` 贴图（原版 `FlashIfReady()` 的粒子）
+var _flash_overlay: TextureRect = null
 var _flash_tween: Tween = null
 
 @onready var _background: TextureRect = $CardBg
@@ -112,11 +121,16 @@ var _flash_tween: Tween = null
 
 
 func _ready() -> void:
-	_flash_overlay = ColorRect.new()
+	## 原版 `FlashIfReady()` 的白闪粒子是 `IMAGE_SEEDPACKETFLASH`：一张 50x70 的整卡方形白光，
+	## 发射器偏移 (25,35) 正好压在卡片中心，所以这里按卡面矩形原尺寸铺一层贴图
+	_flash_overlay = TextureRect.new()
 	_flash_overlay.name = "ReadyFlash"
-	_flash_overlay.color = Color(1.0, 1.0, 1.0, 0.0)
+	_flash_overlay.texture = AssetRegistry.get_texture(FLASH_TEXTURE)
+	_flash_overlay.position = Vector2.ZERO
+	_flash_overlay.size = CARD_SIZE
+	_flash_overlay.visible = false
+	_flash_overlay.modulate = Color.WHITE
 	_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_flash_overlay)
 
 
@@ -186,7 +200,8 @@ func _make_packet_texture(style: int) -> Texture2D:
 	return atlas
 
 
-## 教程指着这张卡时打开 / 关掉闪烁（灰度由 [method refresh] 按 [param main_counter] 刷）
+## 教程指着这张卡时打开 / 关掉闪烁：真正闪不闪由 [method refresh] 按「这张卡现在能不能点」
+## （原版 `CanPickUp()`）判 —— 冷却中 / 阳光不够时原版停在 `REFRESH_*` 状态，不闪
 func set_tutorial_flash(active: bool) -> void:
 	_tutorial_flash = active
 
@@ -194,10 +209,9 @@ func set_tutorial_flash(active: bool) -> void:
 ## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗 / 教程闪烁
 ##
 ## [param available_sun] = 可支配阳光（余额 + 飞行途中的，原版 `CanTakeSunMoney()` 的口径）；
-## [param main_counter] 原版 `Board::mMainCounter` 口径的 tick（100 tick/秒），
-## 只给教程闪烁取相位用（`GetFlashingColor(mMainCounter, 75)`）。
+## [param clock_seconds] 本栏自己的计时（秒），只给教程闪烁取相位用（`GetFlashingColor(..., 75)`）。
 func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
-		main_counter: int = 0) -> void:
+		clock_seconds: float = 0.0) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
@@ -214,9 +228,19 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 	else:
 		_cooldown_mask.visible = false
 	var affordable := available_sun >= card.sun_cost
-	## 原版分支顺序：教程闪烁排在「阳光不足压暗」之前，而且闪烁时价格数字一起刷同一个灰度
-	if _tutorial_flash:
-		modulate = GlobalUtils.flashing_color(main_counter, TUTORIAL_FLASH_TICKS)
+	## 原版 `SeedPacket::CanPickUp()`：冷却完 + 阳光够（拿在手上 = `Deactivate()` 后不算）
+	var pickable := not cooling and affordable
+	## 原版 `SeedPacket::FlashIfReady()`：卡从「不能点」变成「能点」那一拍贴一张白闪。
+	## `FlashIfReady()` 头一句就是 `if (!CanPickUp()) return;` —— 冷却中 / 阳光不足都不闪，
+	## 所以这里只看 `pickable` 的上升沿。
+	if pickable and not _pickable:
+		flash_ready()
+	_pickable = pickable
+	## 原版分支顺序：教程闪烁排在「阳光不足压暗」之前，而且闪烁时价格数字一起刷同一个灰度。
+	## 教程那张卡只在 `PICK_UP_*` 状态才闪；这个状态是 `FlashIfReady()` / `AddPlant()` 按
+	## `CanPickUp()` 切进来的（`TUTORIAL_LEVEL_2_REFRESH_SUNFLOWER` 期间不闪），所以这里同样要求 `pickable`。
+	if _tutorial_flash and pickable:
+		modulate = GlobalUtils.flashing_color_at(clock_seconds, TUTORIAL_FLASH_SECONDS)
 		_cost_label.modulate = Color.WHITE
 		return
 	## 原版只有「阳光不够」才整卡 grayness 128；冷却只压顶部那一条，不动整卡
@@ -260,18 +284,27 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	_animator.play_static(def.thumbnail_animation)
 
 
-## 原版 `SeedPacket::FlashIfReady()`：收阳光把这张卡送进「买得起」时白闪一下
+## 原版 `SeedPacket::FlashIfReady()`：卡刚变成「能点」时贴一张白闪
 ##
-## 原版是 `PARTICLE_SEED_PACKET_FLASH` 粒子，这台工程还没有那套粒子系统，
-## 用一层贴卡白闪替代（只动 `_flash_overlay` 的 alpha，不碰 `modulate`，不会和灰化打架）。
+## 原版是 `PARTICLE_SEED_PACKET_FLASH` 粒子（`SeedPacketFlash.xml` 只有一个发射器：
+## `Image = IMAGE_SEEDPACKETFLASH`、`EmitterOffset (25,35)`、`ParticleDuration 25`、
+## `ParticleAlpha 0 1,40 0`）。本工程没有粒子系统，用同一张 `SeedPacketFlash.png`
+## 原尺寸盖在卡面上、按原版 alpha 轨道淡出（0.1 秒）。
 func flash_ready() -> void:
 	if _flash_overlay == null or not is_instance_valid(_flash_overlay):
 		return
 	if _flash_tween != null and _flash_tween.is_valid():
 		_flash_tween.kill()
+	_flash_overlay.visible = true
+	_flash_overlay.modulate = Color.WHITE
 	_flash_tween = create_tween()
-	_flash_overlay.color.a = READY_FLASH_ALPHA
-	_flash_tween.tween_property(_flash_overlay, "color:a", 0.0, READY_FLASH_SECONDS)
+	_flash_tween.tween_property(_flash_overlay, "modulate:a", 0.0, READY_FLASH_SECONDS)
+	_flash_tween.tween_callback(_hide_flash)
+
+
+func _hide_flash() -> void:
+	if _flash_overlay != null and is_instance_valid(_flash_overlay):
+		_flash_overlay.visible = false
 
 
 func _on_button_pressed() -> void:
