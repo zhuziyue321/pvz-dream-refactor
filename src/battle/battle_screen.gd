@@ -78,9 +78,9 @@ const ZOMBIES_WON_SPLASH_AT := 6.0          # LostTimeBrainGraphicStart
 const ZOMBIES_WON_SHAKE_START := 7.0        # LostTimeBrainGraphicStart + 1000
 const ZOMBIES_WON_SHAKE_END := 8.0          # LostTimeShakeBrainGraphicEnd
 const ZOMBIES_WON_END := 11.0               # LostTimeEnd
-## 全屏压暗：原版两条 `fullscreen` 轨道各把 alpha 拉到 0.5（12 帧 @12fps ≈ 0.92 秒），
-## 叠两层后画面剩 0.25 → 等效 0.75 的黑。这里用一张全屏 `ColorRect` 一次淡到位。
-const ZOMBIES_WON_FADE_ALPHA := 0.75
+## 全屏压暗：原版 `fullscreen` 轨道（alpha 0 → 0.5，12 帧 @12fps ≈ 0.92 秒）画一张满屏黑。
+## 另一条 `fullscreen2` 名字不是 `fullscreen`，`Reanimation::DrawTrack()` 直接 return false，不参与合成。
+const ZOMBIES_WON_FADE_ALPHA := 0.5
 const ZOMBIES_WON_FADE_SECONDS := 0.9167
 ## 压暗在 `FADE_Z_INDEX`(4095 胜利白场) 之下、血字之上；都压在 HUD / 手持物之上
 const ZOMBIES_WON_FADE_Z_INDEX := 4093
@@ -2019,7 +2019,7 @@ func _spawn_zombies_won_splash() -> ReanimAnimator:
 	return animator
 
 
-## 全屏压暗（原版两条 `fullscreen` 轨道各淡到 alpha 0.5，叠起来等效 0.75）
+## 全屏压暗（原版 `fullscreen` 轨道 alpha 0 → 0.5；`fullscreen2` 名字不匹配，原版不画）
 func _start_zombies_won_darken() -> void:
 	if _zombies_won_fade != null and is_instance_valid(_zombies_won_fade):
 		return
