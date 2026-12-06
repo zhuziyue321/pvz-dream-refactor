@@ -75,9 +75,9 @@ const ZOMBIES_WON_PAN_SECONDS := 2.0        # LostTimePanRightEnd - Start
 const ZOMBIES_WON_CHOMP_FIRST := 5.1        # LostTimeBrainGraphicStart - 900
 const ZOMBIES_WON_CHOMP_SECOND := 5.6       # LostTimeBrainGraphicStart - 400
 const ZOMBIES_WON_SPLASH_AT := 6.0          # LostTimeBrainGraphicStart
-const ZOMBIES_WON_SHAKE_START := 7.0        # LostTimeBrainGraphicStart + 1000
-const ZOMBIES_WON_SHAKE_END := 8.0          # LostTimeShakeBrainGraphicEnd
-const ZOMBIES_WON_END := 11.0               # LostTimeEnd
+const ZOMBIES_WON_SHAKE_START := 7.0        # LostTimeBrainGraphicShake
+const ZOMBIES_WON_SHAKE_END := 8.0          # LostTimeBrainGraphicCancelShake
+const ZOMBIES_WON_END := 11.0               # LostTimeEnd（= LostTimeBrainGraphicEnd）
 ## 全屏压暗：原版 `fullscreen` 轨道（alpha 0 → 0.5，12 帧 @12fps ≈ 0.92 秒）画一张满屏黑。
 ## 另一条 `fullscreen2` 名字不是 `fullscreen`，`Reanimation::DrawTrack()` 直接 return false，不参与合成。
 const ZOMBIES_WON_FADE_ALPHA := 0.5
