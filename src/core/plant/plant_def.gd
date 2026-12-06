@@ -54,6 +54,10 @@ const ANIM_ALIASES := {
 var id: StringName = &""
 ## 界面显示名（中文）
 var display_name: String = ""
+## 一句话说明（颁奖屏「获得新植物」第三行 / 未来的图鉴；对应原版 `[<植物名>_TOOLTIP]`）
+##
+## 原版这句来自多语言表，本仓库没有那份表，文案写在自己的植物表里；空串时颁奖屏退回「阳光 / 冷却」统计。
+var desc: String = ""
 ## 种子包阳光消耗（原版 `mSeedCost`）
 var sun_cost: int = 0
 ## 冷却时间，**秒**（原版 `mRefreshTime` 是 1/100 秒，登记时已换算）
@@ -82,6 +86,7 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	var def := PlantDef.new()
 	def.id = StringName(data.get("id", ""))
 	def.display_name = String(data.get("name", ""))
+	def.desc = String(data.get("desc", ""))
 	def.sun_cost = int(data.get("sun", 0))
 	def.refresh_seconds = float(data.get("refresh", 0.0))
 	def.subclass = StringName(data.get("subclass", "normal"))

@@ -272,15 +272,20 @@ func _fill() -> void:
 
 
 ## 新植物：整张种子包按 2 倍画在 (350,129)（原版 `DrawAwardSeed()` 的 `SetScale(2,2,350,129)`）
+##
+## 第三行是植物的一句话说明（原版 `Plant::GetToolTip()` → `[<植物名>_TOOLTIP]`）；
+## 模组植物没写 `desc` 时退回「阳光 / 冷却」这行统计，别留个空框。
 func _fill_seed() -> void:
 	_title.text = "获得新植物！"
 	var plant := PlantRegistry.find(ModLoader.registries, _loot.plant_id)
 	_award.text = _loot.display_name
-	if plant != null:
+	if plant == null:
+		_message.text = ""
+	elif not plant.desc.is_empty():
+		_message.text = plant.desc
+	else:
 		_message.text = "阳光 %d　冷却 %s 秒" % [plant.sun_cost,
 			_format_seconds(plant.refresh_seconds)]
-	else:
-		_message.text = ""
 	_packet = AssetRegistry.instantiate(PACKET_SCENE)
 	if _packet == null:
 		Log.error("颁奖屏：种子包卡面场景实例化失败（%s）" % PACKET_SCENE)

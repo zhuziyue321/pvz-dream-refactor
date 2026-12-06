@@ -18,6 +18,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:peashooter",
 		"name": "豌豆射手",
+		"desc": "豌豆射手是你的第一道防线，会朝僵尸射出豌豆。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -32,6 +33,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:sunflower",
 		"name": "向日葵",
+		"desc": "向日葵可以为你生产额外的阳光，让你种下更多植物。",
 		"sun": 50,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -46,6 +48,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:cherry_bomb",
 		"name": "樱桃炸弹",
+		"desc": "樱桃炸弹能炸飞落点周围一大片区域里的僵尸。",
 		"sun": 150,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -60,6 +63,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:wall_nut",
 		"name": "坚果墙",
+		"desc": "坚果墙皮糙肉厚，能替别的植物挡住僵尸。",
 		"sun": 50,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -73,6 +77,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:potato_mine",
 		"name": "土豆雷",
+		"desc": "土豆雷要埋一会儿才武装好，踩上来的僵尸会被炸飞。",
 		"sun": 25,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -87,6 +92,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:snow_pea",
 		"name": "寒冰射手",
+		"desc": "寒冰射手射出的冰冻豌豆会让僵尸动作变慢。",
 		"sun": 175,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -101,6 +107,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:chomper",
 		"name": "大嘴花",
+		"desc": "大嘴花能一口吞掉一只僵尸，然后慢慢咀嚼。",
 		"sun": 150,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -115,6 +122,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:repeater",
 		"name": "双发射手",
+		"desc": "双发射手一次能连发两颗豌豆。",
 		"sun": 200,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -129,6 +137,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:puff_shroom",
 		"name": "小喷菇",
+		"desc": "小喷菇不花阳光，射程很近，适合开路。",
 		"sun": 0,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -141,6 +150,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:sun_shroom",
 		"name": "阳光菇",
+		"desc": "阳光菇一开始只产很少的阳光，长大后产量翻倍。",
 		"sun": 25,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -153,6 +163,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:fume_shroom",
 		"name": "大喷菇",
+		"desc": "大喷菇喷出的孢子能穿过铁丝网，打到一整排僵尸。",
 		"sun": 75,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -165,6 +176,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:grave_buster",
 		"name": "墓碑吞噬者",
+		"desc": "墓碑吞噬者能吃掉墓碑，给草坪腾出种植物的地方。",
 		"sun": 75,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -177,6 +189,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:hypno_shroom",
 		"name": "魅惑菇",
+		"desc": "僵尸吃掉魅惑菇之后会调头帮你作战。",
 		"sun": 75,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -189,6 +202,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:scaredy_shroom",
 		"name": "胆小菇",
+		"desc": "胆小菇射程远，但僵尸一靠近就缩起来不敢开火。",
 		"sun": 25,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -201,6 +215,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:ice_shroom",
 		"name": "寒冰菇",
+		"desc": "寒冰菇能让全场的僵尸和子弹冻结一会儿。",
 		"sun": 75,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -213,6 +228,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:doom_shroom",
 		"name": "毁灭菇",
+		"desc": "毁灭菇能炸掉很大一片区域，但会在地上留下弹坑。",
 		"sun": 125,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -225,6 +241,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:lily_pad",
 		"name": "睡莲",
+		"desc": "睡莲可以种在水面上，让别的植物种在它上面。",
 		"sun": 25,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -237,6 +254,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:squash",
 		"name": "窝瓜",
+		"desc": "窝瓜会跳起来把靠近的僵尸压扁。",
 		"sun": 50,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -249,6 +267,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:threepeater",
 		"name": "三线射手",
+		"desc": "三线射手能同时向三条路线发射豌豆。",
 		"sun": 325,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -261,6 +280,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:tangle_kelp",
 		"name": "缠绕水草",
+		"desc": "缠绕水草会把水里的僵尸拖下水一起沉下去。",
 		"sun": 25,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -273,6 +293,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:jalapeno",
 		"name": "火爆辣椒",
+		"desc": "火爆辣椒能烧光一整行的僵尸。",
 		"sun": 125,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -285,6 +306,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:spikeweed",
 		"name": "地刺",
+		"desc": "地刺扎不烂，会扎伤从上面走过的僵尸。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -297,6 +319,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:torchwood",
 		"name": "火炬树桩",
+		"desc": "火炬树桩能把穿过它的豌豆点燃成火球。",
 		"sun": 175,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -309,6 +332,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:tall_nut",
 		"name": "高坚果",
+		"desc": "高坚果比坚果墙更高更硬，撑杆僵尸也跳不过去。",
 		"sun": 125,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -322,6 +346,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:sea_shroom",
 		"name": "海蘑菇",
+		"desc": "海蘑菇不花阳光，可以直接种在水面上射击。",
 		"sun": 0,
 		"refresh": 30.0,
 		"subclass": &"shooter",
@@ -334,6 +359,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:plantern",
 		"name": "路灯花",
+		"desc": "路灯花能照亮迷雾，让你看清前面的路。",
 		"sun": 25,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -346,6 +372,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:cactus",
 		"name": "仙人掌",
+		"desc": "仙人掌射出的尖刺连气球僵尸也打得下来。",
 		"sun": 125,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -358,6 +385,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:blover",
 		"name": "三叶草",
+		"desc": "三叶草能吹走所有飘在空中的僵尸。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -370,6 +398,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:split_pea",
 		"name": "裂荚射手",
+		"desc": "裂荚射手前面打一颗豌豆，后面也打一颗。",
 		"sun": 125,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -382,6 +411,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:starfruit",
 		"name": "杨桃",
+		"desc": "杨桃能向五个方向发射星星。",
 		"sun": 125,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -394,6 +424,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:pumpkin",
 		"name": "南瓜头",
+		"desc": "南瓜头可以套在别的植物外面，替它挨啃。",
 		"sun": 125,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -407,6 +438,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:magnet_shroom",
 		"name": "磁力菇",
+		"desc": "磁力菇能把僵尸身上的铁器吸走。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -419,6 +451,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:cabbage_pult",
 		"name": "卷心菜投手",
+		"desc": "卷心菜投手能把卷心菜抛过障碍物砸僵尸。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -431,6 +464,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:flower_pot",
 		"name": "花盆",
+		"desc": "花盆可以让你在屋顶上种植物。",
 		"sun": 25,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -443,6 +477,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:kernel_pult",
 		"name": "玉米投手",
+		"desc": "玉米投手会抛出黄油，把僵尸粘在原地。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -455,6 +490,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:coffee_bean",
 		"name": "咖啡豆",
+		"desc": "咖啡豆能把睡着的蘑菇叫醒。",
 		"sun": 75,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -467,6 +503,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:garlic",
 		"name": "大蒜",
+		"desc": "大蒜被啃之后，会把僵尸赶到别的路线去。",
 		"sun": 50,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -480,6 +517,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:umbrella_leaf",
 		"name": "叶子保护伞",
+		"desc": "叶子保护伞能挡下蹦极僵尸和投石车。",
 		"sun": 100,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -492,6 +530,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:marigold",
 		"name": "金盏花",
+		"desc": "金盏花不产阳光，只掉金币。",
 		"sun": 50,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -504,6 +543,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:melon_pult",
 		"name": "西瓜投手",
+		"desc": "西瓜投手扔出的西瓜能砸伤一片僵尸。",
 		"sun": 300,
 		"refresh": 7.5,
 		"subclass": &"shooter",
@@ -516,6 +556,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:gatling_pea",
 		"name": "机枪射手",
+		"desc": "机枪射手一次能连发四颗豌豆。",
 		"sun": 250,
 		"refresh": 50.0,
 		"subclass": &"shooter",
@@ -528,6 +569,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:twin_sunflower",
 		"name": "双子向日葵",
+		"desc": "双子向日葵产的阳光是普通向日葵的两倍。",
 		"sun": 150,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -540,6 +582,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:gloom_shroom",
 		"name": "忧郁菇",
+		"desc": "忧郁菇能同时攻击身边一圈的僵尸。",
 		"sun": 150,
 		"refresh": 50.0,
 		"subclass": &"shooter",
@@ -552,6 +595,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:cattail",
 		"name": "香蒲",
+		"desc": "香蒲的刺能追踪任何一条路上的僵尸。",
 		"sun": 225,
 		"refresh": 50.0,
 		"subclass": &"shooter",
@@ -564,6 +608,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:winter_melon",
 		"name": "冰西瓜",
+		"desc": "冰西瓜砸中的僵尸会被冻得走不动道。",
 		"sun": 200,
 		"refresh": 50.0,
 		"subclass": &"shooter",
@@ -576,6 +621,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:gold_magnet",
 		"name": "吸金磁",
+		"desc": "吸金磁能自动把地上的金币吸过来。",
 		"sun": 50,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -588,6 +634,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:spike_rock",
 		"name": "地刺王",
+		"desc": "地刺王能扎伤碾压类僵尸的车轮。",
 		"sun": 125,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -601,6 +648,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:cob_cannon",
 		"name": "玉米加农炮",
+		"desc": "玉米加农炮能把玉米棒打到场上任何一处。",
 		"sun": 500,
 		"refresh": 50.0,
 		"subclass": &"normal",
@@ -613,6 +661,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:imitater",
 		"name": "模仿者",
+		"desc": "模仿者能复制另一种植物，让你带两份一样的卡。",
 		"sun": 0,
 		"refresh": 7.5,
 		"subclass": &"normal",
@@ -625,6 +674,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:sprout",
 		"name": "发芽",
+		"desc": "花园里的新芽，浇水施肥就会长大开花。",
 		"sun": 0,
 		"refresh": 30.0,
 		"subclass": &"normal",
@@ -638,6 +688,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:wall_nut_bowling",
 		"name": "坚果",
+		"desc": "保龄坚果会沿着一行滚过去，撞倒一路的僵尸。",
 		"sun": 0,
 		"refresh": 0.0,
 		"subclass": &"normal",
@@ -651,6 +702,7 @@ const PLANTS: Array[Dictionary] = [
 	{
 		"id": &"pvz:explode_o_nut",
 		"name": "爆炸坚果",
+		"desc": "爆炸坚果撞到僵尸就会炸开一片。",
 		"sun": 0,
 		"refresh": 0.0,
 		"subclass": &"normal",
