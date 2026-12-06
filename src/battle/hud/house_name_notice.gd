@@ -1,24 +1,31 @@
 class_name HouseNameNotice
-extends Label
+extends Control
 ## 进关的「{用户名}的房子」白字（原版 `MessageWidget` 的 `MESSAGE_STYLE_HOUSE_NAME` 档）。
 ##
 ## 出现时机与文案照 `../stabledecompile-master/Lawn/CutScene.cpp` 的 `CutScene::StartLevelIntro()`：
 ## 过场一开始就 `DisplayAdvice(名字 + 房子/后院/屋顶, HOUSE_NAME)`，名字是当前用户（`{PLAYER}`）。
-## 文案与场地后缀由宿主拼好传进来，本类只管「摆在哪、怎么淡出」。
+## 文案与场地后缀由宿主拼好传进来，本类只管「摆在哪、长什么样、怎么淡出」。
 ##
 ## 落点照 `MessageWidget::Draw()` 的 HOUSE_NAME 分支（`GetFont()` / `Draw()`）：
-##   · `aPosX = BOARD_WIDTH / 2`、`aPosY = 550`（`aPosY` 是**基线**：原版 `aRect.y = aPosY - aFont->mAscent`）；
-##   · 绘制矩形 `aRect.x = aPosX - mBoard->mX - BOARD_WIDTH/2`，宽 `BOARD_WIDTH`；
+##   · `aPosX = BOARD_WIDTH / 2`、`aPosY = 550`；
+##     绘制矩形 `aRect = (aPosX - mBoard->mX - BOARD_WIDTH/2, aPosY - ascent, BOARD_WIDTH, BOARD_HEIGHT)`。
 ##     原版 `Board` 这个控件是按 `mBoard->mX` 平移画的，这个 `-mBoard->mX` 正好把平移抵掉 →
 ##     文字钉在**屏幕**上（原版屏幕宽就是 800，等于整屏水平居中），镜头右移看僵尸时字不动。
 ##     所以本类挂在 `UILayer`（CanvasLayer 10，屏幕坐标），**不要**挂世界层。
-##   · 字体 `FONT_HOUSEOFTERROR28`、白色、无描边（只有 CONTINUUMBOLD14 档才加描边字）。
+##   · `TodDrawStringWrapped` 的基线 = 框顶 + `ascent - ascentPadding`，框顶又是 `aPosY - ascent`，
+##     所以基线 = `550 - ascentPadding`；`HouseofTerror28.txt` 里 `LayerSetAscentPadding = 3` → **547**。
+##   · 字体 `FONT_HOUSEOFTERROR28`：`pak/data/HouseofTerror28.png` 是白色字芯 + 约 3px 黑描边、
+##     黑边在右下再多出约 (2,3)（`<A>` 字模实测：上 3 / 下 6 / 左 3 / 右 5）。位图字本工程没接
+##     （转换口径见 `docs/模块/关卡1-1.md`），这里用 `方正少儿_GBK` 28 号 + 3px 黑描边 +
+##     偏移 (2,3) 的黑色副本复刻同一观感（`Shadow` 节点先画、`Text` 压在上面）。
 ##
 ## 时长：原版 `mDuration = 250` tick（100 tick = 1 秒 → 2.5 秒），
 ## 显示期 `aColor.mAlpha = ClampInt(mDuration * 15, 0, 255)` → 只剩最后 17 tick（0.17 秒）在淡出。
 
-## 文字基线（原版 `MessageWidget::Draw()` 的 `aPosY = 550`）
-const BASELINE_Y := 550.0
+## 文字基线（原版 `aPosY = 550` 再减 `ascentPadding = 3`，见 `HouseofTerror28.txt`）
+const BASELINE_Y := 547.0
+## 黑色副本相对白字的偏移（原版字模的黑边在右下更厚）
+const SHADOW_OFFSET := Vector2(2.0, 3.0)
 ## 显示总时长（原版 `SetLabel()` 的 `mDuration = 250` tick）
 const SHOW_SECONDS := 2.5
 ## 末尾淡出时长（原版 `mDuration * 15` 从 255 降到 0 的那 17 tick）
@@ -27,6 +34,9 @@ const FADE_SECONDS := 0.17
 ## 在跟手光标（`HandSystem` 4092）与全屏面板（`Overlay` 4096）之下
 ## （原版 `DrawUITop()` 里先 `mAdvice->Draw()`，再画 `mCursorObject`）
 const Z_INDEX := 4091
+
+var _text_label: Label = null
+var _shadow_label: Label = null
 
 var _tween: Tween = null
 
@@ -37,22 +47,39 @@ func _ready() -> void:
 	z_index = Z_INDEX
 	## 初始隐藏写在 `.tscn` 里，这里不要再 `hide()`：宿主可能在本节点 `_ready` 之前就调了
 	## `show_house_name()`（`add_child()` 之后立刻调），那一下会被 `_ready` 里的 hide 抹掉
+	_ensure_labels()
 	_layout()
 
 
-## 按字体度量把 Label 摆到原版基线上（Label 没有基线对齐，只能从框顶反推）。
-##
-## 原版 `TodDrawStringWrapped` 的基线 = 框顶 + `GetAscent() - GetAscentPadding()`
-## （`TodDrawStringWrappedHelper` 的 `aYOffset`），位图字 `mAscentPadding` 只有 1~2 px，
-## 这里直接按 550 当基线（换的字体本来就不同，那 1~2 px 不再复刻）。
+## 子 Label 惰性取（宿主可能在 `_ready` 之前就调 `show_house_name()`，那时 `@onready` 还是 null）
+func _ensure_labels() -> void:
+	if _text_label == null:
+		_text_label = get_node_or_null("Text") as Label
+	if _shadow_label == null:
+		_shadow_label = get_node_or_null("Shadow") as Label
+
+
+## 按字体度量把一行字摆到原版基线上（Label 没有基线对齐，只能从框顶反推）
 func _layout() -> void:
-	var font := get_theme_font("font")
+	_ensure_labels()
+	if _text_label == null or _shadow_label == null:
+		return
+	var font := _text_label.get_theme_font("font")
 	if font == null:
 		return
-	var font_size := get_theme_font_size("font_size")
+	var font_size := _text_label.get_theme_font_size("font_size")
 	var ascent := font.get_ascent(font_size)
+	var line_height := ascent + font.get_descent(font_size)
 	offset_top = BASELINE_Y - ascent
-	offset_bottom = offset_top + ascent + font.get_descent(font_size)
+	offset_bottom = offset_top + line_height
+	_text_label.offset_left = 0.0
+	_text_label.offset_right = 0.0
+	_text_label.offset_top = 0.0
+	_text_label.offset_bottom = line_height
+	_shadow_label.offset_left = SHADOW_OFFSET.x
+	_shadow_label.offset_right = SHADOW_OFFSET.x
+	_shadow_label.offset_top = SHADOW_OFFSET.y
+	_shadow_label.offset_bottom = SHADOW_OFFSET.y + line_height
 
 
 ## 显示一句房屋名（空串 = 不显示）
@@ -60,7 +87,12 @@ func show_house_name(text: String) -> void:
 	if text.is_empty():
 		hide()
 		return
-	self.text = text
+	_ensure_labels()
+	if _text_label == null or _shadow_label == null:
+		return
+	_layout()
+	_text_label.text = text
+	_shadow_label.text = text
 	modulate.a = 1.0
 	show()
 	if _tween != null and _tween.is_valid():
