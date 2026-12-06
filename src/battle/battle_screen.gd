@@ -1373,9 +1373,22 @@ func _update_tutorial_arrow() -> void:
 		if rect.size.x <= 0.0:
 			return
 		## 原版箭头系统原点 = 种子包左上角（`TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`）
-		_tutorial_advice.point_at_seed_packet(_tutorial_advice.to_local(rect.position))
+		_tutorial_advice.point_at_seed_packet(_arrow_local(rect.position))
 	elif _arrow_target == 2 and _arrow_sun != null and is_instance_valid(_arrow_sun):
-		_tutorial_advice.point_at_sun(_tutorial_advice.to_local(_arrow_sun.global_position))
+		## 阳光在世界画布上（受相机平移），先换成屏幕位置再进提示条
+		_tutorial_advice.point_at_sun(
+				_arrow_local(_arrow_sun.get_global_transform_with_canvas().origin))
+
+
+## 屏幕坐标 → 提示条控件的局部坐标
+##
+## `Control` 没有 `Node2D` 的 `to_local()`；卡槽在 `HudLayer`、提示条在 `UILayer`、阳光在
+## 默认画布（带相机变换），三者坐标系互不相干。调用方各自先换成屏幕坐标（卡槽层没有变换，
+## `get_global_rect()` 就是屏幕坐标），这里再用「含画布变换的全局变换」求逆落进提示条自己那儿。
+func _arrow_local(screen_point: Vector2) -> Vector2:
+	if _tutorial_advice == null or not is_instance_valid(_tutorial_advice):
+		return screen_point
+	return _tutorial_advice.get_global_transform_with_canvas().affine_inverse() * screen_point
 
 
 ## 某张植物卡在屏幕上的矩形；卡槽栏还没建 / 没有这张卡返回空矩形
