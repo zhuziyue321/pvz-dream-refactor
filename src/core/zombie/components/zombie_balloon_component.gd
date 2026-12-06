@@ -105,12 +105,38 @@ func _begin_pop() -> void:
 
 
 ## 落地完成：影子回来、解除禁啃
+##
+## 落点在水道上就直接淹死（原版 `LandFlyer()` 的 `IsOnPool()` 分支）：
+## 气球是唯一会飞过泳池的种，砸下来那一格是水面就不该继续走。
 func _finish_landing() -> void:
 	_height = 0.0
 	_zombie.set_visual_offset(0.0)
+	if _is_over_pool():
+		_zombie.drown()
+		return
 	if _zombie.shadow != null:
 		_zombie.shadow.visible = true
 	_zombie.set_eat_blocked(false)
+
+
+## 落点所在格是不是水道（原版 `Board::IsPoolSquare(mX + 45, mY)`）
+func _is_over_pool() -> bool:
+	var map := _find_map()
+	if map == null:
+		return false
+	var col := int(floor((_zombie.position.x + 45.0 - BattleMap.LAWN_XMIN) / map.cell_width))
+	if col < 0 or col >= BattleMap.COLUMNS:
+		return false
+	return map.is_pool_cell(col, _zombie.lane)
+
+
+func _find_map() -> BattleMap:
+	var node := _zombie.get_parent()
+	while node != null:
+		if node is BattleMap:
+			return node
+		node = node.get_parent()
+	return null
 
 
 func _play(path: String) -> void:

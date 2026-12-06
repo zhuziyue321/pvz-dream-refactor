@@ -150,6 +150,9 @@ func _spawn_spike(high: bool) -> void:
 		Log.warn("仙人掌：子弹 %s 建不出来" % String(_bullet_id))
 		return
 	bullet.set_cell(plant.lane)
+	## 原版同一份 WEAPON_SECONDARY 数据，靠两个 `GetDamageRangeFlags()` 分叉：
+	## 低姿态只打地面（不误伤气球），高姿态只打空中
+	bullet.damage_flags_override = DamageRangeFlags.FLYING if high else DamageRangeFlags.GROUND
 	parent.add_child(bullet)
 	SoundManager.play_foley(AssetRegistry.get_audio(THROW_SOUND))
 #endregion

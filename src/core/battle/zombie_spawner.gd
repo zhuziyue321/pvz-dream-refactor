@@ -154,11 +154,15 @@ func _build_wave_plan() -> void:
 	for wave in range(1, total + 1):
 		## `BattleFlow.is_flag_wave()` 是 1 起口径（`_spawn_next_wave()` 直接传 wave）
 		var is_flag := flow != null and flow.is_flag_wave(wave)
-		_wave_plan.append(ZombieWaves.build_wave(_registries, _allowed,
-			manager.level.adventure_level, manager.round_index,
-			wave, is_flag, total, _rng,
-			manager.level.zombie_points_multiplier,
-			manager.level.respect_zombie_first_wave))
+		## 关卡脚本的「固定客串」钩子（4-10 中段的雪人）：生成规则仍在 `ZombieWaves`，
+		## 这里只让关卡在成表之后加 / 减一只，别把点数重算一遍
+		_wave_plan.append(manager.level.decorate_wave(
+			ZombieWaves.build_wave(_registries, _allowed,
+				manager.level.adventure_level, manager.round_index,
+				wave, is_flag, total, _rng,
+				manager.level.zombie_points_multiplier,
+				manager.level.respect_zombie_first_wave),
+			wave, total, manager.round_index))
 
 
 func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
@@ -174,6 +178,7 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 			wave, is_flag, total, _rng,
 			manager.level.zombie_points_multiplier,
 			manager.level.respect_zombie_first_wave)
+		ids = manager.level.decorate_wave(ids, wave, total, manager.round_index)
 	spawn_wave(ids, wave, is_flag)
 #endregion
 

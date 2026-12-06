@@ -532,6 +532,11 @@ const PLANTS: Array[Dictionary] = [
 		"refresh": 7.5,
 		"subclass": &"shooter",
 		"launch_rate": 300,
+		"behavior": &"shooter",
+		## 原版 `Plant::Fire()`：出膛点 `mX + 5, mY - 12`，`mShootingCounter` 32 tick 播完、
+		## 到第 1 tick 才真正松手（所以 `first_shot_ticks` 取 31）；卷心菜 `PROJECTILE_CABBAGE` 走抛物线
+		"params": {"bullet": &"pvz:cabbage", "muzzle": Vector2(5.0, -12.0),
+			"shoot_fps": 12.0, "first_shot_ticks": 31},
 		"reanim": "Cabbagepult",
 		"scene": "res://assets/reanim/plants/cabbage_pult/Cabbagepult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -638,6 +643,10 @@ const PLANTS: Array[Dictionary] = [
 		"sun": 250,
 		"refresh": 50.0,
 		"subclass": &"shooter",
+		"behavior": &"shooter",
+		"params": {"bullet": &"pvz:pea", "burst": 4, "burst_interval": 0.165,
+			"burst_first_shot_ticks": 32, "shoot_fps": 38.0, "muzzle": Vector2(71.6, 15.7),
+			"replay_burst_anim": false},
 		"launch_rate": 150,
 		"reanim": "GatlingPea",
 		"scene": "res://assets/reanim/plants/gatling_pea/GatlingPea.tscn",

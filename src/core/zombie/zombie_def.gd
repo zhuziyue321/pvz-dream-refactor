@@ -289,6 +289,11 @@ func is_snorkel() -> bool:
 	return bool(flags.get(&"is_snorkel", false))
 
 
+## 蹦极僵尸（原版 `ZOMBIE_BUNGEE`）：没有 walk / idle / death，空降后抓走一格植物
+func is_bungee() -> bool:
+	return id == &"pvz:bungee"
+
+
 ## 冰车（原版 `ZOMBIE_ZAMBONI`）：开过去碾植物、车头铺冰道，没有 `_ground` 轨道
 func is_zamboni() -> bool:
 	return bool(flags.get(&"is_zamboni", false))

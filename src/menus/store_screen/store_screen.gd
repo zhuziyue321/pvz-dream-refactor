@@ -3,9 +3,10 @@ extends Control
 ##
 ## **只上架已经能用的商品**：`STORE_CATALOG` 里没有的货，货架上就没有格子。
 ## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）、
-## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）和
-## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）；
-## 植物升级 / 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
+## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）、
+## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）和
+## 「机枪射手」（写 `PlayerProfile.upgrade_plants`，买过才能在选卡里选紫卡）；
+## 其余植物升级 / 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
 ##
 ## 坐标照 C++：
 ##   · 背景 `Store_Background.jpg`（800x600）、车 `Store_Car.jpg` `(196,138)` 604x462、
@@ -38,15 +39,17 @@ const SLOT_STEP := 74.0
 const CLICK_SIZE := Vector2(50.0, 87.0)
 
 ## 商品 id（购买记录：卡片槽 = `PlayerProfile.card_slot_upgrades`，
-## 泳池清洁车 = `PlayerProfile.pool_cleaner`，钉耙 = `PlayerProfile.rake_stock`）
+## 泳池清洁车 = `PlayerProfile.pool_cleaner`，钉耙 = `PlayerProfile.rake_stock`，
+## 紫卡 = `PlayerProfile.upgrade_plants`）
 const ITEM_PACKET_UPGRADE := &"packet_upgrade"
 const ITEM_POOL_CLEANER := &"pool_cleaner"
 const ITEM_RAKE := &"rake"
+const ITEM_PLANT_GATLING := &"plant_gatling_pea"
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
 ## 没进来的（原因详见 `docs/模块/商店.md`）：
-##   · 9 张植物升级卡：plant 表有卡面，但行为没移植，买了也只是「能选一张不会动的卡」；
+##   · 9 张植物升级卡：只有机枪射手做完（四连发），其余 8 张行为没移植；
 ##   · 屋顶清洁车：屋顶关没做，`RoofCleaner` 的场景也没烘焙；
 ##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
 ##   · 坚果包扎术：坚果没有原版三段裂纹，包扎没有作用对象。
@@ -54,6 +57,7 @@ const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PACKET_UPGRADE, "page": 0, "slot": 0},
 	{"id": ITEM_POOL_CLEANER, "page": 0, "slot": 1},
 	{"id": ITEM_RAKE, "page": 0, "slot": 2},
+	{"id": ITEM_PLANT_GATLING, "page": 1, "slot": 0},
 ]
 
 ## 商品图标底图的透明度：原版 `SetColor(255,255,255,32)`（32/255）
@@ -215,6 +219,19 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 		icon.position = Vector2(-5.0, 10.0)
 		icon.size = Vector2(60.0, 61.0)
 		icon.modulate = Color.WHITE
+	elif item_id == ITEM_PLANT_GATLING:
+		## 原版 `DrawItemIcon()` 走 `DrawSeedPacket()`：整张紫卡原样画在格子上（50x70）
+		icon.visible = false
+		var card := CardRegistry.find(ModLoader.registries, _item_plant_id(item_id))
+		var packet: SeedPacketWidget = AssetRegistry.instantiate(
+			"res://src/battle/card/seed_packet_ui.tscn") as SeedPacketWidget
+		if packet != null and card != null:
+			root.add_child(packet)
+			packet.position = Vector2.ZERO
+			## `SeedPacketWidget` 用 `@onready` 拿子节点，得等 root 进树后才能 setup
+			root.ready.connect(func() -> void:
+				packet.setup(-1, card)
+				packet.set_chooser_mode())
 	else:
 		## 卡片槽：半透明种子包底图 + 「买完能到几格」
 		icon.texture = AssetRegistry.get_texture("res://pak/images/Store_PacketUpgrade.png")
@@ -293,12 +310,24 @@ func _slot_position(index: int) -> Vector2:
 	return SLOT_ROW2_ORIGIN + Vector2(SLOT_STEP * float(index - 4), 0.0)
 
 
+## 商品 → 植物 id（紫卡）；非植物商品返回空
+func _item_plant_id(item_id: StringName) -> StringName:
+	if item_id == ITEM_PLANT_GATLING:
+		return &"pvz:gatling_pea"
+	return &""
+
+
 ## 该商品当前价（内部币值，显示时 ×10）；卡片槽买满也停在最后一档（原版 `GetItemCost` 口径）
 func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
 	if item_id == ITEM_POOL_CLEANER:
 		return PlayerProfile.POOL_CLEANER_PRICE
 	if item_id == ITEM_RAKE:
 		return PlayerProfile.RAKE_PRICE
+	var plant_id := _item_plant_id(item_id)
+	if plant_id != &"":
+		var plant_price := profile.get_plant_upgrade_price(plant_id)
+		if plant_price >= 0:
+			return plant_price
 	var price := profile.get_card_slot_upgrade_price()
 	if price < 0:
 		return PlayerProfile.CARD_SLOT_UPGRADE_PRICES.back()
@@ -310,6 +339,9 @@ func _is_sold_out(profile: PlayerProfile, item_id: StringName) -> bool:
 		return profile.owns_pool_cleaner()
 	if item_id == ITEM_RAKE:
 		return profile.has_rake()
+	var plant_id := _item_plant_id(item_id)
+	if plant_id != &"":
+		return profile.owns_upgrade_plant(plant_id)
 	return profile.is_card_slot_upgrade_max()
 #endregion
 
@@ -336,6 +368,8 @@ func _on_item_pressed(item: Dictionary) -> void:
 		on_yes = _buy_pool_cleaner.bind(price)
 	elif item_id == ITEM_RAKE:
 		on_yes = _buy_rake.bind(price)
+	elif item_id == ITEM_PLANT_GATLING:
+		on_yes = _buy_plant_gatling.bind(price)
 	else:
 		Log.warn("商店：%s 还没有购买逻辑" % String(item_id))
 		return
@@ -400,6 +434,26 @@ func _buy_rake(price: int) -> void:
 	])
 	_show_message("钉耙！",
 		"现在每关开始时会多一把钉耙，帮你耙掉靠近房子的僵尸。一共 3 把，用完再来买。")
+
+
+## 扣钱 + 记下机枪射手 + 落盘；之后选卡界面才会出现这张紫卡
+func _buy_plant_gatling(price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	var plant_id := _item_plant_id(ITEM_PLANT_GATLING)
+	if profile == null or price <= 0 or profile.owns_upgrade_plant(plant_id):
+		return
+	if profile.coins < price:
+		return
+	if not profile.grant_upgrade_plant(plant_id):
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	_refresh_page()
+	Log.info("商店：买下机枪射手（-%s，余额 %s）" % [
+		BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	])
+	_show_message("机枪射手！",
+		"机枪射手已经加入你的卡组。选卡时把它带上，它一轮能连发 4 颗豌豆。")
 #endregion
 
 

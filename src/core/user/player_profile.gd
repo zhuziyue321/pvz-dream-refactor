@@ -36,6 +36,10 @@ const POOL_CLEANER_PRICE := 100
 ## 钉耙价格（原版 `STORE_ITEM_RAKE` = 20 内部币 → $200）与一次购买给的把数（原版写死 3）
 const RAKE_PRICE := 20
 const RAKE_STOCK := 3
+## 植物升级（紫卡）价格：原版 `StoreScreen::GetItemCost()`，内部币 ×10 = 美元
+const PLANT_UPGRADE_PRICES := {
+	"pvz:gatling_pea": 500,
+}
 
 var id := 0
 var name := ""
@@ -50,6 +54,8 @@ var card_slot_declines := 0
 var pool_cleaner := false
 ## 钉耙库存（原版 `mPurchases[STORE_ITEM_RAKE]`）：一次买 3 把，每关开始摆一把扣 1
 var rake_stock := 0
+## 已买过的植物升级（紫卡）id，存字符串（JSON 键 / 值只能是字符串）；原版 `mPurchases[...] > 0`
+var upgrade_plants: Array = []
 ## 已通关冒险模式周目数
 var finished_adventure := 0
 ## 三个模式的解锁标记：原版由关卡里的「礼物」掉落设置，不是只看 level
@@ -84,6 +90,7 @@ func to_dict() -> Dictionary:
 		"card_slot_declines": card_slot_declines,
 		"pool_cleaner": pool_cleaner,
 		"rake_stock": rake_stock,
+		"upgrade_plants": upgrade_plants.duplicate(),
 		"finished_adventure": finished_adventure,
 		"has_unlocked_minigames": has_unlocked_minigames,
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
@@ -110,6 +117,9 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.card_slot_declines = clampi(int(data.get("card_slot_declines", 0)), 0, 99)
 	profile.pool_cleaner = bool(data.get("pool_cleaner", false))
 	profile.rake_stock = clampi(int(data.get("rake_stock", 0)), 0, RAKE_STOCK)
+	var raw_upgrades: Variant = data.get("upgrade_plants", [])
+	if raw_upgrades is Array:
+		profile.upgrade_plants = (raw_upgrades as Array).duplicate()
 	profile.finished_adventure = maxi(int(data.get("finished_adventure", 0)), 0)
 	profile.has_unlocked_minigames = bool(data.get("has_unlocked_minigames", false))
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
@@ -187,6 +197,24 @@ func consume_rake() -> bool:
 		return false
 	rake_stock -= 1
 	return true
+
+
+## 有没有买过某张植物升级（紫卡）
+func owns_upgrade_plant(plant_id: StringName) -> bool:
+	return upgrade_plants.has(String(plant_id))
+
+
+## 记下植物升级（不动钱；扣费由调用方做）。已经有了返回 false
+func grant_upgrade_plant(plant_id: StringName) -> bool:
+	if owns_upgrade_plant(plant_id):
+		return false
+	upgrade_plants.append(String(plant_id))
+	return true
+
+
+## 某张紫卡的原版售价（内部币）；没登记返回 -1
+func get_plant_upgrade_price(plant_id: StringName) -> int:
+	return int(PLANT_UPGRADE_PRICES.get(String(plant_id), -1))
 
 
 ## 某个选关记录的当前值（没有记录 = 0 = 没通关过）

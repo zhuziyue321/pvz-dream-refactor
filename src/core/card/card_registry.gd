@@ -66,11 +66,13 @@ static func get_ids(registries: ModRegistries) -> Array[StringName]:
 	return ids
 
 
-## 本关可用的卡片：取登记顺序前 [param unlocked_count] 张，最多 [param max_slots] 张
+## 本关可用的卡片：取登记顺序前 [param unlocked_count] 张**普通卡**，最多 [param max_slots] 张
 ##
 ## 原版 `LawnApp::GetSeedsAvailable()` = `min(49, GetAwardSeedForLevel(level))`，
 ## 这里由 `BattleLevel.get_unlocked_plant_count()` 算好传进来；没有选卡界面，
 ## 所以直接取前 N 张填满卡槽（原版是玩家从 N 张里挑 6 张）。
+## 紫卡不按关卡进度解锁（原版 `HasSeedType()` 看 `mPurchases`），这里一律跳过；
+## 已买过的紫卡由 `BattleLevel.get_chooser_cards()` 追加进选卡候选池。
 static func get_available(registries: ModRegistries, unlocked_count: int,
 		max_slots: int) -> Array[CardDef]:
 	var cards: Array[CardDef] = []
@@ -82,9 +84,11 @@ static func get_available(registries: ModRegistries, unlocked_count: int,
 		return cards
 	var ids := table.get_ids()
 	var limit := mini(mini(unlocked_count, max_slots), ids.size())
-	for i in maxi(limit, 0):
-		var card := table.get_entry(ids[i]) as CardDef
-		if card != null:
+	for id: StringName in ids:
+		if cards.size() >= limit:
+			break
+		var card := table.get_entry(id) as CardDef
+		if card != null and not card.is_upgrade():
 			cards.append(card)
 	return cards
 
