@@ -905,7 +905,7 @@ func gain_level_loot(loot: String) -> void:
 		return
 	var picked_at := drop.position if is_instance_valid(drop) else _loot_spawn_position()
 	## 点开那一拍：星爆 + 飞散的币（原版 `Coin::Collect()` 里那两发），然后才开始淡出
-	_spawn_loot_collect_fx(loot_def, picked_at)
+	_spawn_loot_collect_fx(loot_def, picked_at, drop)
 	Log.info("战斗场景：战利品已收（%s / %s / 面值 %d）"
 		% [String(loot_def.id), loot_def.display_name, loot_def.coins])
 	await _fade_out_level()
@@ -919,7 +919,10 @@ func gain_level_loot(loot: String) -> void:
 ##
 ## 每一枚飞进钱袋都会 [signal Coin.scored]，宿主在 [method _add_coins] 里记账并点亮左下角钱库 ——
 ## 所以这里的币是**真钱**，`LootDef.coins` 只是给日志 / 文档看的合计值，不再单独入账。
-func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
+##
+## [param drop] 这件战利品：它点开后自己会飞向棋盘中心并放大到 2 倍，
+## 光芒要挂在它中心一起走（原版 `AttachParticle(mAttachmentID, ..., w/2, h/2)`）。
+func _spawn_loot_collect_fx(def: LootDef, at: Vector2, drop: Node2D = null) -> void:
 	if def == null or _ui_layer == null:
 		return
 	LootEffects.burst(_ui_layer, at, LootDrop.Z_INDEX + 1)
@@ -927,9 +930,10 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
 	if def.award == LootDef.Award.NOTE or def.award == LootDef.Award.CREDITS_NOTE:
 		LootEffects.present_pickup(_ui_layer, at, LootDrop.Z_INDEX + 1)
 	else:
-		## 其余奖励（钱袋 / 奖杯 / 向日葵 / 铁铲 / 种子包…）从中心喷一圈小僵尸头，
+		## 其余奖励（钱袋 / 奖杯 / 向日葵 / 铁铲 / 种子包…）从中心漾开一团光，
 		## 原版挂在奖励中心、`renderOrder - 1`，所以压在奖励下面
-		LootEffects.seed_packet_pickup(_ui_layer, at, LootDrop.Z_INDEX - 1)
+		LootEffects.seed_packet_pickup(_ui_layer, at, LootDrop.Z_INDEX - 1,
+			_follow_anchor(at, drop))
 	var plan := LootAwards.fan_out(def.award)
 	if plan.is_empty():
 		return
@@ -945,6 +949,18 @@ func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
 			## 原版角度 = PI/2 + PI*(i+1)/(n+1)：从右上方扇到左上方
 			var angle := PI * 0.5 + PI * float(index + 1) / float(count + 1)
 			coin.launch(Vector2(sin(angle), cos(angle)) * COIN_FAN_SPEED)
+
+
+## 光芒的跟随着：战利品还活着就每帧读它的中心（原版 `AttachParticle()`），
+## 飞完被释放后就停在最后一个位置（不要弹回点击点）
+func _follow_anchor(at: Vector2, drop: Node2D) -> Callable:
+	if not is_instance_valid(drop):
+		return Callable()
+	var last: Array = [at]
+	return func() -> Vector2:
+		if is_instance_valid(drop):
+			last[0] = drop.position
+		return last[0]
 
 
 ## 造一枚钱挂到 `UILayer`（屏幕坐标）：[param at] 出生点，[param bank] 钱袋落点

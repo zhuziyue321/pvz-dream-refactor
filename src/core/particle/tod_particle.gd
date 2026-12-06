@@ -53,6 +53,9 @@ extends Node2D
 ##     值是小数（原版取整），所以「1→4 在 20% 里长开」会一档一档补出来。
 ##   三者在场时优先于对应的旧键；旧键不动，别处的发射器照旧。
 ##
+## 还有一个键 `follow`：一个返回 `Vector2` 的 `Callable`，每帧把整个系统挪到那个点
+## （原版 `AttachParticle()` —— 战利品被点开后飞向棋盘中心，光芒得跟着走）。
+##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
 
@@ -105,6 +108,8 @@ var _alpha := 1.0
 var _accum := 0.0
 ## 发射器原点（SystemPosition 在其上加偏移）
 var _origin := Vector2.ZERO
+## 跟着谁走（原版 `AttachParticle()`）：每帧返回一个 `Vector2`
+var _follow := Callable()
 ## SpawnRate 的未取整余量
 var _spawn_accum := 0.0
 ## 均匀分角度已经用到第几个槽位（原版 `CircleEvenSpacing`）
@@ -127,6 +132,7 @@ static func spawn(parent: Node, at: Vector2, definition: Dictionary,
 	effect._definition = definition
 	effect._foley = foley
 	effect._origin = at
+	effect._follow = definition.get("follow", Callable())
 	effect.position = at
 	parent.add_child(effect)
 	return effect
@@ -250,6 +256,7 @@ func _random_spin_speed(min_deg: float, max_deg: float) -> float:
 
 #region 推进
 func _process(delta: float) -> void:
+	_sync_follow()
 	_accum += delta * TICK_RATE
 	var ticks := mini(floori(_accum), MAX_TICKS_PER_FRAME)
 	if ticks <= 0:
@@ -352,6 +359,16 @@ func _evaluate_alpha() -> float:
 func _system_progress() -> float:
 	var duration := maxi(int(_definition.get("system_duration", 1)), 2)
 	return clampf(float(_system_age) / float(duration - 1), 0.0, 1.0)
+
+
+## 原版 `AttachParticle()`：整个系统跟着某个点走（战利品点开后飞向棋盘中心，光芒得跟着）
+func _sync_follow() -> void:
+	if not _follow.is_valid():
+		return
+	var point: Variant = _follow.call()
+	if point is Vector2:
+		_origin = point
+		position = _origin
 
 
 ## 原版 `EmitterBox`：两个值 = 固定区间，四个值 = 起点区间→终点区间，按系统进度插值

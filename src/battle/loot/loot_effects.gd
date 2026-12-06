@@ -65,7 +65,12 @@ static func present_pickup(parent: Node, at: Vector2, z_index: int = 0) -> void:
 ##
 ## 时间轴：0 tick 第一圈闪光 → 15 tick 起光柱 → 160 tick 第四圈闪光 → 270 tick 光斑撑开 →
 ## 600 tick 白场盖住。全部压在奖励下面（`z_index`）。
-static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0) -> void:
+##
+## [param follow]：原版 `AttachParticle(mAttachmentID, aParticle, w/2, h/2)` —— 点开后奖励自己
+## 飞向棋盘中心并放大到 2 倍，这团光是**挂在他身上**一起走的。传一个返回 `Vector2` 的
+## `Callable`（战利品中心），整个粒子系统每帧跟着挪。
+static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0,
+		follow := Callable()) -> void:
 	if parent == null:
 		return
 	## 8 条光线：图 / 初始角 `ParticleSpinAngle` / 亮度 / 转速 / 保底数量轨道
@@ -80,7 +85,7 @@ static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0) -> v
 		[AWARD_RAYS2_TEXTURE, 270.0, 0.4, -41.0, -70.0, RAY_TRACK_LATE],
 	]
 	for ray: Array in rays:
-		TodParticle.spawn(parent, at, _award_ray(z_index, ray))
+		TodParticle.spawn(parent, at, _award_ray(z_index, ray, follow))
 	## `AwardGlow`：第 18% 出现，0.1 → 150 倍在寿命前 25% 里撑开，一直亮到系统结束
 	TodParticle.spawn(parent, at, _award_glow(z_index, {
 		"spawn": [[0.0, 0.18], [1.0, 0.18]],
@@ -90,7 +95,7 @@ static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0) -> v
 		"fade_from": 0.0,
 		"tint": Color.WHITE,
 		"additive": true,
-	}))
+	}, follow))
 	## `AwardFlash1~4`：整段寿命 1→25 倍、前半段恒定后半段淡到 0
 	var flashes: Array = [
 		{"spawn": [[1.0, 0.0]], "duration": 30, "system_duration": 30,
@@ -103,12 +108,12 @@ static func seed_packet_pickup(parent: Node, at: Vector2, z_index: int = 0) -> v
 			"fade_from": 0.2, "tint": Color(1.0, 1.0, 0.8), "additive": false},
 	]
 	for flash: Dictionary in flashes:
-		TodParticle.spawn(parent, at, _award_glow(z_index, flash))
+		TodParticle.spawn(parent, at, _award_glow(z_index, flash, follow))
 
 
 ## 一条光线（`AwardRay1~8`）：初始角固定、慢慢反向转；0.4 → 10 倍在寿命前 10% 里 EaseIn 长开
-static func _award_ray(z_index: int, ray: Array) -> Dictionary:
-	return {
+static func _award_ray(z_index: int, ray: Array, follow := Callable()) -> Dictionary:
+	var definition := {
 		"texture": ray[0],
 		"cols": 1,
 		"rows": 1,
@@ -129,10 +134,13 @@ static func _award_ray(z_index: int, ray: Array) -> Dictionary:
 		"additive": true,
 		"z_index": z_index,
 	}
+	if follow.is_valid():
+		definition["follow"] = follow
+	return definition
 
 
 ## 一颗光斑 / 一圈闪光：`AwardGlow.png` 按 `scale` 轨道撑开，按 `spawn` 轨道决定何时出现
-static func _award_glow(z_index: int, spec: Dictionary) -> Dictionary:
+static func _award_glow(z_index: int, spec: Dictionary, follow := Callable()) -> Dictionary:
 	var duration := int(spec.get("duration", 1500))
 	var fade_from := float(spec.get("fade_from", 0.2))
 	var definition := {
@@ -152,6 +160,8 @@ static func _award_glow(z_index: int, spec: Dictionary) -> Dictionary:
 	## `ParticleAlpha .2,50 0`：前半段恒定、后半段淡到 0（`0` 表示没这条轨道 = 恒 1）
 	if fade_from > 0.0:
 		definition["alpha_track"] = [[fade_from, 0.0], [0.0, 1.0]]
+	if follow.is_valid():
+		definition["follow"] = follow
 	return definition
 
 
