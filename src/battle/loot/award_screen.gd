@@ -27,7 +27,9 @@ signal menu_pressed
 #region 版面常量（原版 `AwardScreen` 的像素坐标）
 const BOARD_SIZE := Vector2(800.0, 600.0)
 const BACK_TEXTURE := "res://pak/images/AwardScreen_Back.jpg"
-const NOTE_PAPER_TEXTURE := "res://pak/images/ZombieNote.jpg"
+## 纸条底纸：`pak/images/ZombieNote.jpg`（颜色）+ `ZombieNote_.png`（alphagrid）烘成的 RGBA，
+## 撕边全在 alpha 里；直接铺 jpg 会是一个矩形纸块（pak 里那张 `_` 结尾的只是蒙版，见 docs/备忘）
+const NOTE_PAPER_TEXTURE := "res://assets/image/ui/ui_common/zombie_note.png"
 const BUTTON_TEXTURE := "res://pak/images/SeedChooser_Button.png"
 const BUTTON_GLOW_TEXTURE := "res://pak/images/SeedChooser_Button_Glow.png"
 const BUTTON2_TEXTURE := "res://pak/images/SeedChooser_Button2.png"
@@ -337,8 +339,10 @@ func _fill_note() -> void:
 		"res://pak/images/background2.jpg" if _note_index % 2 == 0 else "res://pak/images/background1.jpg")
 	_note_back.size = BOARD_SIZE
 	_note_paper.position = Vector2(80.0, 80.0)
-	var art_path := "res://pak/images/Zombiefinalnote.png" if _note_index == 5 \
-		else "res://pak/images/ZombieNote%d.png" % _note_index
+	## 正文图同样是烘过的 RGBA（颜色 = `ZombieNote*Black`，alpha = 同名的白字幕版）；
+	## pak 里 `ZombieNoteN.png` 只是**蒙版**（白字黑底），直接当贴图会铺一块黑底
+	var art_path := "res://assets/image/ui/ui_common/zombie_note_final.png" if _note_index == 5 \
+		else "res://assets/image/ui/ui_common/zombie_note_%d.png" % _note_index
 	_note_art.texture = AssetRegistry.get_texture(art_path)
 	_note_art.position = _note_art_position(_note_index)
 	_note_art.size = _note_art.texture.get_size() if _note_art.texture != null else Vector2.ZERO
@@ -354,7 +358,9 @@ func _fill_credits_note() -> void:
 	_note_back.texture = AssetRegistry.get_texture("res://pak/images/background6boss.jpg")
 	_note_back.size = BOARD_SIZE
 	_note_paper.position = Vector2(75.0, 60.0)
-	_note_art.texture = AssetRegistry.get_texture("res://pak/images/Credits_ZombieNote.png")
+	## 制作名单也是颜色 + alphagrid 两张（`Credits_ZombieNoteBlack` / `Credits_ZombieNote`），已烘成 RGBA
+	_note_art.texture = AssetRegistry.get_texture(
+		"res://assets/image/ui/ui_common/credits_zombie_note.png")
 	_note_art.position = Vector2(149.0, 103.0)
 	_note_art.size = Vector2(475.0, 325.0)
 	_show_note_title()

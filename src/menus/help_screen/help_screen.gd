@@ -8,6 +8,11 @@ extends Control
 ##   · 纸条上的说明 `IMAGE_ZOMBIE_NOTE_HELP` 叠在 `(131,132)`（529x323）
 ##   · 唯一按钮「主菜单」在 `(324,520)`（`IsPaperNote()` 会让按钮下移 20px）
 ##
+## 两张纸条图在 pak 里都是「颜色图 1bpp + alphagrid 灰度蒙版」分开存的，
+## 这里铺的是烘好的 RGBA：`assets/image/ui/ui_common/zombie_note.png` /
+## `zombie_note_help.png`（直接铺 `ZombieNote.jpg` 会带出矩形底，铺 `ZombieNoteHelp.png`
+## 会是一块黑底白字——那张只是蒙版）。
+##
 ## 原版这张纸条是静态图，没有可滚动文字；这里也不额外加字。
 
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
