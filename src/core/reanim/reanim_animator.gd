@@ -170,10 +170,12 @@ func set_visibility_mask(hidden: PackedStringArray, shown: PackedStringArray) ->
 ##
 ## 必须在手动推进模式（`_setup_scene(..., manual_advance = true)`）下用：`AnimationPlayer` 每帧
 ## 都会把 `visible` 轨道写回来，只有推进之后再覆盖才压得住（与僵尸部件遮罩同一套机制）。
-func set_visible_union(anim_names: Array[StringName]) -> void:
+##
+## [param all_keys] 见 `_collect_visible()`：默认只认第 0 帧（战斗动作），眨眼这类叠层要传 true。
+func set_visible_union(anim_names: Array[StringName], all_keys: bool = false) -> void:
 	_force_visible.clear()
 	for anim_name: StringName in anim_names:
-		_collect_visible(anim_name)
+		_collect_visible(anim_name, all_keys)
 	_apply_mask()
 
 
@@ -654,8 +656,13 @@ func _apply_mask() -> void:
 		sprite.visible = _is_visible_by_mask(node_name)
 
 
-## 把某条动画里「亮着」的部件收进并集（读 `visible` 轨道第 0 帧的值）
-func _collect_visible(anim_name: StringName) -> void:
+## 把某条动画里「亮着」的部件收进并集（读 `visible` 轨道的关键帧值）
+##
+## 默认只看**第 0 帧**：动作中途才亮的多半是「闪一下」的部件 —— 各射手的 `shooting` 都在中段
+## 亮一帧 `*_blink`（枪口 / 眼神），整段按住就变成常驻。
+## [param all_keys] 为 true 时扫全部关键帧：眨眼这种「本体不动、闭眼帧在中段」的叠层必须用它，
+## 否则闭眼那一帧本身会被并集压掉（看着就是「不眨眼」）。
+func _collect_visible(anim_name: StringName, all_keys: bool = false) -> void:
 	if anim_name == &"":
 		return
 	for player: AnimationPlayer in _players:
@@ -670,8 +677,18 @@ func _collect_visible(anim_name: StringName) -> void:
 			var path_text := String(animation.track_get_path(index))
 			if not path_text.ends_with(":visible") or animation.track_get_key_count(index) <= 0:
 				continue
-			if bool(animation.track_get_key_value(index, 0)):
+			if _track_lights_up(animation, index, all_keys):
 				_force_visible[path_text.trim_suffix(":visible")] = true
+
+
+## 一条 `visible` 轨道会不会把部件点亮：默认看第 0 帧，[param all_keys] 时看任意一帧
+func _track_lights_up(animation: Animation, index: int, all_keys: bool) -> bool:
+	if not all_keys:
+		return bool(animation.track_get_key_value(index, 0))
+	for key in animation.track_get_key_count(index):
+		if bool(animation.track_get_key_value(index, key)):
+			return true
+	return false
 
 
 ## 并集模式下仍然要显示的部件（`shown` 前缀压过一切）
