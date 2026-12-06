@@ -4,6 +4,6 @@
 	"version": "0.2.0",
 	"entry": "main.gd",
 	"author": "PVZ-Dream-Refactor",
-	"description": "在设置面板注册「调试」页（创造模式开关），并在战斗中挂「直接过关」按钮（仅用于调试）。",
+	"description": "在设置面板注册「调试」页：创造模式开关 + 直接过关按钮（仅用于调试）。",
 	"enabled": true
 }
