@@ -150,7 +150,6 @@ func _ready() -> void:
 	_pause_dialog.main_menu_requested.connect(_return_to_menu)
 	_hide_overlay()
 	_create_tutorial_ui()
-	_create_ready_set_layer()
 	ModLoader.events.subscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
 	ModLoader.events.subscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
 	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
