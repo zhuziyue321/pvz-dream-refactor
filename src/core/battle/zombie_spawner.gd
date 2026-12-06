@@ -116,7 +116,7 @@ func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 ## 开场预生成整关出怪表（原版 `PickZombieWaves()` 在进关时就填好 `mZombiesInWave`）
 ##
 ## 提前算好有两个好处：展示僵尸统计的就是真正会出的僵尸；波次开始时不再掷骰，
-## 续玩 / 重开也走同一份表。
+## 重开同一局也走同一份表。
 func _build_wave_plan() -> void:
 	_wave_plan.clear()
 	if manager == null or manager.level == null:

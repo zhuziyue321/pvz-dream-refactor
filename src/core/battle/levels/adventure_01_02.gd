@@ -53,18 +53,6 @@ func get_first_wave_delay(round_index: int = 1) -> float:
 
 func run_flow(host: Node) -> void:
 	_host = host
-	if _has_resume_snapshot():
-		## 续玩：草皮早就铺好了，直接铺满，不重播过场
-		await roll_sod(true)
-		await init_lawn_mover(true)
-		if _is_cancelled():
-			return
-		await start_battle()
-		if _is_cancelled():
-			return
-		await gain(complete_loot)
-		return
-
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
 	await show_zombie(zombie_list)
 	if _is_cancelled():

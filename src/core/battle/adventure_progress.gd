@@ -6,7 +6,7 @@ extends RefCounted
 ##   · **这一关怎么打**（场景 / 波数 / 首波 / 特殊规则）在关卡脚本里，见 `BattleLevel` 与
 ##     `src/core/battle/levels/adventure_XX_YY.gd`；本类只负责「该打第几关」；
 ##   · `PlayerProfile`（`user://users/<id>/profile.json`）：下一关 / 金币 / 周目 / 模式解锁的权威；
-##   · `AdventureSave`（`user://users/<id>/adventure.json`）：每关通关记录 / 奖励 / 续玩快照。
+##   · `AdventureSave`（`user://users/<id>/adventure.json`）：每关通关记录 / 奖励。
 ##
 ## 关卡序号口径照原版：1 = 1-1，50 = 5-10。
 ##
@@ -94,10 +94,9 @@ static func complete_level(level: int, coins: int, is_replay_override: bool = fa
 	var current_round := profile.finished_adventure + 1
 	var replay := is_replay_override or level < profile.level
 
-	## 明细先落：记录 + 清续玩快照
+	## 明细先落：记录
 	var save := AdventureSave.load_from_dir(UserManager.get_current_user_dir())
 	save.mark_cleared(level, current_round, coins)
-	save.clear_battle_snapshot()
 	save.save()
 
 	profile.add_coins(coins)
@@ -146,43 +145,4 @@ static func complete_level(level: int, coins: int, is_replay_override: bool = fa
 		"is_replay": replay,
 	})
 	return result
-#endregion
-
-
-#region 关卡内续玩
-## 把当前战斗流程的快照写进冒险存档（退出战斗时调）
-static func save_battle_snapshot(flow: BattleFlow) -> bool:
-	if flow == null:
-		return false
-	var dir := UserManager.get_current_user_dir()
-	if dir.is_empty():
-		return false
-	var save := AdventureSave.load_from_dir(dir)
-	save.set_battle_snapshot(flow.to_dict())
-	save.save()
-	return true
-
-
-## 取某关的续玩快照；没有 / 关卡对不上返回空字典
-static func load_battle_snapshot(level: int) -> Dictionary:
-	var dir := UserManager.get_current_user_dir()
-	if dir.is_empty():
-		return {}
-	var save := AdventureSave.load_from_dir(dir)
-	var snapshot := save.get_battle_snapshot()
-	if snapshot.is_empty():
-		return {}
-	if int(snapshot.get("level", 0)) != level:
-		return {}
-	return snapshot
-
-
-## 丢掉续玩快照（主动放弃 / 通关后）
-static func clear_battle_snapshot() -> void:
-	var dir := UserManager.get_current_user_dir()
-	if dir.is_empty():
-		return
-	var save := AdventureSave.load_from_dir(dir)
-	save.clear_battle_snapshot()
-	save.save()
 #endregion

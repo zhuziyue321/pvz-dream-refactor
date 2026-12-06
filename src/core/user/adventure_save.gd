@@ -5,13 +5,13 @@ extends RefCounted
 ## 分工（**不要双份状态**）：
 ##   · 「下一关 / 金币 / 周目 / 模式解锁」的权威在 `PlayerProfile`
 ##     （`user://users/<id>/profile.json`），主菜单也直接读它；
-##   · 本文件只放个人档之外的大块明细：每关通关记录、已解锁的奖励 id、
-##     以及关卡内续玩快照（`battle`）。
+##   · 本文件只放个人档之外的大块明细：每关通关记录、已解锁的奖励 id。
 ## 关卡号 → 进关参数 / 通关推进的规则不在本类，见 `AdventureProgress`。
 ##
 ## 与原版的对照：
-##   · 原版 `PlayerInfo` 把所有东西塞进 `user<id>.dat`，每关续玩另存 `SaveGame` 文件；
-##     这里按「索引进 users.json、基础档与明细进用户目录」拆开（架构文档 §5 的口径）。
+##   · 原版 `PlayerInfo` 把所有东西塞进 `user<id>.dat`，每关续玩另存 `SaveGame` 文件
+##     （本作不做关卡内续玩，只记录通关进度）；这里按「索引进 users.json、
+##     基础档与明细进用户目录」拆开（架构文档 §5 的口径）。
 ##   · 原版记录里有 `Round`（这关是第几周目通的），二周目的「进度清零」靠比较它算出来，
 ##     不删记录 —— 这里保留同一口径（`is_cleared()` 的 `round` 参数）。
 ##
@@ -27,8 +27,6 @@ const VERSION := 1
 var records: Dictionary = {}
 ## 冒险奖励已解锁的条目 id（如植物 / 道具的注册表 id；目前没有奖励表，先留空数组）
 var unlocked_items: Array[String] = []
-## 关卡内续玩快照（`BattleFlow.to_dict()` 的形状 + 各自系统的状态；空 = 没有存档）
-var battle: Dictionary = {}
 
 ## 存档所在目录（`user://users/<id>`）；空 = 没有当前用户
 var _dir: String = ""
@@ -157,21 +155,6 @@ func unlock_item(item_id: String) -> bool:
 		return false
 	unlocked_items.append(item_id)
 	return true
-
-
-## 写一份关卡内续玩快照（`{}` = 清空）
-func set_battle_snapshot(state: Dictionary) -> void:
-	battle = state.duplicate(true)
-
-
-## 读关卡内续玩快照（副本；没有返回空字典）
-func get_battle_snapshot() -> Dictionary:
-	return battle.duplicate(true)
-
-
-## 清掉续玩快照（通关 / 主动放弃时）
-func clear_battle_snapshot() -> void:
-	battle.clear()
 #endregion
 
 
@@ -181,7 +164,6 @@ func _to_dict() -> Dictionary:
 		"version": VERSION,
 		"records": records.duplicate(true),
 		"unlocked_items": unlocked_items.duplicate(),
-		"battle": battle.duplicate(true),
 	}
 
 
@@ -194,8 +176,6 @@ func _apply_dict(data: Dictionary) -> void:
 		return
 	records = _read_records(data.get("records", {}))
 	unlocked_items = _read_string_array(data.get("unlocked_items", []))
-	var saved_battle: Variant = data.get("battle", {})
-	battle = (saved_battle as Dictionary).duplicate(true) if saved_battle is Dictionary else {}
 
 
 ## 记录表清洗：键必须能转正整数，值必须带 `cleared` 语义；脏数据直接丢

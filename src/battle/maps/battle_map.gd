@@ -279,16 +279,11 @@ func _make_sod_source(texture: Texture2D, layer: Dictionary, full_width: float) 
 
 ## 草皮从左往右铺开（原版 `CutScene::Update()` 的 `TimeRollSodStart..End`，6000~8000ms）
 ##
-## 起卷的同一刻撒泥 + 响 digger（`SodRollEffect`），铺满即返回；
-## [param instant] 为 true 时直接铺满（续玩快照 / 跳过过场）；没有揭示层的关直接返回。
-func play_sod_reveal(instant: bool = false) -> void:
+## 起卷的同一刻撒泥 + 响 digger（`SodRollEffect`），铺满即返回；没有揭示层的关直接返回。
+func play_sod_reveal() -> void:
 	if _sod_played or _sod_reveal_clips.is_empty():
 		return
 	_sod_played = true
-	if instant:
-		for i in _sod_reveal_clips.size():
-			_sod_reveal_clips[i].size.x = _sod_reveal_widths[i]
-		return
 	_sod_tween = create_tween()
 	_sod_tween.set_parallel(true)
 	for i in _sod_reveal_clips.size():

@@ -264,14 +264,12 @@ func hide_seed_bank() -> void:
 
 ## 卡槽栏从屏幕上方落到 (0,0)（原版 `CutScene::AnimateBoard()` 的 `TimeSeedBankOnStart ~ End`：
 ## 250 tick、`CURVE_EASE_IN_OUT`；固定卡组关卡这一拍整体后移到草皮铺完、开打之前）
-##
-## `instant = true` 用于续玩快照 / 跳过过场（原版 `CutScene::CancelIntro()` 直接摆到落位）。
-func introduce_seed_bank(instant: bool = false) -> void:
+func introduce_seed_bank() -> void:
 	if _seed_bank_revealed:
 		return
 	_kill_seed_bank_tween()
 	_seed_bank_revealed = true
-	if instant or SEED_BANK_SLIDE_TIME <= 0.0:
+	if SEED_BANK_SLIDE_TIME <= 0.0:
 		_seed_bank_slot.position.y = 0.0
 	else:
 		_seed_bank_tween = create_tween()

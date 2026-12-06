@@ -53,7 +53,7 @@ const REGISTRY_REJECTED := &"registry.rejected"
 const BATTLE_LEVEL_ENTERED := &"battle.level_entered"
 ## 关卡结算完成：`{won, level, next_level, round, unlocked, coins, result}`
 const BATTLE_LEVEL_FINISHED := &"battle.level_finished"
-## 中途退出关卡：`{level, saved_snapshot}`
+## 中途退出关卡：`{level}`
 const BATTLE_LEVEL_EXITED := &"battle.level_exited"
 ## 战斗段第一次开打：`{level_id}`
 const BATTLE_STARTED := &"battle.started"

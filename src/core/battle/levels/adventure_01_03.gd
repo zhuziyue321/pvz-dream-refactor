@@ -36,16 +36,6 @@ func _init() -> void:
 
 func run_flow(host: Node) -> void:
 	_host = host
-	if _has_resume_snapshot():
-		await init_lawn_mover(true)
-		if _is_cancelled():
-			return
-		await start_battle()
-		if _is_cancelled():
-			return
-		await gain(complete_loot)
-		return
-
 	var zombie_list: Array[StringName] = [&"pvz:normal", &"pvz:cone"]
 	await show_zombie(zombie_list)
 	if _is_cancelled():

@@ -459,13 +459,6 @@ func _is_cancelled() -> bool:
 	if _host.has_method("is_flow_cancelled"):
 		return bool(_host.is_flow_cancelled())
 	return false
-
-
-## 有没有这一关的续玩快照（不消费；真正的取用由开战事件做）
-func _has_resume_snapshot() -> bool:
-	if _host == null or not is_instance_valid(_host) or not _host.has_method("has_resume_snapshot"):
-		return false
-	return bool(_host.has_resume_snapshot())
 #endregion
 
 

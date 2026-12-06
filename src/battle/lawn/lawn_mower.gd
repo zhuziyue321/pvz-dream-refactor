@@ -225,14 +225,6 @@ static func _tod_ease_in_out(t: float) -> float:
 	return _tod_curve_s(_tod_curve_s(t))
 
 
-## 续玩快照直接落位：车已经在这一局里待命过，不再重播入场
-func snap_to_ready() -> void:
-	_intro_running = false
-	position.x = STAND_X
-	state = State.READY
-	set_process(true)
-
-
 func _on_rolled_in() -> void:
 	_intro_running = false
 	if state == State.ROLLING_IN:

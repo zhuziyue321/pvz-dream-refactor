@@ -92,10 +92,6 @@ const TICKS_PER_SECOND := 100.0
 const FLAG_WAVE_EVERY := 10
 ## 单次 `advance()` 最多推进多少 tick（掉帧 / 断点续跑时别一口气冲掉好几波）
 const MAX_TICKS_PER_ADVANCE := 100
-## 存档阶段版本：`to_dict` 写、`restore` 读。
-## v1 = 流程化前的 6 阶段（IDLE/INTRO/CHOOSE_CARDS/BATTLE/WIN/LOSE），
-## v2 = 只保留战斗段的 4 阶段（IDLE/BATTLE/WIN/LOSE）—— 入场与选卡已归流程事件。
-const PHASE_VERSION := 2
 
 ## 当前阶段
 var phase: Phase = Phase.IDLE
@@ -215,7 +211,7 @@ func notify_house_reached() -> void:
 	finished.emit(false)
 
 
-## 流程是否还在进行（只有战斗段算「进行中」，存档快照只在这一段有效）
+## 流程是否还在进行（只有战斗段算「进行中」）
 func is_running() -> bool:
 	return phase == Phase.BATTLE
 
@@ -262,101 +258,6 @@ func get_countdown() -> float:
 ## 大波倒计时还剩多少秒（0 = 没有大波预告在进行）
 func get_huge_wave_countdown() -> float:
 	return float(maxi(_huge_wave_ticks, 0)) / TICKS_PER_SECOND
-
-
-#region 存档（冒险模式的关卡内续玩）
-## 序列化为可直接进 JSON 的字典；只存流程自己的状态，实体状态归各自的系统
-func to_dict() -> Dictionary:
-	return {
-		"phase_version": PHASE_VERSION,
-		"level": level,
-		"round": round,
-		"phase": int(phase),
-		"wave": wave,
-		"wave_count": wave_count,
-		"first_wave_delay": first_wave_delay,
-		"countdown_ticks": _countdown_ticks,
-		"countdown_start_ticks": _countdown_start_ticks,
-		"huge_wave_ticks": _huge_wave_ticks,
-		"final_wave_sound_ticks": _final_wave_sound_ticks,
-		"wave_health_start": _wave_health_start,
-		"health_to_next_wave": _health_to_next_wave,
-		"elapsed": elapsed,
-		"all_waves_spawned": all_waves_are_spawned,
-	}
-
-
-## 从存档恢复（读档后由 `BattleEventStartBattle` 接着 `advance()`）；
-## 数据不合法返回 false 并保持原状
-func restore(state: Dictionary) -> bool:
-	var restored_level := int(state.get("level", 0))
-	var restored_waves := int(state.get("wave_count", 0))
-	if restored_level <= 0 or restored_waves <= 0:
-		Log.error("BattleFlow.restore：存档缺少 level / wave_count，恢复被拒绝")
-		return false
-	if restored_level != level:
-		Log.error("BattleFlow.restore：存档关卡 %d 与当前关卡 %d 不符，恢复被拒绝"
-			% [restored_level, level])
-		return false
-	var restored_round := int(state.get("round", round))
-	if restored_round != round:
-		Log.error("BattleFlow.restore：存档周目 %d 与当前周目 %d 不符，恢复被拒绝"
-			% [restored_round, round])
-		return false
-	var restored_phase := _migrate_phase(int(state.get("phase", Phase.BATTLE)),
-		int(state.get("phase_version", 1)))
-	if restored_phase == Phase.IDLE:
-		## 只会在「存档没写阶段」这类脏数据上出现；战斗段快照一律按进行中处理
-		restored_phase = Phase.BATTLE
-	if restored_phase == Phase.WIN or restored_phase == Phase.LOSE:
-		Log.error("BattleFlow.restore：存档已是胜负状态（%d），恢复被拒绝" % int(restored_phase))
-		return false
-	wave_count = restored_waves
-	wave = clampi(int(state.get("wave", 0)), 0, wave_count)
-	first_wave_delay = maxf(float(state.get("first_wave_delay", first_wave_delay)), 0.0)
-	_countdown_ticks = _restore_countdown_ticks(state)
-	_countdown_start_ticks = maxi(
-		int(state.get("countdown_start_ticks", _countdown_ticks)), _countdown_ticks)
-	_huge_wave_ticks = clampi(int(state.get("huge_wave_ticks", 0)), 0, HUGE_WAVE_COUNTDOWN)
-	_final_wave_sound_ticks = clampi(
-		int(state.get("final_wave_sound_ticks", 0)), 0, FINAL_WAVE_SOUND_DELAY_TICKS)
-	_wave_health_start = maxi(int(state.get("wave_health_start", 0)), 0)
-	_health_to_next_wave = int(state.get("health_to_next_wave", -1))
-	_tick_accum = 0.0
-	elapsed = maxf(float(state.get("elapsed", 0.0)), 0.0)
-	all_waves_are_spawned = bool(state.get("all_waves_spawned", wave >= wave_count))
-	_set_phase(restored_phase)
-	return true
-
-
-## 倒计时读档：新档存 tick，旧档（只存秒）按 100 tick/秒 折算
-func _restore_countdown_ticks(state: Dictionary) -> int:
-	if state.has("countdown_ticks"):
-		return maxi(int(state.get("countdown_ticks", 0)), 0)
-	return maxi(roundi(float(state.get("countdown", 0.0)) * TICKS_PER_SECOND), 0)
-
-
-## 存档阶段 → 现枚举。旧档（v1）的入场 / 选卡一律落到 BATTLE ——
-## 那两个阶段现在是流程事件，不该再出现在战斗段里。
-func _migrate_phase(raw: int, version: int) -> Phase:
-	if version < PHASE_VERSION:
-		match raw:
-			4:
-				return Phase.WIN
-			5:
-				return Phase.LOSE
-			_:
-				return Phase.BATTLE
-	match raw:
-		0:
-			return Phase.IDLE
-		2:
-			return Phase.WIN
-		3:
-			return Phase.LOSE
-		_:
-			return Phase.BATTLE
-#endregion
 
 
 #region 内部

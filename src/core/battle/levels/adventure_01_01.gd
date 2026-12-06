@@ -39,18 +39,6 @@ func _init() -> void:
 
 func run_flow(host: Node) -> void:
 	_host = host
-	if _has_resume_snapshot():
-		## 续玩：草皮早就铺好了，直接铺满，不重播过场
-		await roll_sod(true)
-		await init_lawn_mover(true)
-		if _is_cancelled():
-			return
-		await start_battle()
-		if _is_cancelled():
-			return
-		await gain(complete_loot)
-		return
-
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
 	var cleared := is_cleared()
 

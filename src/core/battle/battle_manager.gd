@@ -24,7 +24,7 @@ extends Node
 ## 时序：`BattleFlow.advance()` 仍由 `BattleEventStartBattle` 每帧调（开战那一段的节奏归流程），
 ## 本类只推进卡槽冷却与管理实体；`phase_changed` 等信号从流程转发出去。
 
-## 开战（战斗段第一次进入 BATTLE；续玩恢复也算）
+## 开战（战斗段第一次进入 BATTLE）
 signal battle_started()
 ## 战斗段阶段变化（`BattleFlow.Phase`）
 signal phase_changed(phase: int, previous: int)
@@ -79,7 +79,7 @@ var _zombies: Array[Zombie] = []
 var _plant_cells: Dictionary = {}
 ## 本场累计出过的僵尸数（清场判定的门槛：从没出过怪就不算「打完」）
 var _spawned_zombies: int = 0
-## `battle_started` 是否已经发过（续玩恢复也会进 BATTLE）
+## `battle_started` 是否已经发过
 var _started_emitted := false
 ## `battle_finished` 是否已经发过（流程的 WIN / LOSE 只应结算一次）
 var _finished_emitted := false
@@ -456,19 +456,15 @@ func get_zombie_spawn_position(lane: int) -> Vector2:
 ## 由关卡流程的 `init_lawn_mover()` 调 —— 那一刻「展示僵尸 → 选卡 → 铺草皮」已经演完，
 ## 车在这里才第一次被建出来（原版 `CutScene` 也是到 `TimeRollSodEnd` 才生车），
 ## 所以开场预览 / 选卡阶段场上根本没有车。没有小推车的关只留一条日志。
-func play_lawn_mower_intro(instant: bool = false) -> void:
+func play_lawn_mower_intro() -> void:
 	_ensure_mowers()
 	if _mowers.is_empty():
 		return
 	var pending := _mowers.duplicate()
 	pending.sort_custom(func(a: LawnMower, b: LawnMower) -> bool: return a.lane > b.lane)
 	for i in range(pending.size()):
-		if instant:
-			pending[i].snap_to_ready()
-		else:
-			pending[i].play_intro(float(i) * 0.05)
-	Log.info("战斗管理器：小推车入场（%d 辆%s）"
-		% [pending.size(), "，直接落位" if instant else ""])
+		pending[i].play_intro(float(i) * 0.05)
+	Log.info("战斗管理器：小推车入场（%d 辆）" % pending.size())
 
 
 ## 有僵尸进屋（原版 `ZombiesWon()`）：这一行还有车就触发推车，否则判负

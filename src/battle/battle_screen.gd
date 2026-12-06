@@ -30,8 +30,9 @@ extends Control
 ## 清场判定归 `BattleManager`（最后一波发完 + 场上无存活僵尸 → `notify_battle_cleared()`）。
 ##
 ## 进关链路：主菜单冒险过场 → `BattleLauncher.enter(entry)` → 本场景 `_ready()` 里 `take()`。
-## 退出：ESC / 右上菜单按钮 → 暂停面板 → 返回主菜单（进行中存续玩快照）；
-## 胜利 / 失败由流程末尾的 `gain` 事件收尾。
+## 退出：ESC / 右上菜单按钮 → 暂停面板 → 返回主菜单；
+## 胜利 / 失败由流程末尾的 `gain` 事件收尾：胜利先掉**本关战利品**（`gain_level_loot()`，
+## 见 `模块/战利品.md`），玩家点开、播完动画才 `finish_level()` 结算。
 
 ## 回主菜单（与 `BattleLauncher.START_MENU_PATH` 同源）
 const START_MENU_SCENE := "res://src/menus/start_menu/start_menu.tscn"
@@ -80,6 +81,25 @@ const READY_SET_ORIGIN := Vector2(400.0, 324.0)
 const READY_SET_SECONDS := 1.75
 ## 原版 `SOUND_READYSETPLANT`，与字卡同时起
 const READY_SET_SOUND := "res://pak/sounds/readysetplant.ogg"
+## 关卡结束的战利品：礼物盒 + 战利品图标（原版 `Coin` 的关卡奖励那几支，见 `模块/战利品.md`）
+const LOOT_SCENE := "res://src/battle/loot/loot_drop.tscn"
+## 胜利后先停这一拍再掉战利品（原版 `FadeOutLevel()` 之后才逐辆把没用的推车换成金币）
+const LOOT_DROP_DELAY := 1.2
+## 战利品掉在棋盘上的位置兜底（最后一只僵尸的位置取不到时 = 草坪中央）
+const LOOT_FALLBACK_CELL := Vector2(400.0, 300.0)
+## 战利品在棋盘上的可落范围（点在屏幕外就点不到了）
+const LOOT_BOARD_X_MIN := 80.0
+const LOOT_BOARD_X_MAX := 720.0
+const LOOT_BOARD_Y_MIN := 140.0
+const LOOT_BOARD_Y_MAX := 540.0
+## 种子包战利品图标相对卡片缩放的放大倍数（礼物盒上方那块地方比 50x70 的卡面大）
+const LOOT_SEED_SCALE := 1.6
+## 等玩家点开战利品的上限（`LootDrop` 自己 25 秒也会自动收，这里只防意外）
+const LOOT_WAIT_TIMEOUT := 30.0
+## 等玩家点开战利品的轮询间隔
+const LOOT_WAIT_STEP := 0.2
+## 胜利音效（原版 `Board::FadeOutLevel()` → `FOLEY_WINMUSIC`）
+const SFX_WIN_MUSIC := "res://pak/sounds/winmusic.ogg"
 
 @onready var _map_slot: Control = $MapSlot
 @onready var _sun_layer: Control = $SunLayer
@@ -122,11 +142,16 @@ var _timeline: BattleTimelineRunner = null
 var _leaving := false
 ## 是否已经结算过（`gain` 与驱动器兜底都调 `finish_level()`，这里保证只结算一次）
 var _level_finished := false
+## 本关掉出来的战利品（结算面板显示用；没掉 / 失败时是 null）
+var _level_loot: LootDef = null
+## 本关战利品入账的金币（写进通关记录；原版关卡奖励本身不给钱，模组战利品可以配）
+var _level_coins := 0
+## 最后一只僵尸倒下的位置（棋盘坐标；战利品就掉在那里，原版掉最后一只僵尸处）
+var _last_zombie_death := Vector2.ZERO
+## 场上还没被点开的战利品（退出关卡时要一起清掉）
+var _loot_drop: LootDrop = null
 ## HUD 累计时间
 var _hud_accum := 0.0
-## 续玩快照（进关时读一次；`has_resume_snapshot()` 与开战事件共用）
-var _resume_snapshot: Dictionary = {}
-var _resume_snapshot_loaded := false
 ## 暂停菜单里打开的图鉴覆盖层（原版 `AlmanacDialog` 的模态子对话框）
 var _almanac: Control = null
 ## 图鉴关掉之后要不要把暂停菜单亮回来（从暂停菜单进 = 要；从选卡界面进 = 不要）
@@ -169,9 +194,8 @@ func _ready() -> void:
 	_create_seed_bank()
 	if not _create_hud():
 		return
-	## 要选卡的关卡：从进关起卡槽卡片与铲子先不画（原版过场里卡槽是空的，选完才落卡）；
-	## 续玩快照会跳过选卡，卡组直接用存档里那份，不能再藏
-	if _level_def != null and _level_def.can_choose_cards and not has_resume_snapshot():
+	## 要选卡的关卡：从进关起卡槽卡片与铲子先不画（原版过场里卡槽是空的，选完才落卡）
+	if _level_def != null and _level_def.can_choose_cards:
 		_hud.set_chooser_mode(true)
 	if not _create_flow():
 		return
@@ -306,9 +330,6 @@ func _create_hud() -> bool:
 	_hud.setup(_seed_bank)
 	## 卡槽栏的出场照原版过场：进关时整条藏在屏幕上方，选卡那一刻 / 固定卡组关的开打前才落下
 	## （`CutScene::StartLevelIntro()` → `AnimateBoard()`，见 `模块/卡槽.md`）。
-	## 续玩快照会跳过整段过场，卡槽直接摆到位（原版 `CutScene::CancelIntro()`）。
-	if has_resume_snapshot():
-		_hud.introduce_seed_bank(true)
 	## 铲子要通关 1-4 才解锁（原版 `CutScene`：`mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画）；
 	## 非冒险模式（迷你游戏等）照原版直接画
 	_hud.set_shovel_enabled(_level_def.adventure_level <= 0 \
@@ -340,11 +361,9 @@ func _place_layers() -> void:
 ## 进关的「{用户名}的房子」白字：原版 `CutScene::StartLevelIntro()` 在过场一开始就
 ## `DisplayAdvice(aHouseMessage, MESSAGE_STYLE_HOUSE_NAME)`（2.5 秒后淡出，时长见 `HouseNameNotice`）。
 ##
-## 只在**这一局的过场真播**时出：续玩快照跳过整段过场，按原版 `CutScene::CancelIntro()`
-## （`ClearAdvice` 掉 HOUSE_NAME）也不出。原版对生存 / 挑战模式改显挑战名，
-## 那些模式还没移植，这里先只做冒险关卡。
+## 原版对生存 / 挑战模式改显挑战名，那些模式还没移植，这里先只做冒险关卡。
 func _create_house_name_notice() -> void:
-	if has_resume_snapshot() or _ui_layer == null:
+	if _ui_layer == null:
 		return
 	if _level_def == null or _level_def.adventure_level <= 0:
 		return
@@ -383,7 +402,7 @@ func _house_name_suffix() -> String:
 			return "的房子"
 
 
-## 造战斗段执行器并套参数；开打 / 恢复快照由流程事件决定，这里只准备实例
+## 造战斗段执行器并套参数；开打由流程事件决定，这里只准备实例
 ##
 ## 波次的「什么时候发生什么」全在 `BattleFlow` 里（原版 `Board::UpdateZombieSpawning()`），
 ## 本脚本只把它的提示信号接到 HUD / 音效上：大波预告、首波 / 旗帜波警报、最后一波大字与音效。
@@ -417,11 +436,12 @@ func _create_manager() -> bool:
 	_manager.battle_started.connect(_on_battle_started)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)
+	## 战利品落在最后一只僵尸倒下的地方（原版 `last_battle_finish_glo_pos`）
+	_manager.zombie_died.connect(_on_zombie_died_for_loot)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
-	## 正常进关落在原版过场起点（底图最左侧的房子）再右移看僵尸；续玩快照跳过整段过场，
-	## 直接停在归位点，免得整局都歪在房子那一侧（原版 `CutScene::CancelIntro()`）
+	## 进关落在原版过场起点（底图最左侧的房子）再右移看僵尸
 	if _camera != null:
-		_camera.bind(_map, has_resume_snapshot())
+		_camera.bind(_map)
 	return true
 
 
@@ -536,18 +556,6 @@ func get_battle_flow() -> BattleFlow:
 ## 流程是否已被取消（退出关卡 / 切场景）；事件与关卡脚本在每个 await 后都该问一次
 func is_flow_cancelled() -> bool:
 	return _leaving
-
-
-## 有没有这一关的续玩快照（读到缓存，不消费）
-func has_resume_snapshot() -> bool:
-	_ensure_resume_snapshot()
-	return not _resume_snapshot.is_empty()
-
-
-## 取续玩快照（开战事件用；同一份缓存，避免重复读盘）
-func take_resume_snapshot() -> Dictionary:
-	_ensure_resume_snapshot()
-	return _resume_snapshot
 
 
 ## 展示僵尸：把本关整关出怪表摆到街道上（原版 `CutScene::PlaceStreetZombies()`）
@@ -735,7 +743,158 @@ func is_level_failed() -> bool:
 	return _flow != null and _flow.phase == BattleFlow.Phase.LOSE
 
 
-## 收尾：通关推进 / 失败清快照 / 弹结算面板（流程的 `gain` 与驱动器都会调，幂等）
+#region 关卡战利品
+## 胜利后的战利品：把本关奖励掉在草坪上，等玩家点开、播完动画才返回（`BattleEventGain` 调）
+##
+## 名字取关卡脚本的 `complete_loot`；空串 / 重玩已通关的关 / 名字没登记 → 落回奖杯。
+## 掉落物建不出来（场景 / 贴图坏了）时直接返回，流程照旧结算：少看一次表演不能把玩家卡住。
+func gain_level_loot(loot: String) -> void:
+	if _leaving or _level_finished:
+		return
+	var loot_def := _pick_level_loot(loot)
+	if loot_def == null:
+		Log.warn("战斗场景：本关战利品「%s」取不到，跳过掉落直接结算" % loot)
+		return
+	_level_loot = loot_def
+	## 胜利后玩家不能再种 / 拿卡（原版 `FadeOutLevel()` 只留下点战利品这类拾取）
+	_lock_after_win()
+	_play_sfx(SFX_WIN_MUSIC)
+	await _wait(LOOT_DROP_DELAY)
+	if not is_instance_valid(self) or _leaving:
+		return
+	var drop := _spawn_loot_drop(loot_def)
+	if drop == null:
+		return
+	await _wait_loot_picked(drop)
+	if not is_instance_valid(self) or _leaving:
+		return
+	_level_coins += loot_def.coins
+	Log.info("战斗场景：战利品已收（%s / %s / 金币 +%d）"
+		% [String(loot_def.id), loot_def.display_name, loot_def.coins])
+
+
+## 本关该掉哪件战利品
+##
+## 原版 `Challenge::SpawnLevelAward()` 的三支：冒险首通给本关奖励、重打给奖杯；
+## 没有专属奖励的关也是奖杯。`is_level_cleared()` 是「曾经通关过」，正好对应 `mIsReplay`。
+func _pick_level_loot(loot: String) -> LootDef:
+	var loot_id := loot.strip_edges()
+	if loot_id.is_empty() or is_level_cleared():
+		loot_id = String(LootRegistry.DEFAULT_LOOT)
+	return LootRegistry.find(ModLoader.registries, loot_id)
+
+
+## 胜利后锁住草坪操作：手上拿着的卡 / 铲子放下，目标格幽灵与 HUD 铲子一起收回
+func _lock_after_win() -> void:
+	set_operation_allowed(false)
+	if _hand != null:
+		_hand.clear()
+	_clear_placement_preview()
+	if _hud != null:
+		_hud.clear_shovel()
+
+
+## 掉出一件战利品：贴图类自己建图标，种子包类用植物 idle 首帧（与卡面同一套缩放表）
+##
+## 挂 `UILayer`（屏幕坐标，不跟相机）：点开后飞向视口中心，飞行不受镜头位置影响。
+func _spawn_loot_drop(def: LootDef) -> LootDrop:
+	var instance := AssetRegistry.instantiate(LOOT_SCENE)
+	var drop := instance as LootDrop
+	if drop == null:
+		Log.error("战斗场景：战利品场景实例化失败（%s）" % LOOT_SCENE)
+		if instance != null:
+			instance.free()
+		return null
+	var icon := _make_loot_icon(def)
+	if not drop.setup(def, icon, get_viewport_rect().size * 0.5):
+		if icon != null and is_instance_valid(icon):
+			icon.free()
+		drop.free()
+		return null
+	_ui_layer.add_child(drop)
+	## 入树之后才定格首帧：`AnimationPlayer` 不在树里时 `play()/pause()` 不生效
+	_play_loot_icon_static(icon)
+	_loot_drop = drop
+	drop.begin_drop(_loot_spawn_position())
+	Log.info("战斗场景：掉落战利品 %s（%s）" % [String(def.id), def.display_name])
+	return drop
+
+
+## 战利品图标：贴图类返回 null（`LootDrop` 自己建 `Sprite2D`），种子包类返回植物动画
+func _make_loot_icon(def: LootDef) -> Node2D:
+	if def == null or def.kind != LootDef.Kind.SEED_PACKET:
+		return null
+	var plant := PlantRegistry.find(ModLoader.registries, def.plant_id)
+	if plant == null:
+		return null
+	var animator := PlantRegistry.create_animator(ModLoader.registries, def.plant_id)
+	if animator == null:
+		return null
+	## 卡面缩放 / 偏移照原版 `DrawSeedPacket()` 的表，再整体放大一点（礼物盒比卡片大）
+	var thumbnail := SeedPacketWidget.get_thumbnail_transform(def.plant_id)
+	var thumbnail_scale := float(thumbnail[0]) * LOOT_SEED_SCALE
+	var thumbnail_offset: Vector2 = thumbnail[1]
+	animator.scale = Vector2.ONE * thumbnail_scale
+	animator.position = thumbnail_offset * LOOT_SEED_SCALE
+	## 定格首帧等入树后再播（交给 `_play_loot_icon_static()`）
+	animator.set_meta(&"loot_animation", plant.get_animation_name(PlantDef.ROLE_IDLE))
+	return animator
+
+
+## 种子包图标入树后定格到 idle 首帧（与卡面同一张预览）
+func _play_loot_icon_static(icon: Node2D) -> void:
+	if icon == null or not (icon is PlantAnimator):
+		return
+	var anim_name: StringName = icon.get_meta(&"loot_animation", &"")
+	if anim_name == &"":
+		return
+	(icon as PlantAnimator).play_static(anim_name)
+
+
+## 战利品掉在哪：最后一只僵尸倒下处（屏幕坐标），越界就收回草坪范围
+func _loot_spawn_position() -> Vector2:
+	var board_pos := LOOT_FALLBACK_CELL
+	if _last_zombie_death != Vector2.ZERO:
+		board_pos = _last_zombie_death
+	board_pos.x = clampf(board_pos.x, LOOT_BOARD_X_MIN, LOOT_BOARD_X_MAX)
+	board_pos.y = clampf(board_pos.y, LOOT_BOARD_Y_MIN, LOOT_BOARD_Y_MAX)
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	return origin + board_pos
+
+
+## 等玩家点开战利品（点开动画播完才算完）；超时 / 节点被释放都不阻塞流程
+func _wait_loot_picked(drop: LootDrop) -> void:
+	var waited := 0.0
+	while is_instance_valid(drop) and not drop.is_finished() and waited < LOOT_WAIT_TIMEOUT:
+		if not is_instance_valid(self) or _leaving:
+			return
+		await _wait(LOOT_WAIT_STEP)
+		waited += LOOT_WAIT_STEP
+	if is_instance_valid(drop) and not drop.is_finished():
+		Log.warn("战斗场景：等战利品超时，直接结算")
+		drop.queue_free()
+	if _loot_drop == drop:
+		_loot_drop = null
+
+
+## 记下最后一只僵尸的位置（战利品就掉在那里）
+func _on_zombie_died_for_loot(zombie: Zombie) -> void:
+	if zombie == null or not is_instance_valid(zombie):
+		return
+	_last_zombie_death = zombie.position
+
+
+## 等一会儿（`process_always = false`：暂停菜单打开时这段流程跟着停）
+func _wait(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	await get_tree().create_timer(seconds, false).timeout
+#endregion
+
+
+## 收尾：通关推进 / 弹结算面板（流程的 `gain` 与驱动器都会调，幂等）
 func finish_level() -> void:
 	if _level_finished or _flow == null:
 		return
@@ -744,14 +903,13 @@ func finish_level() -> void:
 	var result: Dictionary = {}
 	if won:
 		_level_def.on_level_won(_flow)
-		result = AdventureProgress.complete_level(int(_entry.get("level", 0)), 0)
+		result = AdventureProgress.complete_level(int(_entry.get("level", 0)), _level_coins)
 		if bool(result.get("ok", false)):
 			_show_result(_build_win_text(result))
 		else:
 			_show_result("通关结算失败\n详见日志")
 	else:
 		_level_def.on_level_lost(_flow)
-		AdventureProgress.clear_battle_snapshot()
 		_show_result("僵尸吃掉了你的脑子……")
 	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_FINISHED, {
 		"won": won,
@@ -762,13 +920,6 @@ func finish_level() -> void:
 		"coins": int(result.get("coins", 0)),
 		"result": result,
 	})
-
-
-func _ensure_resume_snapshot() -> void:
-	if _resume_snapshot_loaded:
-		return
-	_resume_snapshot_loaded = true
-	_resume_snapshot = AdventureProgress.load_battle_snapshot(int(_entry.get("level", 0)))
 #endregion
 
 
@@ -1006,6 +1157,11 @@ func _build_win_text(result: Dictionary) -> String:
 	else:
 		lines.append("下一关：%d-%d" % [floori(float(next_level - 1) / 10.0) + 1,
 			(next_level - 1) % 10 + 1])
+	if _level_loot != null:
+		lines.append("战利品：%s" % _level_loot.display_name)
+	var coins := int(result.get("coins", 0))
+	if coins > 0:
+		lines.append("金币 +%d" % coins)
 	var unlocked: Array = result.get("unlocked", [])
 	for item: Variant in unlocked:
 		lines.append("解锁：%s" % _unlock_display_name(String(item)))
@@ -1126,9 +1282,9 @@ func _reveal_seed_bank() -> void:
 
 
 ## 小推车入场（车由 BattleManager 建好，这里只发「滚进来」指令）
-func play_lawn_mower_intro(instant: bool = false) -> void:
+func play_lawn_mower_intro() -> void:
 	if _manager != null:
-		_manager.play_lawn_mower_intro(instant)
+		_manager.play_lawn_mower_intro()
 
 
 ## 「准备…安放…植物」：整条 reanim 播一次（Ready → Set → Plant 由轨道自己排，共 1.75 秒）
@@ -1177,10 +1333,10 @@ func play_camera_back() -> void:
 ## 铺草皮（1-1 首周目）：草皮从左往右滚开，2 秒铺完（草皮卷 / 泥点 / digger 音由地图起）
 ##
 ## 排在相机归位之后（原版 `TimePanLeftEnd == TimeRollSodStart`）；没有草皮层的关直接返回。
-func play_sod_reveal(instant: bool = false) -> void:
+func play_sod_reveal() -> void:
 	if _leaving or _map == null or not is_instance_valid(_map):
 		return
-	await _map.play_sod_reveal(instant)
+	await _map.play_sod_reveal()
 
 
 ## 本关是否**曾经**通关过（教程只播一次）
@@ -1329,7 +1485,7 @@ func _on_almanac_closed() -> void:
 
 
 #region 退出
-## 回主菜单：战斗还在进行就存一份续玩快照（原版「退出关卡」的存档点）
+## 回主菜单
 func _return_to_menu() -> void:
 	if _leaving:
 		return
@@ -1339,21 +1495,14 @@ func _return_to_menu() -> void:
 		_timeline.stop()
 	if _manager != null:
 		_manager.shutdown()
-	var saved_snapshot := false
-	if _flow != null and _flow.is_running():
-		saved_snapshot = AdventureProgress.save_battle_snapshot(_flow)
-		if saved_snapshot:
-			Log.info("战斗场景：已保存续玩快照（第 %d 关 / 波 %d / 阶段 %d）"
-				% [int(_entry["level"]), _flow.wave, int(_flow.phase)])
 	CoreEvents.emit(CoreEvents.BATTLE_LEVEL_EXITED, {
 		"level": int(_entry.get("level", 0)),
-		"saved_snapshot": saved_snapshot,
 	})
 	BattleLauncher.leave_to_start_menu()
 
 
 ## 暂停菜单的「重新开始关卡」（原版 `BOARDRESULT_RESTART` + `PreNewGame`）：
-## 从头打同一关，不写续玩快照
+## 从头打同一关
 func _restart_level() -> void:
 	if _leaving:
 		return
@@ -1363,7 +1512,6 @@ func _restart_level() -> void:
 		_timeline.stop()
 	if _manager != null:
 		_manager.shutdown()
-	AdventureProgress.clear_battle_snapshot()
 	var entry := _entry.duplicate(true)
 	Log.info("战斗场景：重新开始第 %d 关" % int(entry.get("level", 0)))
 	if not BattleLauncher.enter(entry):

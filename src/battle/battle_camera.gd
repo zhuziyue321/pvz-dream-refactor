@@ -34,11 +34,10 @@ func _ready() -> void:
 	make_current()
 
 
-## 绑定本场地图；进关落到「拍房子」的停靠点，续玩快照跳过整段过场则直接停在归位点
-## （原版 `CutScene::CancelIntro()` 把棋盘归到归位点，不再从左侧开始）
-func bind(map: BattleMap, skip_intro: bool = false) -> void:
+## 绑定本场地图；进关落到「拍房子」的过场起点（原版 `CutScene` 先拍房子再右移看僵尸）
+func bind(map: BattleMap) -> void:
 	_map = map
-	global_position = get_home_position() if skip_intro else get_entry_position()
+	global_position = get_entry_position()
 
 
 ## 进关停靠点：可见区左沿 == 底图左沿（原版过场起点拍到房子，Dream `CAM_POS_INIT`）
