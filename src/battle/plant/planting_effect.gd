@@ -21,10 +21,9 @@ extends Node2D
 ## 比建 8~16 个 `Sprite2D` 省事。层级挂在草坪层（原版板坐标），`z_index` 压在植物 / 僵尸之上
 ## （原版 `RENDER_LAYER_TOP`；实体 `z_index` 最多 6 行 × `Entity.Z_INDEX_STEP`）。
 
-## 原版粒子系统的刷新率（`TodParticle` 每 tick 更新一次）
-const TICK_RATE := 100.0
-## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要一次性推完整个寿命
-const MAX_TICKS_PER_FRAME := 5
+## 原版粒子系统的刷新率（`TodParticle` 每 tick 更新一次；这里只在把 `.xml` 的
+## tick 口径折成秒时用得到，运行时一律按秒推进）
+const TICKS_PER_SECOND := 100.0
 ## 画在所有行实体之上（`RENDER_LAYER_TOP`，与 `TodParticle.DEFAULT_Z_INDEX` 同值）。
 ## 取 4000 是 Dream 的顶层基准：行实体最高 `5 * 50 + 45 = 295`，留足余量。
 const Z_INDEX := 4000
@@ -111,18 +110,18 @@ class Particle:
 	var region: Rect2 = Rect2()
 	## 相对特效原点（`mSystemCenter`）的位置，原版 `mPosition`
 	var offset: Vector2 = Vector2.ZERO
-	## 每 tick 的位移增量，原版 `mVelocity`
+	## 速度（px/秒），原版 `mVelocity` 是 px/tick
 	var velocity: Vector2 = Vector2.ZERO
 	## 当前旋转（弧度），原版 `mSpinPosition`
 	var spin: float = 0.0
-	## 每 tick 的旋转增量（弧度），原版 `mSpinVelocity` + `ParticleSpinSpeed × 0.01` 的合成结果
+	## 旋转速度（弧度/秒），原版是弧度/tick
 	var spin_speed: float = 0.0
 	## 等比缩放，原版 `ParticleScale`
 	var scale: float = 1.0
-	## 已经活了几个 tick
-	var age: int = 0
-	## 总共能活几个 tick（`ParticleDuration`）
-	var duration: int = 1
+	## 已经活了多少秒
+	var age: float = 0.0
+	## 总共能活多少秒（`ParticleDuration` 折成秒）
+	var duration: float = 0.01
 
 ## 本次用的参数表（`DIRT` / `WATER` 之一）
 var _definition: Dictionary = {}
@@ -136,12 +135,10 @@ var _cel_size := Vector2(40.0, 40.0)
 var _regions: Array[Rect2] = []
 ## 活着的粒子
 var _particles: Array[Particle] = []
-## 系统已活 tick 数（原版 `mSystemAge`，从 -1 起，第一次更新前进到 0）
-var _system_age := -1
-## 本 tick 的系统不透明度（原版 `SystemAlpha` 轨道的输出）
+## 系统已经活了多少秒（原版 `mSystemAge`）
+var _system_age := 0.0
+## 当前系统不透明度（原版 `SystemAlpha` 轨道的输出）
 var _alpha := 1.0
-## tick 累积（每帧按 `delta × TICK_RATE` 攒，攒够 1 就推一 tick）
-var _accum := 0.0
 
 
 #region 对外入口
@@ -223,7 +220,7 @@ func _make_particle() -> Particle:
 	var radius := randf_range(
 		float(_definition.get("radius_min", 0.0)), float(_definition.get("radius_max", 0.0)))
 	var speed := randf_range(
-		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0))) * 0.01
+		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0)))
 	particle.region = _regions[randi() % _regions.size()]
 	particle.offset = direction * radius
 	particle.velocity = direction * speed
@@ -232,9 +229,9 @@ func _make_particle() -> Particle:
 	if bool(_definition.get("random_launch_spin", false)):
 		particle.spin = randf() * TAU
 	particle.spin_speed = deg_to_rad(randf_range(
-		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0))) * 0.01)
-	particle.duration = maxi(int(_definition.get("duration", 1)), 1)
-	_advance(particle)
+		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0))))
+	particle.duration = maxf(float(_definition.get("duration", 1)), 1.0) / TICKS_PER_SECOND
+	_advance(particle, 1.0 / TICKS_PER_SECOND)
 	return particle
 
 
@@ -258,22 +255,13 @@ static func _play_foley(path: String) -> void:
 
 #region 推进
 func _process(delta: float) -> void:
-	_accum += delta * TICK_RATE
-	var ticks := mini(floori(_accum), MAX_TICKS_PER_FRAME)
-	if ticks <= 0:
+	if delta <= 0.0:
 		return
-	_accum = minf(_accum - float(ticks), float(MAX_TICKS_PER_FRAME))
-	for _i in ticks:
-		_tick()
-
-
-## 推一 tick：系统进度前进、每颗粒子走一步、走完的摘掉，全没了就释放自己
-func _tick() -> void:
-	_system_age += 1
+	_system_age += delta
 	_alpha = _evaluate_alpha()
 	var alive: Array[Particle] = []
 	for particle: Particle in _particles:
-		if _advance(particle):
+		if _advance(particle, delta):
 			alive.append(particle)
 	_particles = alive
 	if _particles.is_empty():
@@ -284,27 +272,30 @@ func _tick() -> void:
 
 ## 推进一颗粒子（顺序照原版 `TodParticleEmitter::UpdateParticle()`）；
 ## 返回 false = 这一颗到此为止（原版把粒子从发射器里删掉）
-func _advance(particle: Particle) -> bool:
+func _advance(particle: Particle, delta: float) -> bool:
 	if particle.age >= particle.duration:
 		return false
-	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（+0.01 × a）
-	var velocity := Vector2(
-		particle.velocity.x * (1.0 - float(_definition.get("friction_x", 0.0))),
-		particle.velocity.y * (1.0 - float(_definition.get("friction_y", 0.0))))
-	particle.velocity = velocity + Vector2(
-		0.01 * float(_definition.get("accel_x", 0.0)),
-		0.01 * float(_definition.get("accel_y", 0.0)))
-	particle.offset += particle.velocity
-	particle.spin += particle.spin_speed
-	particle.age += 1
+	## 粒子场：先摩擦（速度 ×(1-f)，折成秒就是 `(1-f)^(delta*100)`），后加速度（每秒 + a）
+	var tick_step := delta * TICKS_PER_SECOND
+	particle.velocity = Vector2(
+		particle.velocity.x * pow(1.0 - float(_definition.get("friction_x", 0.0)), tick_step),
+		particle.velocity.y * pow(1.0 - float(_definition.get("friction_y", 0.0)), tick_step))
+	particle.velocity += Vector2(
+		float(_definition.get("accel_x", 0.0)),
+		float(_definition.get("accel_y", 0.0))) * delta
+	particle.offset += particle.velocity * delta
+	particle.spin += particle.spin_speed * delta
+	particle.age += delta
 	return true
 
 
 ## 原版 `SystemAlpha` 轨道：`alpha_fade_from`（0.85）之前恒 1，之后线性淡到 0
 func _evaluate_alpha() -> float:
 	var fade_from := clampf(float(_definition.get("alpha_fade_from", 1.0)), 0.0, 1.0)
-	var system_duration := maxi(int(_definition.get("system_duration", 1)), 2)
-	var value := clampf(float(_system_age) / float(system_duration - 1), 0.0, 1.0)
+	var system_duration := maxf(float(_definition.get("system_duration", 1)), 2.0) \
+		/ TICKS_PER_SECOND
+	var value := clampf(_system_age / maxf(system_duration - 1.0 / TICKS_PER_SECOND,
+		1.0 / TICKS_PER_SECOND), 0.0, 1.0)
 	if value <= fade_from:
 		return 1.0
 	if fade_from >= 1.0:

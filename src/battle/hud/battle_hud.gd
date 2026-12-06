@@ -44,8 +44,6 @@ signal shovel_toggled(held: bool)
 
 ## 原版棋盘尺寸（`BOARD_WIDTH` / `BOARD_HEIGHT`）
 const BOARD_SIZE := Vector2(800.0, 600.0)
-## 原版逻辑帧率（100 tick/秒）：钱库的 1000 / 15 tick 计时按它走
-const TICK_RATE := 100.0
 ## 卡槽栏场景
 const SEED_BANK_SCENE := "res://src/battle/card/seed_bank_ui.tscn"
 ## 铲子底板贴图；按钮上的图标与跟手光标用同一张 `Shovel_hi_res.png`（`IMAGE_SHOVEL_HI_RES`，
@@ -115,9 +113,9 @@ const SEED_BANK_HIDDEN_Y := -87.0
 const COIN_BANK_X := 57.0
 ## 原版 `DrawUICoinBank()` 画在 `(57, 599 - 31)`，底边贴 599
 const COIN_BANK_BOTTOM := 599.0
-## 原版 `ShowCoinBank()` 默认亮 1000 tick = 10 秒，最后 15 tick 淡出
-const COIN_BANK_SHOW_TICKS := 1000
-const COIN_BANK_FADE_TICKS := 15
+## 原版 `ShowCoinBank()` 默认亮 1000 tick = 10 秒，最后 15 tick（0.15 秒）淡出
+const COIN_BANK_SHOW_SECONDS := 10.0
+const COIN_BANK_FADE_SECONDS := 0.15
 ## 钱数文字色：原版 `Color(180, 255, 90)`，右端对齐 `x + 116`、基线 `y + 24`
 const COIN_BANK_TEXT_COLOR := Color(0.706, 1.0, 0.353, 1.0)
 
@@ -423,9 +421,9 @@ func set_coins(amount: int, show: bool = true) -> void:
 		show_coin_bank()
 
 
-## 亮 1000 tick（10 秒），最后 15 tick 淡掉
-func show_coin_bank(ticks: int = COIN_BANK_SHOW_TICKS) -> void:
-	_coin_bank_left = maxf(float(ticks), float(COIN_BANK_FADE_TICKS))
+## 亮 10 秒，最后 0.15 秒淡掉
+func show_coin_bank(seconds: float = COIN_BANK_SHOW_SECONDS) -> void:
+	_coin_bank_left = maxf(seconds, COIN_BANK_FADE_SECONDS)
 	_coin_bank.visible = true
 	_apply_coin_bank_alpha(255)
 
@@ -565,9 +563,9 @@ func _process(delta: float) -> void:
 			_approach.hide()
 			_final_wave.hide()
 	if _coin_bank_left > 0.0:
-		_coin_bank_left -= delta * TICK_RATE
+		_coin_bank_left = maxf(_coin_bank_left - delta, 0.0)
 		if _coin_bank_left <= 0.0:
 			hide_coin_bank()
 		else:
 			_apply_coin_bank_alpha(int(clampf(
-				255.0 * _coin_bank_left / COIN_BANK_FADE_TICKS, 0.0, 255.0)))
+				255.0 * _coin_bank_left / COIN_BANK_FADE_SECONDS, 0.0, 255.0)))

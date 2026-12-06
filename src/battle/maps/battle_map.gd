@@ -82,9 +82,8 @@ const POOL_WATER_SHADER := "res://src/battle/maps/shaders/pool_water.gdshader"
 const FOG_COLOR := Color(0.86, 0.9, 0.94, 0.34)
 ## 入场时雾从透明淡到这个时长（秒）
 const FOG_INTRO_TIME := 0.8
-## 草皮闪烁：原版 tick 频率（100 tick/秒）与一轮闪烁的 tick 数（`GetFlashingColor(.., 75)`）
-const SOD_FLASH_TICK_RATE := 100.0
-const SOD_FLASH_TICKS := 75
+## 草皮闪烁：一轮闪烁的秒数（原版 `GetFlashingColor(.., 75)` = 75 tick）
+const SOD_FLASH_SECONDS := 0.75
 ## 底图染色（月夜屋顶）淡入时长（秒）
 const TINT_INTRO_TIME := 0.8
 #endregion
@@ -143,9 +142,8 @@ var _sod_tween: Tween = null
 ## 教程是否正让草皮闪（原版 `TUTORIAL_LEVEL_1_PLANT_PEASHOOTER` 状态下
 ## `Board::DrawBackdrop()` 会把 IMAGE_SOD1ROW 再画一遍、颜色 = `GetFlashingColor()`）
 var _sod_flash := false
-## 闪烁相位用的 `Board::mMainCounter` 口径 tick（100 tick/秒）与换算余量
-var _sod_flash_counter := 0
-var _sod_flash_accum := 0.0
+## 闪烁相位（秒，从打开闪烁那一刻起算）
+var _sod_flash_seconds := 0.0
 
 
 func _ready() -> void:
@@ -344,28 +342,22 @@ func set_sod_flash(active: bool) -> void:
 	if _sod_flash == active:
 		return
 	_sod_flash = active
-	_sod_flash_counter = 0
-	_sod_flash_accum = 0.0
+	_sod_flash_seconds = 0.0
 	set_process(active)
 	_apply_sod_flash(active)
 
 
-## 每帧推进 `mMainCounter`（100 tick/秒）并刷一次草皮灰度
+## 每帧推进闪烁相位（秒）
 func _process(delta: float) -> void:
 	if not _sod_flash:
 		return
-	_sod_flash_accum += delta * SOD_FLASH_TICK_RATE
-	var ticks := int(_sod_flash_accum)
-	if ticks <= 0:
-		return
-	_sod_flash_accum -= float(ticks)
-	_sod_flash_counter += ticks
+	_sod_flash_seconds += delta
 	_apply_sod_flash(true)
 
 
 ## 把灰度写到每一层草皮；关掉时恢复原色
 func _apply_sod_flash(active: bool) -> void:
-	var tint := GlobalUtils.flashing_color(_sod_flash_counter, SOD_FLASH_TICKS) if active \
+	var tint := GlobalUtils.flashing_color_at(_sod_flash_seconds, SOD_FLASH_SECONDS) if active \
 		else Color.WHITE
 	for node: Control in _sod_layer_nodes:
 		if is_instance_valid(node):

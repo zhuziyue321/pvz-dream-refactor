@@ -45,10 +45,19 @@ const ROLL_IN_SPEED := (STAND_X - ROLL_IN_START_X) / ROLL_IN_SECONDS
 const MOW_SPEED := 333.0
 ## 碾到僵尸后的减速下限（原版 chomp 曲线末端 `1.0` / tick = 100 px/s）
 const CHOPPED_SPEED := 100.0
-## 待命中碾到第一只僵尸的减速帧数（原版 `MowZombie()`：READY 时 `StartMower()` + 25）
-const CHOMP_ON_START := 25
-## 冲刺中再碾到僵尸的减速帧数（原版 `MowZombie()`：TRIGGERED 时写 50）
-const CHOMP_ON_TRIGGERED := 50
+## 待命中碾到第一只僵尸的减速时长（原版 `MowZombie()`：READY 时 `StartMower()` + 25 tick）
+##
+## 注意 chomp 曲线的窗口恒为 50 tick，这里的 25 只是「从窗口中点起算」，
+## 所以待命碾到第一只那一刻就已经是最慢（见 `_chomp_speed()`）。
+const CHOMP_ON_START_SECONDS := 0.25
+## 冲刺中再碾到僵尸的减速时长（原版 `MowZombie()`：TRIGGERED 时写 50 tick）
+const CHOMP_ON_TRIGGERED_SECONDS := 0.5
+## 碾到僵尸时的碎裂音（原版 `MowZombie()` 的 `FOLEY_SPLAT`：三份录音随机挑一条）
+const SPLAT_SOUNDS := [
+	"res://pak/sounds/splat.ogg",
+	"res://pak/sounds/splat2.ogg",
+	"res://pak/sounds/splat3.ogg",
+]
 ## 车头攻击框（原版 `GetLawnMowerAttackRect()`）
 const ATTACK_SIZE := Vector2(50.0, 80.0)
 ## 影子贴图左上角相对车原点的偏移（原版 `Draw()`：`mPosX - 7` / `mPosY + 47`，草地车）
@@ -76,7 +85,7 @@ var state: State = State.ROLLING_IN
 ## 本场管理器（碾僵尸 / 通知用）
 var manager: BattleManager = null
 
-var _chomp_counter := 0
+var _chomp_left := 0.0
 ## 入场插值（手写而非 `Tween`：原版曲线 `S(S(t))` 在 Godot 里没有对应的 ease/trans）
 var _intro_running := false
 var _intro_delay := 0.0
@@ -147,13 +156,11 @@ func _process(delta: float) -> void:
 			## 原版 READY 时也扫攻击框；埋在房子边上的僵尸还没走到 BOARD_EDGE 就会被碾
 			_mow_in_lane()
 		State.TRIGGERED:
-			var speed := MOW_SPEED
-			if _chomp_counter > 0:
-				## 原版走 `TodAnimateCurve(... CURVE_BOUNCE_SLOW_MIDDLE)`，这里线性近似
-				speed = lerpf(CHOPPED_SPEED, MOW_SPEED,
-					float(_chomp_counter) / float(CHOMP_ON_TRIGGERED))
-				_chomp_counter -= 1
+			var speed := _chomp_speed()
+			if _chomp_left > 0.0:
+				_chomp_left = maxf(_chomp_left - delta, 0.0)
 			position.x += speed * delta
+			_align_to_row()
 			_mow_in_lane()
 			var map := manager.get_map()
 			var in_pool := map != null and map.is_pool_row(lane)
@@ -225,6 +232,21 @@ static func _tod_ease_in_out(t: float) -> float:
 	return _tod_curve_s(_tod_curve_s(t))
 
 
+## 原版 `TodCurveBounce()`：`1 - |2t - 1|`（中点抬到 1，两端回 0）
+static func _tod_curve_bounce(t: float) -> float:
+	return 1.0 - absf(2.0 * t - 1.0)
+
+
+## 原版 `TodCurveInvQuad()`：`2t - t²`（缓出）
+static func _tod_curve_inv_quad(t: float) -> float:
+	return 2.0 * t - t * t
+
+
+## 原版 `TodCurves::CURVE_BOUNCE_SLOW_MIDDLE` = `TodCurveInvQuad(TodCurveBounce(t))`
+static func _tod_bounce_slow_middle(t: float) -> float:
+	return _tod_curve_inv_quad(_tod_curve_bounce(t))
+
+
 func _on_rolled_in() -> void:
 	_intro_running = false
 	if state == State.ROLLING_IN:
@@ -233,6 +255,28 @@ func _on_rolled_in() -> void:
 
 
 #region 触发 / 碾僵尸
+## 冲刺中的车速（原版 `Update()`）：chomp 计数 > 0 时按
+## `TodAnimateCurveFloat(50, 0, mChompCounter, aSpeed, 1.0f, CURVE_BOUNCE_SLOW_MIDDLE)`
+## 从 333 压到 100 再回到 333。窗口固定 50 tick，待命碾到第一只是从 25 tick 起算
+## （t 从 0.5 开始，一上来就最慢），冲刺中再碾到才是完整的一趟减速
+func _chomp_speed() -> float:
+	if _chomp_left <= 0.0:
+		return MOW_SPEED
+	var t := 1.0 - clampf(_chomp_left / CHOMP_ON_TRIGGERED_SECONDS, 0.0, 1.0)
+	return lerpf(MOW_SPEED, CHOPPED_SPEED, _tod_bounce_slow_middle(t))
+
+
+## 车 y 跟着当前 x 重算（原版 `Update()`：`mPosY = GetPosYBasedOnRow(mPosX + 40, mRow) + 23`）。
+## 平地上是定值；屋顶斜坡这类随 x 变的地形才看得出，泳池水面同理
+func _align_to_row() -> void:
+	if manager == null:
+		return
+	var map := manager.get_map()
+	if map == null:
+		return
+	position.y = map.get_zombie_y(position.x + 40.0, lane) + 23.0
+
+
 ## 这一行还能不能救（进屋判定用它）
 func can_save() -> bool:
 	return state == State.READY or state == State.ROLLING_IN
@@ -308,5 +352,13 @@ func mow_zombie(zombie: Zombie) -> void:
 		_begin_trigger()
 	if not zombie.mow_down():
 		return
-	_chomp_counter = CHOMP_ON_START if was_ready else CHOMP_ON_TRIGGERED
+	_play_splat()
+	_chomp_left = CHOMP_ON_START_SECONDS if was_ready else CHOMP_ON_TRIGGERED_SECONDS
+
+
+## 原版 `MowZombie()` 的 `FOLEY_SPLAT`：每碾一只播一声，三份录音随机挑一条
+func _play_splat() -> void:
+	var stream := AssetRegistry.get_audio(String(SPLAT_SOUNDS[randi() % SPLAT_SOUNDS.size()]))
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
 #endregion

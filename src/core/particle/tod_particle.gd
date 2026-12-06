@@ -59,10 +59,9 @@ extends Node2D
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
 
-## 原版粒子系统的刷新率（`TodParticle` 每 tick 更新一次）
-const TICK_RATE := 100.0
-## 一帧最多补几个 tick：掉帧时宁可慢一点，也不要一次性推完整个寿命
-const MAX_TICKS_PER_FRAME := 5
+## 原版粒子系统的刷新率（`TodParticle` 每 tick 更新一次；这里全部换成秒，
+## 只在把 `.xml` 的 tick 口径换成秒时用得到）
+const TICKS_PER_SECOND := 100.0
 ## 画在所有行实体之上（`RENDER_LAYER_TOP`，与 `PlantingEffect.Z_INDEX` 同值）。
 ## 取 4000 是 Dream 的顶层基准：行实体最高 `5 * 50 + 45 = 295`，留足余量。
 const DEFAULT_Z_INDEX := 4000
@@ -73,24 +72,24 @@ class Particle:
 	var region: Rect2 = Rect2()
 	## 相对特效原点的位置，原版 `mPosition`
 	var offset: Vector2 = Vector2.ZERO
-	## 每 tick 的位移增量，原版 `mVelocity`
+	## 速度（px/秒），原版 `mVelocity` 是 px/tick
 	var velocity: Vector2 = Vector2.ZERO
 	## 当前旋转（弧度），原版 `mSpinPosition`
 	var spin: float = 0.0
-	## 每 tick 的旋转增量（弧度）
+	## 旋转速度（弧度/秒），原版是弧度/tick
 	var spin_speed: float = 0.0
 	## 等比缩放，原版 `ParticleScale` 当前值
 	var scale: float = 1.0
-	## 缩放轨道的起点 / 终点 / 爬升 tick 数（没给轨道时三者相同）
+	## 缩放轨道的起点 / 终点 / 爬升秒数（没给轨道时三者相同）
 	var scale_start: float = 1.0
 	var scale_end: float = 1.0
-	var scale_ramp: int = 1
-	## 原版 `mParticleTimeValue` = age / (duration - 1)，轨道求值都用它
+	var scale_ramp: float = 0.01
+	## 原版 `mParticleTimeValue` = age / (duration - 1 tick)，轨道求值都用它
 	var time_value: float = 0.0
-	## 已经活了几个 tick
-	var age: int = 0
-	## 总共能活几个 tick（`ParticleDuration`）
-	var duration: int = 1
+	## 已经活了多少秒
+	var age: float = 0.0
+	## 总共能活多少秒（`ParticleDuration` 折成秒）
+	var duration: float = 0.01
 	## 是否已经碰过地面（`GroundConstraint` 只弹一次）
 	var grounded := false
 
@@ -102,10 +101,9 @@ var _texture: Texture2D = null
 var _cel_size := Vector2.ONE
 var _regions: Array[Rect2] = []
 var _particles: Array[Particle] = []
-## 系统已活 tick 数（原版 `mSystemAge`）
-var _system_age := -1
+## 系统已经活了多少秒（原版 `mSystemAge`）
+var _system_age := 0.0
 var _alpha := 1.0
-var _accum := 0.0
 ## 发射器原点（SystemPosition 在其上加偏移）
 var _origin := Vector2.ZERO
 ## 跟着谁走（原版 `AttachParticle()`）：每帧返回一个 `Vector2`
@@ -207,8 +205,9 @@ func _make_particle() -> Particle:
 	var direction := Vector2(sin(angle), cos(angle))
 	var radius := randf_range(
 		float(_definition.get("radius_min", 0.0)), float(_definition.get("radius_max", 0.0)))
+	## `.xml` 的 `LaunchSpeed` 是「px/0.01 秒」：直接就是 px/秒
 	var speed := randf_range(
-		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0))) * 0.01
+		float(_definition.get("speed_min", 0.0)), float(_definition.get("speed_max", 0.0)))
 	particle.region = _regions[randi() % _regions.size()]
 	if _definition.has("box_x") or _definition.has("box_y"):
 		particle.offset = _random_box_offset()
@@ -223,11 +222,14 @@ func _make_particle() -> Particle:
 			float(_definition.get("scale_start_max", 1.0)))
 	else:
 		particle.scale_start = particle.scale_end
-	var duration_min := float(_definition.get("duration_min",
-		_definition.get("duration", _definition.get("system_duration", 1))))
+	var duration_base := float(_definition.get("duration",
+		_definition.get("system_duration", 1)))
+	var duration_min := float(_definition.get("duration_min", duration_base))
 	var duration_max := float(_definition.get("duration_max", duration_min))
-	particle.duration = maxi(int(randf_range(duration_min, duration_max)), 1)
-	particle.scale_ramp = maxi(int(_definition.get("scale_ramp_ticks", particle.duration)), 1)
+	var duration_ticks := randf_range(duration_min, duration_max)
+	particle.duration = maxf(duration_ticks, 1.0) / TICKS_PER_SECOND
+	particle.scale_ramp = maxf(
+		float(_definition.get("scale_ramp_ticks", duration_ticks)), 1.0) / TICKS_PER_SECOND
 	particle.scale = particle.scale_start
 	if _definition.has("scale_track"):
 		particle.scale = _track_eval(_definition["scale_track"], 0.0)
@@ -237,7 +239,8 @@ func _make_particle() -> Particle:
 		particle.spin = deg_to_rad(float(_definition.get("spin_start", 0.0)))
 	particle.spin_speed = _random_spin_speed(
 		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0)))
-	_advance(particle)
+	## 原版 `SpawnParticle()` 末尾也调一次更新，这里按一个 tick 的量先走一步
+	_advance(particle, 1.0 / TICKS_PER_SECOND)
 	return particle
 
 
@@ -248,45 +251,51 @@ func _play_foley() -> void:
 	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(_foley))
 
 
-## `.xml` 里的角速度是「度/秒」，×0.01 变成「度/tick」再转弧度
+## `.xml` 里的角速度是「度/秒」，这里直接换成弧度/秒
 func _random_spin_speed(min_deg: float, max_deg: float) -> float:
-	return deg_to_rad(randf_range(min_deg, max_deg) * 0.01)
+	return deg_to_rad(randf_range(min_deg, max_deg))
 #endregion
 
 
 #region 推进
 func _process(delta: float) -> void:
-	_sync_follow()
-	_accum += delta * TICK_RATE
-	var ticks := mini(floori(_accum), MAX_TICKS_PER_FRAME)
-	if ticks <= 0:
+	if delta <= 0.0:
 		return
-	_accum = minf(_accum - float(ticks), float(MAX_TICKS_PER_FRAME))
-	for _i in ticks:
-		_tick()
-
-
-## 推一 tick：系统进度前进、每颗粒子走一步、走完的摘掉，全没了就释放自己
-func _tick() -> void:
-	_system_age += 1
+	_sync_follow()
+	_system_age += delta
 	## 原版系统活到 `SystemDuration` 就整个删掉（此时 `SystemAlpha` 一般已淡到 0）
-	if _system_age >= maxi(int(_definition.get("system_duration", 1)), 1):
+	if _system_age >= _system_duration():
 		queue_free()
 		return
 	_alpha = _evaluate_alpha()
 	_apply_system_position()
 	var alive: Array[Particle] = []
 	for particle: Particle in _particles:
-		if _advance(particle):
+		if _advance(particle, delta):
 			alive.append(particle)
 	_particles = alive
-	_spawn_by_rate()
+	_spawn_by_rate(delta)
 	_spawn_min_active()
-	## 还有「按时间轴要补」的发射器（比如第 10 tick 才出第一颗）不能因为一时空着就自毁
+	## 还有「按时间轴要补」的发射器（比如第 0.1 秒才出第一颗）不能因为一时空着就自毁
 	if _particles.is_empty() and not _has_pending_spawn():
 		queue_free()
 		return
 	queue_redraw()
+
+
+## 系统寿命（秒）
+func _system_duration() -> float:
+	return maxf(float(_definition.get("system_duration", 1)), 1.0) / TICKS_PER_SECOND
+
+
+## 原版 `AttachParticle()`：整个系统跟着某个点走（战利品点开后飞向棋盘中心，光芒得跟着）
+func _sync_follow() -> void:
+	if not _follow.is_valid():
+		return
+	var point: Variant = _follow.call()
+	if point is Vector2:
+		_origin = point
+		position = _origin
 
 
 ## 系统还没到寿命、且后面还有粒子要补
@@ -294,32 +303,37 @@ func _has_pending_spawn() -> bool:
 	if not _definition.has("spawn_rate") and not _definition.has("spawn_min_active") \
 			and not _definition.has("spawn_min_active_track"):
 		return false
-	return _system_age < maxi(int(_definition.get("system_duration", 1)), 1)
+	return _system_age < _system_duration()
 
 
 ## 推进一颗粒子（顺序照原版 `TodParticleEmitter::UpdateParticle()`）；
 ## 返回 false = 这一颗到此为止
-func _advance(particle: Particle) -> bool:
+func _advance(particle: Particle, delta: float) -> bool:
 	if particle.age >= particle.duration:
 		return false
 	## 原版先算 `mParticleTimeValue = age / (duration - 1)`，再更新场、最后 age++
 	## ——所以「画出来的这一帧」用的是加一之前的年龄
 	particle.time_value = clampf(
-		float(particle.age) / float(maxi(particle.duration - 1, 1)), 0.0, 1.0)
-	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（+0.01 × a）
+		particle.age / maxf(particle.duration - 1.0 / TICKS_PER_SECOND, 1.0 / TICKS_PER_SECOND),
+		0.0, 1.0)
+	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（每秒 + a）
+	## 摩擦是「每 tick 乘一次」，折成秒就是 `(1-f)^(delta*100)`
+	var friction_x := clampf(float(_definition.get("friction_x", 0.0)), 0.0, 1.0)
+	var friction_y := clampf(float(_definition.get("friction_y", 0.0)), 0.0, 1.0)
+	var tick_step := delta * TICKS_PER_SECOND
 	particle.velocity = Vector2(
-		particle.velocity.x * (1.0 - float(_definition.get("friction_x", 0.0))),
-		particle.velocity.y * (1.0 - float(_definition.get("friction_y", 0.0))))
+		particle.velocity.x * pow(1.0 - friction_x, tick_step),
+		particle.velocity.y * pow(1.0 - friction_y, tick_step))
 	particle.velocity += Vector2(
-		0.01 * float(_definition.get("accel_x", 0.0)),
-		0.01 * float(_definition.get("accel_y", 0.0)))
-	particle.offset += particle.velocity
-	particle.spin += particle.spin_speed
-	particle.age += 1
+		float(_definition.get("accel_x", 0.0)),
+		float(_definition.get("accel_y", 0.0))) * delta
+	particle.offset += particle.velocity * delta
+	particle.spin += particle.spin_speed * delta
+	particle.age += delta
 	if _definition.has("scale_track"):
 		particle.scale = _track_eval(_definition["scale_track"], particle.time_value)
 	elif not is_equal_approx(particle.scale_start, particle.scale_end):
-		var t := clampf(float(particle.age) / float(particle.scale_ramp), 0.0, 1.0)
+		var t := clampf(particle.age / particle.scale_ramp, 0.0, 1.0)
 		particle.scale = lerpf(particle.scale_start, particle.scale_end, t)
 	_apply_ground_constraint(particle)
 	return true
@@ -346,8 +360,7 @@ func _apply_ground_constraint(particle: Particle) -> void:
 ## 原版 `SystemAlpha` 轨道：`alpha_fade_from`（0.95）之前恒 1，之后线性淡到 0
 func _evaluate_alpha() -> float:
 	var fade_from := clampf(float(_definition.get("alpha_fade_from", 1.0)), 0.0, 1.0)
-	var system_duration := maxi(int(_definition.get("system_duration", 1)), 2)
-	var value := clampf(float(_system_age) / float(system_duration - 1), 0.0, 1.0)
+	var value := _system_progress()
 	if value <= fade_from:
 		return 1.0
 	if fade_from >= 1.0:
@@ -357,18 +370,8 @@ func _evaluate_alpha() -> float:
 
 ## 原版 `SystemDuration` 上的归一化进度（0~1）；给发射器轨道共用
 func _system_progress() -> float:
-	var duration := maxi(int(_definition.get("system_duration", 1)), 2)
-	return clampf(float(_system_age) / float(duration - 1), 0.0, 1.0)
-
-
-## 原版 `AttachParticle()`：整个系统跟着某个点走（战利品点开后飞向棋盘中心，光芒得跟着）
-func _sync_follow() -> void:
-	if not _follow.is_valid():
-		return
-	var point: Variant = _follow.call()
-	if point is Vector2:
-		_origin = point
-		position = _origin
+	return clampf(_system_age / maxf(_system_duration() - 1.0 / TICKS_PER_SECOND,
+		1.0 / TICKS_PER_SECOND), 0.0, 1.0)
 
 
 ## 原版 `EmitterBox`：两个值 = 固定区间，四个值 = 起点区间→终点区间，按系统进度插值
@@ -395,8 +398,8 @@ func _apply_system_position() -> void:
 		lerpf(float(pos_y[0]), float(pos_y[1]), t))
 
 
-## 原版 `SpawnMinActive` 时间轴：`[[15, 0], [30, 20], [45, 40]]` 就是「第 0 tick 起存活 15 个，
-## 第 20 tick 起 30 个，第 40 tick 起 45 个」；每个 tick 把不足的补出来
+## 原版 `SpawnMinActive` 时间轴：`[[15, 0], [30, 20], [45, 40]]` 就是「第 0 秒起存活 15 个，
+## 第 0.2 秒起 30 个，第 0.4 秒起 45 个」；每帧把不足的补出来
 func _spawn_min_active() -> void:
 	if _definition.has("spawn_min_active_track"):
 		## 原版 `FloatTrackEvaluate(..., mSystemTimeValue, ...)` → 取整后补到这么多
@@ -411,7 +414,7 @@ func _spawn_min_active() -> void:
 	for entry: Array in track:
 		if entry.size() < 2:
 			continue
-		if _system_age >= int(entry[1]):
+		if _system_age >= float(entry[1]) / TICKS_PER_SECOND:
 			step_target = maxi(step_target, int(entry[0]))
 	while _particles.size() < step_target:
 		_particles.append(_make_particle())
@@ -454,17 +457,16 @@ static func _track_curve(node: Array, t: float, from_value: float, to_value: flo
 	return from_value + (to_value - from_value) * warped
 
 
-## 原版 `SpawnRate`：每秒粒子数 ×0.01 积到每 tick；`200 100` 就是 2→1 个/tick
-func _spawn_by_rate() -> void:
+## 原版 `SpawnRate`：每秒粒子数，直接按秒积
+func _spawn_by_rate(delta: float) -> void:
 	if not _definition.has("spawn_rate"):
 		return
-	var system_duration := maxi(int(_definition.get("system_duration", 1)), 1)
-	if _system_age >= system_duration:
+	if _system_age >= _system_duration():
 		return
 	var rate := lerpf(float(_definition.get("spawn_rate", 0.0)),
 		float(_definition.get("spawn_rate_end", _definition.get("spawn_rate", 0.0))),
 		_system_progress())
-	_spawn_accum += rate * 0.01
+	_spawn_accum += rate * delta
 	var count := int(_spawn_accum)
 	_spawn_accum -= float(count)
 	for _i in count:
@@ -489,12 +491,13 @@ func _draw() -> void:
 			## 原版 `ParticleAlpha` 轨道（`ParticleAlpha .7 .9,50`）
 			particle_alpha = _track_eval(_definition["alpha_track"], particle.time_value)
 		elif particle_fade_from < 1.0:
-			var life := clampf(float(particle.age) / float(maxi(particle.duration, 1)), 0.0, 1.0)
+			var life := clampf(particle.age / maxf(particle.duration, 0.0001), 0.0, 1.0)
 			particle_alpha = 1.0 if life <= particle_fade_from else \
 				1.0 - (life - particle_fade_from) / (1.0 - particle_fade_from)
 		## 原版 `ParticleAlpha 0 1,20 ...`：开头这段从 0 淡进来
 		if particle_fade_in > 0:
-			particle_alpha *= clampf(float(particle.age) / float(particle_fade_in), 0.0, 1.0)
+			particle_alpha *= clampf(particle.age / (float(particle_fade_in) / TICKS_PER_SECOND),
+				0.0, 1.0)
 		var color := tint
 		color.a = system_alpha * particle_alpha
 		draw_set_transform(particle.offset, particle.spin,

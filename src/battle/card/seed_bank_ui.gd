@@ -39,13 +39,11 @@ const SEEDLIFT_SOUND := "res://pak/sounds/seedlift.ogg"
 const BUZZER_SOUND := "res://pak/sounds/buzzer.ogg"
 ## 放下手里的卡（原版 `PlayFoley(FOLEY_DROP)`；`TodFoley.cpp` 把它映射到 `SOUND_TAP2` = tap2.ogg）
 const DROP_SOUND := "res://pak/sounds/tap2.ogg"
-## 阳光不足时原版把 `Board::mOutOfMoneyCounter` 置 70 tick，让阳光数红闪
-const OUT_OF_MONEY_TICKS := 70
-## 红闪节拍：`mOutOfMoneyCounter % 20 < 10` 画红，其余画黑
-const OUT_OF_MONEY_BLINK_PERIOD := 20
-const OUT_OF_MONEY_BLINK_RED := 10
-## 原版逻辑 tick = 1/100 秒（与 `SeedPacketState` 的冷却口径同一套）
-const TICKS_PER_SECOND := 100.0
+## 阳光不足时原版把 `Board::mOutOfMoneyCounter` 置 70 tick，让阳光数红闪（0.7 秒）
+const OUT_OF_MONEY_SECONDS := 0.7
+## 红闪节拍：`mOutOfMoneyCounter % 20 < 10` 画红，折成秒是「0.2 秒一周期、前半红」
+const OUT_OF_MONEY_BLINK_PERIOD := 0.2
+const OUT_OF_MONEY_BLINK_RED := 0.1
 ## 阳光数颜色：平时黑（原版 `Color(0,0,0)`）/ 不足时红（原版 `Color(255,0,0)`）
 const SUN_NORMAL_COLOR := Color(0.0, 0.0, 0.0, 1.0)
 const SUN_ALERT_COLOR := Color(1.0, 0.0, 0.0, 1.0)
@@ -71,12 +69,10 @@ const BELT_POS := Vector2(90.0, 63.0)
 var bank: SeedBank = null
 ## 已建好的卡片控件（下标 = 卡槽下标）
 var _packets: Array[SeedPacketWidget] = []
-## 阳光数红闪还剩几个 tick（`Board::mOutOfMoneyCounter`）
-var _out_of_money_ticks: int = 0
-## 距下一个 tick 的余量（delta 换成 1/100 秒）
-var _tick_accumulator: float = 0.0
-## 原版 `Board::mMainCounter` 口径的 tick（100 tick/秒）：教程闪烁的相位
-var _main_counter: int = 0
+## 阳光数红闪还剩多少秒（`Board::mOutOfMoneyCounter`）
+var _out_of_money_seconds: float = 0.0
+## 本栏自己的计时（秒）：教程闪烁的相位
+var _clock_seconds: float = 0.0
 ## 教程正指着哪张卡（-1 = 没有）；那张卡按原版 `GetFlashingColor()` 刷灰度
 var _tutorial_flash_index: int = -1
 ## 阳光数当前是否画红（只在变化时改主题色覆盖）
@@ -354,9 +350,9 @@ func _on_packet_clicked(index: int) -> void:
 		packet_deselected.emit()
 
 
-## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，70 tick 内阳光数按 `% 20 < 10` 红闪
+## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，0.7 秒内阳光数按「0.2 秒一周期、前半红」闪
 func _start_out_of_money_blink() -> void:
-	_out_of_money_ticks = OUT_OF_MONEY_TICKS
+	_out_of_money_seconds = OUT_OF_MONEY_SECONDS
 
 
 ## 订阅账本的「刚够买」信号：收一颗阳光把某几张卡送进可购买区间时，那几张白闪一下
@@ -379,23 +375,18 @@ func _on_packets_affordable(indices: Array[int]) -> void:
 			widget.flash_ready()
 
 
-## 把帧时间换成原版 tick（1/100 秒）：推进 `mMainCounter`，顺带倒计时阳光数红闪
+## 推进计时（秒）：`_clock_seconds` 给教程闪烁取相位，顺带倒计时阳光数红闪
 ##（红闪到 0 时颜色由 `_refresh_sun_alert()` 收回黑色）
-func _advance_ticks(delta: float) -> void:
-	_tick_accumulator += delta * TICKS_PER_SECOND
-	var ticks := int(_tick_accumulator)
-	if ticks <= 0:
-		return
-	_tick_accumulator -= float(ticks)
-	_main_counter += ticks
-	if _out_of_money_ticks > 0:
-		_out_of_money_ticks = maxi(_out_of_money_ticks - ticks, 0)
+func _advance_clock(delta: float) -> void:
+	_clock_seconds += delta
+	if _out_of_money_seconds > 0.0:
+		_out_of_money_seconds = maxf(_out_of_money_seconds - delta, 0.0)
 
 
 ## 阳光数颜色：原版 `mOutOfMoneyCounter > 0 && mOutOfMoneyCounter % 20 < 10` → 红
 func _refresh_sun_alert() -> void:
-	var alert := _out_of_money_ticks > 0 \
-		and _out_of_money_ticks % OUT_OF_MONEY_BLINK_PERIOD < OUT_OF_MONEY_BLINK_RED
+	var alert := _out_of_money_seconds > 0.0 \
+		and fmod(_out_of_money_seconds, OUT_OF_MONEY_BLINK_PERIOD) < OUT_OF_MONEY_BLINK_RED
 	if alert == _sun_alert:
 		return
 	_sun_alert = alert

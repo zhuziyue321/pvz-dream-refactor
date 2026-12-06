@@ -10,12 +10,22 @@ var _switch_serial := 0
 
 
 #region 原版动画小工具
-## 原版 `GetFlashingColor()`（`Sexy.TodLib/TodCommon.cpp`）：灰度呼吸，
+## 原版 `GetFlashingColor()`（`Sexy.TodLib/TodCommon.cpp`）的**秒口径**版本：灰度呼吸，
 ## `灰度 = clamp(55 + 200 * |半周期 - 相位| / 半周期, 0, 255)`。
 ##
-## [param counter] 是原版 `Board::mMainCounter` 口径的 tick（100 tick/秒），
-## [param flash_time] 是一轮闪烁的 tick 数（教程里一律 75 = 0.75 秒）。
-## 教程里「该点的种子包」「该种草的草皮」都拿它刷灰度（见 `docs/模块/关卡1-1.md` §4）。
+## [param time_seconds] 是当前时刻（秒，从闪烁开始算），[param period_seconds] 是一轮闪烁的秒数
+## （教程里一律 0.75 秒）。教程里「该点的种子包」「该种草的草皮」都拿它刷灰度
+## （见 `docs/模块/关卡1-1.md` §4）。
+func flashing_color_at(time_seconds: float, period_seconds: float = 0.75) -> Color:
+	var period := maxf(period_seconds, 0.001)
+	var half := period * 0.5
+	var phase := fmod(maxf(time_seconds, 0.0), period)
+	var gray := roundi(clampf(55.0 + 200.0 * absf(half - phase) / half, 0.0, 255.0))
+	return Color8(gray, gray, gray)
+
+
+## 原版 `GetFlashingColor()` 的 tick 口径（只留给还在用 tick 的数据表；
+## 业务代码一律用 [method flashing_color_at] 传秒）
 func flashing_color(counter: int, flash_time: int = 75) -> Color:
 	var period := maxi(flash_time, 1)
 	var half := maxi(period / 2, 1)

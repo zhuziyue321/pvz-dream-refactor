@@ -17,16 +17,15 @@ extends RefCounted
 ##   · 开打由流程事件调 `start_battle()`；
 ##   · 阳光、卡片、植物、僵尸的状态各自归自己的系统，这里一概不存。
 ##
-## **波长的推进方式照原版逐 tick 走**（100 tick = 1 秒，`advance()` 把帧间隔折算成 tick），
-## 因为原版的提前发波判据全是 tick 级的整数比较（`== 5` / `> 200` / 已过 400 tick）：
-##   · 首波 `ZOMBIE_COUNTDOWN_FIRST_WAVE` = 1800 tick = 18 秒（关卡可覆盖，1-2 首周目 50 秒）；
-##   · 普通波 `ZOMBIE_COUNTDOWN` = 2500 + rand(0, 600) tick = 25~31 秒；
-##   · **提前发波**：本波剩余总血量 ≤ 上一波开波时掷出的 0.5~0.65 倍（且间隔已过 400 tick）
-##     → 倒计时直接压到 200 tick = 2 秒；本波清光（血量 0）同样算；
-##   · **旗帜波**：倒计时剩 5 tick 时进 `HUGE_WAVE_COUNTDOWN` = 750 tick = 7.5 秒的
-##     「一大群僵尸即将来袭」倒计时，走完才发波；
-##   · 倒计时剩 5 tick 时预告（原版 `Board::NextWaveComing()`：首波 AWOOGA / 旗帜波 SIREN），
-##     最后一波插 `REANIM_FINAL_WAVE` 并在 60 tick 后播 `finalwave`。
+## **波长的推进方式按浮点秒走**（原版 100 tick = 1 秒，这里把原版的 tick 判据折成秒阈值），
+## 一帧只扣一次 `delta`，到阈值就发那一次事件：
+##   · 首波 18 秒（关卡可覆盖，1-2 首周目 50 秒）；
+##   · 普通波 25 + rand(0, 6) 秒；
+##   · **提前发波**：本波剩余总血量 ≤ 上一波开波时掷出的 0.5~0.65 倍（且间隔已过 4 秒）
+##     → 倒计时直接压到 2 秒；本波清光（血量 0）同样算；
+##   · **旗帜波**：倒计时剩 0.05 秒时进 7.5 秒的「一大群僵尸即将来袭」倒计时，走完才发波；
+##   · 倒计时剩 0.05 秒时预告（原版 `Board::NextWaveComing()`：首波 AWOOGA / 旗帜波 SIREN），
+##     最后一波插 `REANIM_FINAL_WAVE` 并在 0.6 秒后播 `finalwave`。
 ##
 ## 「本波还剩多少血」不在本类里算：原版问 `Board::TotalZombiesHealthInWave()`，
 ## 本作由 `BattleManager` 注入 `set_wave_health_provider()`（没注入就只按固定倒计时走）。
@@ -60,38 +59,36 @@ signal final_wave_sound()
 ## 关卡结束
 signal finished(won: bool)
 
-## 原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE`（tick）
-const ZOMBIE_COUNTDOWN_FIRST_WAVE := 1800
-## 原版 `ZOMBIE_COUNTDOWN`（tick）
-const ZOMBIE_COUNTDOWN := 2500
-## 原版 `ZOMBIE_COUNTDOWN_RANGE`（tick）
-const ZOMBIE_COUNTDOWN_RANGE := 600
-## 原版 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`（tick）= 45 秒
+## 首波延迟（原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE` = 1800 tick）
+const FIRST_WAVE_DELAY_SECONDS := 18.0
+## 波与波之间的基础间隔（原版 `ZOMBIE_COUNTDOWN` = 2500 tick）
+const WAVE_INTERVAL_SECONDS := 25.0
+## 间隔的随机抖动（原版 `ZOMBIE_COUNTDOWN_RANGE` = 600 tick）
+const WAVE_INTERVAL_RANGE_SECONDS := 6.0
+## 旗帜波之后用 45 秒当下一波间隔（原版 `ZOMBIE_COUNTDOWN_BEFORE_FLAG` = 4500 tick）
 ##
 ## 冒险模式**不用**它：原版只在坚果保龄球 / Last Stand 发完旗帜波后拿它当间隔；
-## 冒险里旗帜波前的大波预告走 `HUGE_WAVE_COUNTDOWN`，前后间隔仍是 25~31 秒。
-const ZOMBIE_COUNTDOWN_BEFORE_FLAG := 4500
-## 原版 `mHugeWaveCountDown = 750`：旗帜波前的「一大群僵尸即将来袭」倒计时（tick）
-const HUGE_WAVE_COUNTDOWN := 750
-## 原版大波倒计时走到这里播 `SOUND_HUGE_WAVE`
-const HUGE_WAVE_SOUND_TICK := 725
-## 原版倒计时剩这么多 tick 时预告下一波（`Board::NextWaveComing()`）
-const NEXT_WAVE_COMING_TICK := 5
+## 冒险里旗帜波前的大波预告走大波倒计时，前后间隔仍是 25~31 秒。
+const FLAG_GAP_SECONDS := 45.0
+## 旗帜波前的「一大群僵尸即将来袭」倒计时（原版 `mHugeWaveCountDown` = 750 tick）
+const HUGE_WAVE_SECONDS := 7.5
+## 大波倒计时走到这里播 `SOUND_HUGE_WAVE`（原版 725 tick）
+const HUGE_WAVE_SOUND_SECONDS := 7.25
+## 倒计时剩这么多秒时预告下一波（原版 `Board::NextWaveComing()`，剩 5 tick）
+const NEXT_WAVE_PREVIEW_SECONDS := 0.05
 ## 提前发波后倒计时压到的下限（原版 `mZombieCountDown = 200`）
-const SKIP_WAVE_FLOOR_TICKS := 200
-## 提前发波至少要走过多少 tick（原版 `mZombieCountDownStart - mZombieCountDown > 400`）
-const SKIP_WAVE_AFTER_TICKS := 400
-## 最后一波大字出现后多久播音效（原版 `mFinalWaveSoundCounter = 60`）
-const FINAL_WAVE_SOUND_DELAY_TICKS := 60
+const SKIP_WAVE_FLOOR_SECONDS := 2.0
+## 提前发波至少要走过这么多秒（原版 `mZombieCountDownStart - mZombieCountDown > 400`）
+const SKIP_WAVE_AFTER_SECONDS := 4.0
+## 最后一波大字出现后多久播音效（原版 `mFinalWaveSoundCounter` = 60 tick）
+const FINAL_WAVE_SOUND_DELAY_SECONDS := 0.6
 ## 下一波血量门槛的掷骰区间（原版 `RandRangeFloat(0.5f, 0.65f)`）
 const HEALTH_TO_NEXT_WAVE_MIN := 0.5
 const HEALTH_TO_NEXT_WAVE_MAX := 0.65
-## 原版逻辑时钟：100 tick = 1 秒
-const TICKS_PER_SECOND := 100.0
 ## 每几波插一面旗（原版 `GetNumWavesPerFlag()` 的默认值）
 const FLAG_WAVE_EVERY := 10
-## 单次 `advance()` 最多推进多少 tick（掉帧 / 断点续跑时别一口气冲掉好几波）
-const MAX_TICKS_PER_ADVANCE := 100
+## 单次 `advance()` 最多推进多少秒（掉帧 / 断点续跑时别一口气冲掉好几波）
+const MAX_STEP_SECONDS := 1.0
 
 ## 当前阶段
 var phase: Phase = Phase.IDLE
@@ -106,7 +103,7 @@ var wave_count: int = 10
 ## 已发波数（0 = 还没发第一波；也是下一波的 1 起波号）
 var wave: int = 0
 ## 首波延迟（秒）
-var first_wave_delay: float = float(ZOMBIE_COUNTDOWN_FIRST_WAVE) / TICKS_PER_SECOND
+var first_wave_delay: float = FIRST_WAVE_DELAY_SECONDS
 ## 旗帜波之后用 45 秒当下一波间隔（原版只给坚果保龄球 / Last Stand 用）
 var use_flag_wave_gap: bool = false
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
@@ -114,20 +111,18 @@ var elapsed: float = 0.0
 ## 最后一波是否已经发完
 var all_waves_are_spawned: bool = false
 
-## 距下一波还有多少 tick（原版 `mZombieCountDown`）；IDLE / 胜负阶段不用
-var _countdown_ticks: int = 0
-## 本次间隔开始时是多少 tick（原版 `mZombieCountDownStart`，提前发波判据用）
-var _countdown_start_ticks: int = 0
-## 大波倒计时（原版 `mHugeWaveCountDown`；> 0 期间正常倒计时冻结）
-var _huge_wave_ticks: int = 0
-## 最后一波音效倒计时（原版 `mFinalWaveSoundCounter`）
-var _final_wave_sound_ticks: int = 0
+## 距下一波还有多少秒（原版 `mZombieCountDown`）；IDLE / 胜负阶段不用
+var _countdown := 0.0
+## 本次间隔开始时是多少秒（原版 `mZombieCountDownStart`，提前发波判据用）
+var _countdown_start := 0.0
+## 大波倒计时（秒；原版 `mHugeWaveCountDown`；> 0 期间正常倒计时冻结）
+var _huge_wave_left := 0.0
+## 最后一波音效倒计时（秒；原版 `mFinalWaveSoundCounter`）
+var _final_wave_sound_left := 0.0
 ## 本波开波时的总血量（原版 `mZombieHealthWaveStart`）
 var _wave_health_start: int = 0
 ## 提前发波的血量门槛（原版 `mZombieHealthToNextWave`；-1 = 还没掷过）
 var _health_to_next_wave: int = -1
-## 帧间隔攒下来的零头 tick
-var _tick_accum: float = 0.0
 ## 血量门槛随机（原版 `RandRangeFloat`）
 var _rng := RandomNumberGenerator.new()
 ## 「某一波现在还剩多少血」的查询口（原版 `Board::TotalZombiesHealthInWave()`）
@@ -145,13 +140,12 @@ func setup(scene_setting: BattleSceneSetting, level_number: int, round_number: i
 	_rng.randomize()
 	wave = 0
 	elapsed = 0.0
-	_countdown_ticks = 0
-	_countdown_start_ticks = 0
-	_huge_wave_ticks = 0
-	_final_wave_sound_ticks = 0
+	_countdown = 0.0
+	_countdown_start = 0.0
+	_huge_wave_left = 0.0
+	_final_wave_sound_left = 0.0
 	_wave_health_start = 0
 	_health_to_next_wave = -1
-	_tick_accum = 0.0
 	all_waves_are_spawned = false
 	_set_phase(Phase.IDLE)
 
@@ -172,27 +166,20 @@ func start_battle() -> void:
 	if phase != Phase.IDLE:
 		Log.warn("BattleFlow：流程已在 %d 阶段，重复 start_battle 被忽略" % int(phase))
 		return
-	_countdown_ticks = maxi(roundi(first_wave_delay * TICKS_PER_SECOND), 0)
-	_countdown_start_ticks = _countdown_ticks
-	_tick_accum = 0.0
+	_countdown = maxf(first_wave_delay, 0.0)
+	_countdown_start = _countdown
 	_set_phase(Phase.BATTLE)
 
 
 ## 每帧推进（由 `BattleEventStartBattle` 在循环里调；暂停时不要调）
 ##
-## 帧间隔折成 tick 再逐个走：原版的提前发波 / 大波预告都是 tick 级整数判据，
-## 换成浮点秒会在 `== 5` 这一步上漏触发。
+## 一帧只扣一次 `delta`；阈值事件（预告 / 大波警报 / 最后一波音效）用「跨过阈值」判定，
+## 掉帧时也不会漏发。
 func advance(delta: float) -> void:
 	if delta <= 0.0 or phase != Phase.BATTLE:
 		return
 	elapsed += delta
-	_tick_accum += delta * TICKS_PER_SECOND
-	var ticks := floori(_tick_accum)
-	if ticks <= 0:
-		return
-	_tick_accum -= float(ticks)
-	for _i in range(mini(ticks, MAX_TICKS_PER_ADVANCE)):
-		_step_tick()
+	_step(minf(delta, MAX_STEP_SECONDS))
 
 
 ## 最后一波已清场（出怪 / 僵尸系统确认场上没有存活僵尸后调）
@@ -254,12 +241,12 @@ func get_progress() -> float:
 
 ## 下一波还要等多少秒（UI 的「僵尸即将到来」提示用）
 func get_countdown() -> float:
-	return float(maxi(_countdown_ticks, 0)) / TICKS_PER_SECOND
+	return maxf(_countdown, 0.0)
 
 
 ## 大波倒计时还剩多少秒（0 = 没有大波预告在进行）
 func get_huge_wave_countdown() -> float:
-	return float(maxi(_huge_wave_ticks, 0)) / TICKS_PER_SECOND
+	return maxf(_huge_wave_left, 0.0)
 
 
 #region 内部
@@ -271,36 +258,40 @@ func _set_phase(next: Phase) -> void:
 	phase_changed.emit(int(phase), int(previous))
 
 
-## 推进一 tick（原版 `Board::UpdateZombieSpawning()` 的顺序）
-func _step_tick() -> void:
-	if _final_wave_sound_ticks > 0:
-		_final_wave_sound_ticks -= 1
-		if _final_wave_sound_ticks == 0:
+## 推进一帧（顺序照原版 `Board::UpdateZombieSpawning()`）
+func _step(delta: float) -> void:
+	if _final_wave_sound_left > 0.0:
+		_final_wave_sound_left -= delta
+		if _final_wave_sound_left <= 0.0:
+			_final_wave_sound_left = 0.0
 			final_wave_sound.emit()
 	## 大波倒计时期间正常倒计时冻结（原版在这里 return，一秒也不漏）
-	if _huge_wave_ticks > 0:
-		_huge_wave_ticks -= 1
-		if _huge_wave_ticks == 0:
-			_next_wave_coming()
-			_countdown_ticks = 1
-		elif _huge_wave_ticks == HUGE_WAVE_SOUND_TICK:
+	if _huge_wave_left > 0.0:
+		var before := _huge_wave_left
+		_huge_wave_left = maxf(_huge_wave_left - delta, 0.0)
+		if before > HUGE_WAVE_SOUND_SECONDS and _huge_wave_left <= HUGE_WAVE_SOUND_SECONDS:
 			huge_wave_sound.emit()
+		if _huge_wave_left <= 0.0:
+			_next_wave_coming()
+			_countdown = 0.01
 		return
 	if all_waves_are_spawned:
 		return
-	_countdown_ticks -= 1
+	var previous := _countdown
+	_countdown = maxf(_countdown - delta, 0.0)
 	_apply_wave_skip()
-	if _countdown_ticks == NEXT_WAVE_COMING_TICK:
+	if previous > NEXT_WAVE_PREVIEW_SECONDS and _countdown <= NEXT_WAVE_PREVIEW_SECONDS:
 		if is_flag_wave(wave + 1):
-			_huge_wave_ticks = HUGE_WAVE_COUNTDOWN
+			_huge_wave_left = HUGE_WAVE_SECONDS
 			huge_wave_incoming.emit(wave + 1)
 			return
 		_next_wave_coming()
-	if _countdown_ticks <= 0:
+		return
+	if _countdown <= 0.0:
 		_spawn_next_wave()
 
 
-## 提前发波（原版 `canSkipWave`）：本波已经打残 / 打光，倒计时压到 200 tick
+## 提前发波（原版 `canSkipWave`）：本波已经打残 / 打光，倒计时压到 2 秒
 ##
 ## 原版判据：
 ##   `mZombieCountDown > 200 && mZombieCountDownStart - mZombieCountDown > 400 &&
@@ -309,23 +300,23 @@ func _step_tick() -> void:
 func _apply_wave_skip() -> void:
 	if not _wave_health_provider.is_valid() or wave <= 0:
 		return
-	if _countdown_ticks <= SKIP_WAVE_FLOOR_TICKS:
+	if _countdown <= SKIP_WAVE_FLOOR_SECONDS:
 		return
-	if _countdown_start_ticks - _countdown_ticks <= SKIP_WAVE_AFTER_TICKS:
+	if _countdown_start - _countdown <= SKIP_WAVE_AFTER_SECONDS:
 		return
 	if is_flag_wave(wave + 1):
 		return
 	var current_health := int(_wave_health_provider.call(wave))
 	if current_health > maxi(_health_to_next_wave, 0):
 		return
-	_countdown_ticks = SKIP_WAVE_FLOOR_TICKS
+	_countdown = SKIP_WAVE_FLOOR_SECONDS
 
 
 ## 原版 `Board::NextWaveComing()`：最后一波大字 + 首波 / 旗帜波预告
 func _next_wave_coming() -> void:
 	var next_wave := wave + 1
 	if next_wave == wave_count:
-		_final_wave_sound_ticks = FINAL_WAVE_SOUND_DELAY_TICKS
+		_final_wave_sound_left = FINAL_WAVE_SOUND_DELAY_SECONDS
 		final_wave_incoming.emit()
 	next_wave_coming.emit(next_wave, is_flag_wave(next_wave))
 
@@ -340,7 +331,7 @@ func _spawn_next_wave() -> void:
 	wave_started.emit(wave, wave_count, is_flag)
 	if wave >= wave_count:
 		all_waves_are_spawned = true
-		_countdown_ticks = 0
+		_countdown = 0.0
 		all_waves_spawned.emit()
 		return
 	_wave_health_start = _query_wave_health(wave)
@@ -349,10 +340,11 @@ func _spawn_next_wave() -> void:
 	## 原版：旗帜波发完（`IsFlagWave(mCurrentWave) && (IsWallnutBowlingLevel || IsLastStand)`）
 	## 直接把倒计时置成 45 秒，不走 25~31 秒的普通间隔。
 	if is_flag and use_flag_wave_gap:
-		_countdown_ticks = ZOMBIE_COUNTDOWN_BEFORE_FLAG
+		_countdown = FLAG_GAP_SECONDS
 	else:
-		_countdown_ticks = ZOMBIE_COUNTDOWN + _rng.randi_range(0, ZOMBIE_COUNTDOWN_RANGE)
-	_countdown_start_ticks = _countdown_ticks
+		_countdown = WAVE_INTERVAL_SECONDS \
+			+ _rng.randf_range(0.0, WAVE_INTERVAL_RANGE_SECONDS)
+	_countdown_start = _countdown
 
 
 func _query_wave_health(wave_number: int) -> int:

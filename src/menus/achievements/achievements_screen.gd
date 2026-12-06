@@ -70,9 +70,9 @@ const BANNERS: Array = [
 	{"path": "res://pak/images/acheesements_zuma.png", "y": 11250.0},
 ]
 
-## 滚动脉冲（原版 mDefaultScrollValue / mScrollDecay）
-const SCROLL_DEFAULT := 30.0
-const SCROLL_DECAY := 1.0
+## 滚动脉冲（原版按帧：初值 30 px/帧、每帧 -1；原版按 60fps 设计，这里折成 px/秒）
+const SCROLL_SPEED := 30.0 * 60.0
+const SCROLL_DECAY_SPEED := 1.0 * 60.0
 ## 滚起来之后墙顶最多回到 -1（原版 `if (aNewY >= -1) aNewY = -1`）
 const SCROLL_TOP_LIMIT := -1.0
 ## 墙底不能滚出屏幕上沿（原版 `2 * mApp->mHeight + 50 - mHeight`）
@@ -86,7 +86,7 @@ const SCROLL_MAX_Y := 2.0 * VIEW_HEIGHT + 50.0 - WALL_HEIGHT
 var _font: Font = null
 ## Label 行距 = 字体行高 + line_spacing；补差值把行距拉回原版的 12
 var _desc_line_spacing := 0
-## 墙体的滚动脉冲（原版 mScrollValue）
+## 墙体的滚动脉冲（px/秒；原版 mScrollValue）
 var _scroll_value := 0.0
 ## 1 = 往回看（墙体下移），-1 = 继续往下看（墙体上移）
 var _scroll_direction := -1.0
@@ -263,7 +263,7 @@ func _on_back_pressed() -> void:
 func _on_more_pressed() -> void:
 	_play_sfx(SFX_GRAVEBUTTON)
 	_scroll_direction = -1.0 if _wall.position.y >= SCROLL_TOP_LIMIT else 1.0
-	_scroll_value = SCROLL_DEFAULT
+	_scroll_value = SCROLL_SPEED
 
 
 func _refresh_more_button() -> void:
@@ -278,14 +278,13 @@ func _refresh_more_button() -> void:
 
 
 #region 滚动
-## 原版按帧推进：每帧 -1 的衰减，这里按 60fps 折算成时间步长
+## 原版按帧推进（初速 30 px/帧、每帧 -1）；这里统一成 px/秒 × delta，任何帧率下手感一致
 func _process(delta: float) -> void:
 	if _scroll_value <= 0.0:
 		return
-	_scroll_value = minf(_scroll_value, SCROLL_DEFAULT)
-	var step := maxf(delta, 0.0) * 60.0
-	var new_y := _wall.position.y + _scroll_value * _scroll_direction * step
-	_scroll_value = maxf(_scroll_value - SCROLL_DECAY * step, 0.0)
+	_scroll_value = minf(_scroll_value, SCROLL_SPEED)
+	var new_y := _wall.position.y + _scroll_value * _scroll_direction * delta
+	_scroll_value = maxf(_scroll_value - SCROLL_DECAY_SPEED * delta, 0.0)
 	_apply_scroll(new_y)
 
 
@@ -296,7 +295,7 @@ func _apply_scroll(new_y: float) -> void:
 
 func _start_scroll(direction: float) -> void:
 	_scroll_direction = direction
-	_scroll_value = SCROLL_DEFAULT
+	_scroll_value = SCROLL_SPEED
 
 
 ## 滚轮（原版 MouseWheel）
