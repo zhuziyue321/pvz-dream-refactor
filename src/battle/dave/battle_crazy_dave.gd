@@ -23,6 +23,8 @@ extends Node2D
 ##   · 台词里的 `{...}` 是控制词（`{SCREAM}` / `{SHOW_WALLNUT}` / `{MOUTH_*}` …）：
 ##     显示时整段丢掉（原版 `TodDrawStringWrapped` 跳过花括号），这里按词换动作 / 音效；
 ##     `{SHOW_WALLNUT}` 会把坚果举到手里（原版 `AttachReanim(手部轨道, 坚果, 100, 393)`，缩放 1.2）。
+##     唯一例外是 `{PLAYER_NAME}`（原版 `TodReplaceString` 的替换项，2-1 的问候句用），
+##     显示时换成当前用户名。
 ##
 ## 本节点挂在**棋盘原点**（`BattleScreen.play_dave_dialog()` 把 `position` 设成
 ## `BattleMap.get_battle_origin()`），所以上面全部用原版 800x600 棋盘坐标；
@@ -66,6 +68,8 @@ const CLICK_TEXT := "点击继续"
 const CLICK_CENTER_X := 139.0
 const CLICK_TOP := 140.0
 const CLICK_FONT_SIZE := 12
+## 没有用户档案时 `{PLAYER_NAME}` 的兜底（与 `battle_screen.gd` / `start_menu.gd` 同口径）
+const PLACEHOLDER_PLAYER_NAME := "玩家"
 
 ## 动画名（R2GA 转出的完整名 = `CrazyDave_<原版层名>`）
 const ANIM_ENTER := &"CrazyDave_enter"
@@ -327,7 +331,14 @@ func _parse_line(raw: String) -> Dictionary:
 				count += 1
 				i += 1
 				continue
-			tags.append(raw.substr(i + 1, close - i - 1))
+			var tag := raw.substr(i + 1, close - i - 1)
+			if tag == "PLAYER_NAME":
+				## 原版 `TodReplaceString` 的替换项：直接写进正文，字数也跟着算
+				var user_name := _player_name()
+				shown += user_name
+				count += user_name.length()
+			else:
+				tags.append(tag)
 			i = close + 1
 			continue
 		shown += ch
@@ -357,6 +368,12 @@ func _parse_line(raw: String) -> Dictionary:
 				if MOUTH_TEXTURES.has(tag):
 					parsed["mouth"] = tag
 	return parsed
+
+
+## 原版 `{PLAYER_NAME}` 的取值：当前用户名；没有用户档案时用「玩家」
+func _player_name() -> String:
+	var profile := UserManager.get_current_profile()
+	return profile.name if profile != null else PLACEHOLDER_PLAYER_NAME
 
 
 ## 按原版口径挑说话动作：带手持 → `anim_talk_handing` 循环；`{SHAKE}` → `anim_crazy`；
