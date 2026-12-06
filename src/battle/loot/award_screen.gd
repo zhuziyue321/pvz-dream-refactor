@@ -29,10 +29,18 @@ const BUTTON2_TEXTURE := "res://pak/images/SeedChooser_Button2.png"
 const BUTTON2_GLOW_TEXTURE := "res://pak/images/SeedChooser_Button2_Glow.png"
 const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
 
-## 标题 / 奖励名 / 说明文字的位置（原版 DrawBottom：58 / 326 / 285,360,230,90）
-const TITLE_RECT := Rect2(0.0, 42.0, 800.0, 46.0)
-const AWARD_RECT := Rect2(0.0, 300.0, 800.0, 46.0)
-const MESSAGE_RECT := Rect2(285.0, 360.0, 230.0, 92.0)
+## 标题 / 奖励名的**基线**（原版 `DrawBottom()` 的 `TodDrawString(..., 400, 58)` / `(..., 400, 326)`；
+## `ImageFont::DrawStringEx` 的 y 是基线 —— 文字从 `基线 - ascent` 起画，不是顶着 y 画）
+const TITLE_BASELINE := 58.0
+const AWARD_BASELINE := 326.0
+## 纸条版标题基线（原版 `TodDrawString(..., 70, FONT_DWARVENTODCRAFT24, ...)`）
+const NOTE_TITLE_BASELINE := 70.0
+## 说明文字框（原版 `TodDrawStringWrapped` 的 `Rect(285, 360, 230, 90)`，框内水平 + 垂直居中）
+const MESSAGE_RECT := Rect2(285.0, 360.0, 230.0, 90.0)
+## 字号照原版字体点号（`FONT_DWARVENTODCRAFT24` / `FONT_DWARVENTODCRAFT18YELLOW` / `FONT_BRIANNETOD16`）
+const TITLE_FONT_SIZE := 24
+const AWARD_FONT_SIZE := 18
+const MESSAGE_FONT_SIZE := 16
 ## 道具类贴图画在棋盘中间的上方（原版 y=137 / 160）
 const ITEM_TOP := 137.0
 const SMALL_ITEM_TOP := 160.0
@@ -43,9 +51,19 @@ const START_RECT := Rect2(324.0, 500.0, 156.0, 42.0)
 const MENU_RECT := Rect2(677.0, 16.0, 111.0, 26.0)
 ## 白场淡入时长（原版 `mFadeInCounter = 180`，60fps ≈ 3 秒）
 const FADE_SECONDS := 3.0
-## 金色标题 / 白字 / 纸条标题色（原版 `Color(213,159,43)` / 白 / `Color(255,200,0)`）
-const TITLE_COLOR := Color(0.835, 0.624, 0.169)
+## 金色（原版 `Color(213,159,43)`）：标题与奖励名**同一个色** —— 奖励名用的
+## `FONT_DWARVENTODCRAFT18YELLOW` 贴图本身就是这个金色，`DrawString` 传的 `Color::White` 只是「不染色」
+const GOLD_COLOR := Color(0.835, 0.624, 0.169)
+## 纸条标题色（原版 `Color(255,200,0)`）
 const NOTE_TITLE_COLOR := Color(1.0, 0.784, 0.0)
+## 说明文字色（原版 `Color(40, 50, 90)`）
+const MESSAGE_COLOR := Color(0.157, 0.196, 0.353)
+## 两行金字外面的那圈黑边：原版位图字自带半透明黑边，不是实心黑 ——
+## `pak/data/DwarvenTodcraft24.png` 黑 alpha 107（≈42%）、`DwarvenTodcraft18Yellow.png` 黑 alpha 64（≈25%）
+const TITLE_OUTLINE := Color(0.0, 0.0, 0.0, 0.42)
+const TITLE_OUTLINE_SIZE := 2
+const AWARD_OUTLINE := Color(0.0, 0.0, 0.0, 0.25)
+const AWARD_OUTLINE_SIZE := 2
 #endregion
 
 ## 战利品定义（`present()` 给）
@@ -126,25 +144,21 @@ func _build() -> void:
 	_note_art.visible = false
 	_panel.add_child(_note_art)
 
-	_title = UiStyle.label("", 30, TITLE_COLOR)
+	_title = UiStyle.label("", TITLE_FONT_SIZE, GOLD_COLOR)
 	_title.name = "Title"
-	_title.position = TITLE_RECT.position
-	_title.size = TITLE_RECT.size
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_add_outline(_title, Color.BLACK, 6)
+	_place_on_baseline(_title, TITLE_FONT_SIZE, TITLE_BASELINE)
+	_add_outline(_title, TITLE_OUTLINE, TITLE_OUTLINE_SIZE)
 	_panel.add_child(_title)
 
-	_award = UiStyle.label("", 26, Color.WHITE)
+	_award = UiStyle.label("", AWARD_FONT_SIZE, GOLD_COLOR)
 	_award.name = "Award"
-	_award.position = AWARD_RECT.position
-	_award.size = AWARD_RECT.size
 	_award.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_award.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_add_outline(_award, Color.BLACK, 6)
+	_place_on_baseline(_award, AWARD_FONT_SIZE, AWARD_BASELINE)
+	_add_outline(_award, AWARD_OUTLINE, AWARD_OUTLINE_SIZE)
 	_panel.add_child(_award)
 
-	_message = UiStyle.label("", 16, Color(0.157, 0.196, 0.353))
+	_message = UiStyle.label("", MESSAGE_FONT_SIZE, MESSAGE_COLOR)
 	_message.name = "Message"
 	_message.position = MESSAGE_RECT.position
 	_message.size = MESSAGE_RECT.size
@@ -213,9 +227,8 @@ func _fill() -> void:
 	_art.visible = false
 	_fade.color = Color.WHITE
 	## 换版面时把纸条那套改过的文字位置 / 颜色复位
-	_title.position = TITLE_RECT.position
-	_title.size = TITLE_RECT.size
-	_title.add_theme_color_override("font_color", TITLE_COLOR)
+	_place_on_baseline(_title, TITLE_FONT_SIZE, TITLE_BASELINE)
+	_title.add_theme_color_override("font_color", GOLD_COLOR)
 	_clear_packet()
 	match _kind:
 		LootDef.Award.SEED_PACKET:
@@ -320,12 +333,11 @@ func _fill_credits_note() -> void:
 	_fade.color = Color.WHITE
 
 
-## 纸条版面的标题（原版 `FONT_DWARVENTODCRAFT24` / `Color(255,200,0)` / y=70）
+## 纸条版面的标题（原版 `FONT_DWARVENTODCRAFT24` / `Color(255,200,0)` / 基线 y=70）
 func _show_note_title() -> void:
 	_title.text = "找到一张纸条"
 	_title.add_theme_color_override("font_color", NOTE_TITLE_COLOR)
-	_title.position = Vector2(0.0, 56.0)
-	_title.size = Vector2(800.0, 46.0)
+	_place_on_baseline(_title, TITLE_FONT_SIZE, NOTE_TITLE_BASELINE)
 	_award.text = ""
 	_message.text = ""
 
@@ -459,10 +471,27 @@ func _make_button(rect: Rect2, texture_path: String, glow_path: String) -> Textu
 	return button
 
 
-## 文字描边（原版标题 / 奖励名都是描边字）
+## 文字描边（原版两行金字各带一圈半透明黑边，见 `*_OUTLINE` 常量）
 func _add_outline(label: Label, color: Color, size: int) -> void:
 	label.add_theme_color_override("font_outline_color", color)
 	label.add_theme_constant_override("outline_size", size)
+
+
+## 把一行字摆到原版基线上
+##
+## 原版 `TodDrawString` / `ImageFont::DrawStringEx` 的 y 是**基线**（字从 `y - ascent` 起画），
+## Godot `Label` 没有基线对齐，只能反推绘制矩形：框顶 = 基线 - ascent、框高 = ascent + descent，
+## 竖直 TOP 对齐后基线正好落在 `baseline`。别改成「居中 + 拍一个框高」去凑，字号一变就又偏。
+func _place_on_baseline(label: Label, font_size: int, baseline: float) -> void:
+	var face := UiStyle.font()
+	var ascent := float(font_size)
+	var descent := 0.0
+	if face != null:
+		ascent = face.get_ascent(font_size)
+		descent = face.get_descent(font_size)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.position = Vector2(0.0, baseline - ascent)
+	label.size = Vector2(BOARD_SIZE.x, ascent + descent)
 
 
 ## 冷却秒数：整数就不带小数点（60 秒 → "60"，7.5 秒 → "7.5"）
