@@ -85,6 +85,10 @@ const ZOMBIES_WON_FADE_SECONDS := 0.9167
 ## 压暗在 `FADE_Z_INDEX`(4095 胜利白场) 之下、血字之上；都压在 HUD / 手持物之上
 const ZOMBIES_WON_FADE_Z_INDEX := 4093
 const ZOMBIES_WON_SPLASH_Z_INDEX := 4094
+## 失败结算对话框右上角的「主菜单」石按钮：原版 `GameOverDialog` 构造里
+## `mMenuButton->Resize(635 - mX + wideScreenOffsetX, -10 - mY + wideScreenOffsetY, 163, 46)`
+## —— 对话框局部坐标换算回屏幕后就是棋盘原点 + (635, -10)
+const GAME_OVER_MENU_OFFSET := Vector2(635.0, -10.0)
 ## 手持植物卡时，跟手预览相对鼠标的偏移（照原版 `CursorObject`）
 ##
 ## 原版 `CursorObject::Update()` 把光标框摆在鼠标 `(-25, -35)`，`Draw()` 里植物再落在框内
@@ -195,6 +199,10 @@ const SFX_POINTS := "res://pak/sounds/points.ogg"
 @onready var _result_panel: PanelContainer = $UILayer/Overlay/ResultPanel
 @onready var _result_label: Label = $UILayer/Overlay/ResultPanel/VBox/ResultLabel
 @onready var _result_button: Button = $UILayer/Overlay/ResultPanel/VBox/ResultButton
+## 失败结算（原版 `GameOverDialog`：石板对话框 + 右上角「主菜单」石按钮）
+@onready var _game_over_dialog: Control = $UILayer/Overlay/GameOverDialog
+@onready var _game_over_retry: PvzStoneButton = $UILayer/Overlay/GameOverDialog/Retry
+@onready var _game_over_menu: PvzStoneButton = $UILayer/Overlay/GameOverMenu
 @onready var _abort_label: Label = $UILayer/Overlay/AbortLabel
 
 ## 进关参数（`AdventureProgress.build_entry()` 的形状）
@@ -289,6 +297,10 @@ var _tutorial_packet_plant_id: StringName = &""
 
 func _ready() -> void:
 	_result_button.pressed.connect(_return_to_menu)
+	## 原版 `GameOverDialog`：页脚石按钮 = `[TRY_AGAIN]`（重开本关），
+	## 右上角另挂一个 `[MAIN_MENU_BUTTON]` 石按钮（`ButtonDepress(1)` 回选关 / 主菜单）
+	_game_over_retry.pressed.connect(_restart_level)
+	_game_over_menu.pressed.connect(_return_to_menu)
 	## 暂停菜单＝原版 `NewOptionsDialog`（战斗中那一支：图鉴 / 重开 / 主菜单 / 返回游戏）
 	_pause_dialog.setup_in_game()
 	## 暂停中树是停的，这块面板要自己认「暂停 / 游戏菜单」的当前绑定，改键后仍然关得掉
@@ -1691,7 +1703,7 @@ func finish_level() -> void:
 ## 战斗结束回调（`BattleManager.battle_ended`；战利品动画播完之后的唯一出口）
 ##
 ## 这里只回答「进哪个新场景」：颁奖屏（独立场景）/ 下一关 / 主菜单；
-## 输的那一路先播 11 秒失败过场再弹文字结算面板（原版 `DoGameOver()` + `GameOverDialog`，
+## 输的那一路先播 11 秒失败过场再弹石板结算对话框（原版 `DoGameOver()` + `GameOverDialog`，
 ## 见 `模块/失败过场.md`），不切场景。
 func _on_battle_ended(payload: Dictionary) -> void:
 	if _leaving:
@@ -1982,6 +1994,29 @@ func _show_result(text: String) -> void:
 	_result_panel.show()
 	_set_modal(true)
 	_result_button.grab_focus()
+
+
+## 失败结算对话框（照 `stabledecompile-master/Lawn/Widget/LawnDialog.cpp` 的 `GameOverDialog`）：
+##
+##   `LawnDialog(app, DIALOG_GAME_OVER, modal, "[GAME_OVER]", "", "", BUTTONS_FOOTER)`
+##   头字「游戏结束」用 `FONT_DWARVENTODCRAFT24` / `#E0BB62`；
+##   `mLawnYesButton->SetLabel("[TRY_AGAIN]")` → 页脚一颗石按钮「再次尝试」；
+##   另有 `mMenuButton = MakeButton(1, ..., "[MAIN_MENU_BUTTON]")` 固定在屏幕 (635,-10) 163x46。
+##
+## 尺寸走 `CalcSize(0,0)`：宽 = 左 107 + 中 93 + 右 120 = 320（不足一张 `dialog_topmiddle` 就补满）；
+## 高 = `DIALOG_HEADER_OFFSET` 45 + `dialog_top*` 97 + `dialog_bottom*` 112 = 254（正文为空，没有中间行）。
+## 页脚按钮按 `Resize()` 的算式：x 31 + (246-209)/2 = 49、y 254-36-46+2 = 174、209x46。
+## 空正文时 `mContentInsets.mTop += 15`，头字基线落在 95，正好在深色内芯里。
+func _show_game_over() -> void:
+	_game_over_dialog.show()
+	## 右上角「主菜单」：原版是屏幕坐标，跟着棋盘原点走（超宽屏棋盘居中，不能贴视口右缘）
+	var origin := Vector2.ZERO
+	if _map != null:
+		origin = _map.get_battle_origin()
+	_game_over_menu.position = origin + GAME_OVER_MENU_OFFSET
+	_game_over_menu.show()
+	_set_modal(true)
+	_game_over_retry.grab_focus()
 #endregion
 
 
@@ -1991,11 +2026,11 @@ func _show_result(text: String) -> void:
 ##   `StartZombiesWon()` 停音乐换 `losemusic`、收菜单木牌与铲子、把手放下、开门内景；
 ##   `UpdateZombiesWon()` 用 `LostTime*` 排时间轴 —— 1.5s 镜头右移拍房子（2s）、
 ##   5.1s / 5.6s 两口啃食、6s 血字从中心爆到满屏 + 压暗 + 尖叫、7~8s 抖、
-##   11s 收字并弹 `GameOverDialog`（本作对应结算面板）。
+##   11s 收字并弹 `GameOverDialog`（本作对应 `_show_game_over()` 的石板对话框）。
 ##
 ## 原版过场里 `CutScene::Update()` 不碰 `Board`，棋盘与僵尸全部冻住：
 ## 这里用整棵树暂停等价处理，过场自己的节点挂 `PROCESS_MODE_ALWAYS` 照跑；
-## 面板上「返回主菜单」走 `_stop_battle()` → `_release_pause()` 解除暂停。
+## 对话框上的「再次尝试」/「主菜单」分别走 `_restart_level()` / `_stop_battle()`（都会解除暂停）。
 func _play_zombies_won_cutscene() -> void:
 	if _leaving or _zombies_won_started:
 		return
@@ -2062,7 +2097,7 @@ func _play_zombies_won_cutscene() -> void:
 	## 原版 `SetFramesForLayer("anim_screen")`：把血字那一层切空，露出结算对话框
 	if splash != null and is_instance_valid(splash):
 		splash.queue_free()
-	_show_result("僵尸吃掉了你的脑子……")
+	_show_game_over()
 
 
 ## 过场里的等待：`process_always = true`，整棵树暂停时照走
@@ -2661,12 +2696,14 @@ func _set_modal(active: bool) -> void:
 func _hide_overlay() -> void:
 	_pause_dialog.visible = false
 	_result_panel.hide()
+	_game_over_dialog.hide()
+	_game_over_menu.hide()
 	_abort_label.hide()
 	_set_modal(false)
 
 
 func _toggle_pause_menu() -> void:
-	if _leaving or _result_panel.visible:
+	if _leaving or _result_panel.visible or _game_over_dialog.visible:
 		return
 	if _pause_dialog.visible:
 		_close_pause_menu()
@@ -2677,7 +2714,7 @@ func _toggle_pause_menu() -> void:
 ## 打开暂停菜单（原版 ESC / 右上菜单按钮 → `LawnApp::DoNewOptions(false)`）：
 ## 面板是 `NewOptionsDialog` 的战斗分支；原版 Board 也停，所以整棵树暂停
 func _open_pause_menu() -> void:
-	if _leaving or _result_panel.visible or _pause_dialog.visible:
+	if _leaving or _result_panel.visible or _game_over_dialog.visible or _pause_dialog.visible:
 		return
 	if _hud != null:
 		_hud.clear_shovel()
@@ -2728,7 +2765,7 @@ func _open_almanac_overlay(return_to_pause: bool) -> void:
 
 func _on_almanac_closed() -> void:
 	_almanac = null
-	if _leaving or _result_panel.visible:
+	if _leaving or _result_panel.visible or _game_over_dialog.visible:
 		return
 	if _almanac_returns_to_pause:
 		_pause_dialog.visible = true

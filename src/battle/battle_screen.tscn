@@ -1,10 +1,12 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://src/battle/battle_screen.gd" id="1_root"]
 [ext_resource type="FontFile" path="res://assets/fonts/方正少儿_GBK.ttf" id="2_font"]
 [ext_resource type="PackedScene" path="res://src/menus/start_menu/options_dialog.tscn" id="3_pause"]
 [ext_resource type="Script" path="res://src/battle/sun/sky_sun_spawner.gd" id="4_sun_spawner"]
 [ext_resource type="Script" path="res://src/battle/battle_camera.gd" id="5_camera"]
+[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_dialog_frame_plain.tscn" id="6_game_over_frame"]
+[ext_resource type="PackedScene" path="res://src/ui/widgets/pvz_stone_button.tscn" id="7_stone_button"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
 content_margin_left = 28.0
@@ -120,6 +122,49 @@ size_flags_horizontal = 4
 theme_override_fonts/font = ExtResource("2_font")
 theme_override_font_sizes/font_size = 24
 text = "返回主菜单"
+
+[node name="GameOverDialog" parent="UILayer/Overlay" instance=ExtResource("6_game_over_frame")]
+visible = false
+process_mode = 3
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -160.0
+offset_top = -127.0
+offset_right = 160.0
+offset_bottom = 127.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Title" type="Label" parent="UILayer/Overlay/GameOverDialog"]
+offset_top = 88.0
+offset_right = 320.0
+offset_bottom = 120.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.878431, 0.733333, 0.384314, 1)
+theme_override_colors/font_outline_color = Color(0.14, 0.09, 0.05, 1)
+theme_override_constants/outline_size = 2
+theme_override_fonts/font = ExtResource("2_font")
+theme_override_font_sizes/font_size = 24
+text = "游戏结束"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Retry" parent="UILayer/Overlay/GameOverDialog" instance=ExtResource("7_stone_button")]
+offset_left = 49.0
+offset_top = 174.0
+offset_right = 258.0
+offset_bottom = 220.0
+focus_mode = 2
+label_text = "再次尝试"
+
+[node name="GameOverMenu" parent="UILayer/Overlay" instance=ExtResource("7_stone_button")]
+visible = false
+process_mode = 3
+offset_right = 163.0
+offset_bottom = 46.0
+label_text = "主菜单"
 
 [node name="AbortLabel" type="Label" parent="UILayer/Overlay"]
 visible = false
