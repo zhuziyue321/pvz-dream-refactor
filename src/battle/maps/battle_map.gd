@@ -195,6 +195,8 @@ var _fog_left_column := 5
 var _fog_stage_level := 0
 ## 冰道（冰车铺出来的那条；只有冰车走过的行才有内容，节点本身常驻）
 var _ice_trail: IceTrail = null
+## 暴雨夜（4-10 专用；平时为 null）
+var _storm: StormWeather = null
 
 ## 失败过场门内景两层（`Terrain` 之后 / `Lawn` 之后各一层；平时为 null）
 var _door_bottom: Control = null
@@ -288,6 +290,7 @@ func activate(scene_setting: BattleSceneSetting) -> bool:
 	_build_pool_water()
 	_build_fog()
 	_build_ice()
+	_teardown_storm()
 	relayout()
 	_play_intro()
 	activated.emit(setting)
@@ -862,6 +865,54 @@ func has_ice_at(row: int, x: float) -> bool:
 #endregion
 
 
+#region 暴雨夜（原版 `Challenge::UpdateStormyNight()`；只有 4-10 起）
+## 起暴雨夜：雨 + 黑幕/闪电（状态机与画法都在 `StormWeather`）
+##
+## 由关卡流程 `start_storm_weather()` 在进关第一步调（原版 `Challenge::StartLevel()` 里
+## `PlayFoley(FOLEY_RAIN)` + `mChallengeState = FLASH_1 / counter = 400`）。
+## 挂在 `Effects` 上 = 压在雾与实体之上，盖满整个视口。
+##
+## [param holes_provider] 可选：返回 `Array[Rect2]`（视口坐标）的 Callable，
+## 黑幕在这些矩形上挖空，让 `HudLayer`(-1) 里的卡槽条 / 铲子 / 菜单露出来。
+func start_storm_weather(holes_provider := Callable()) -> void:
+	_teardown_storm()
+	if effects == null:
+		Log.warn("BattleMap：没有 Effects 层，暴雨夜起不来")
+		return
+	var storm := StormWeather.new()
+	storm.name = &"StormWeather"
+	effects.add_child(storm)
+	_storm = storm
+	storm.setup(self, holes_provider)
+	_place_storm()
+
+
+## 本关是不是暴雨夜（雨 / 黑幕正挂着）
+func is_stormy() -> bool:
+	return _storm != null
+
+
+## 拆掉暴雨夜（重开 / 换关时；雨声在节点 `_exit_tree()` 里停）
+func _teardown_storm() -> void:
+	if _storm != null and is_instance_valid(_storm):
+		if _storm.get_parent() != null:
+			_storm.get_parent().remove_child(_storm)
+		_storm.queue_free()
+	_storm = null
+
+
+## 暴雨夜容器：盖满整个视口（左右两侧的场景、屋顶都要一起压黑）
+func _place_storm() -> void:
+	if _storm == null:
+		return
+	var view := size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = get_viewport_rect().size
+	_storm.position = Vector2.ZERO
+	_storm.size = view
+#endregion
+
+
 #region 布局
 ## 失败过场开关：`true` 叠「门内景 + 门框」，`false` 拆掉两层
 ##
@@ -942,6 +993,7 @@ func relayout() -> void:
 		effects.size = view
 	_place_fog_field()
 	_apply_fog()
+	_place_storm()
 
 
 ## 把草坪层摆到原版棋盘的位置上（内部坐标 = 原版 800x600）

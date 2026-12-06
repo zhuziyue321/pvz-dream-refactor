@@ -617,6 +617,14 @@ func start_conveyor() -> void:
 	await _run_event(BattleEventStartConveyor.new(), "传送带开始滚动")
 
 
+## 起本关的暴雨夜（4-10；原版 `Challenge::StartLevel()` 的暴雨夜分支）
+##
+## 排在流程第一步：雨 + 黑幕 + 闪电立刻挂上，整关（含过场）都在黑场里打闪电。
+## 不阻塞流程，只有真正下暴雨的关才调这一步。
+func start_storm_weather() -> void:
+	await _run_event(BattleEventStartStorm.new(), "起暴雨夜")
+
+
 ## 本关播不播「准备…安放…植物」（原版 `CutScene::StartLevelIntro()` 的 `mReadySetPlantTime > 0`）
 ##
 ## 原版置 0 的两类：

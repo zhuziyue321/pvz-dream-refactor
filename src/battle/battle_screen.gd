@@ -2729,6 +2729,19 @@ func start_conveyor() -> void:
 	_seed_bank.set_conveyor_paused(false)
 
 
+## 起本关的暴雨夜（4-10）：雨 + 黑幕/闪电，原版 `Challenge::UpdateStormyNight()`
+##
+## 进关第一步就起（黑场从过场一直持续到打完），状态机全在 `StormWeather` 里。
+## 黑幕要挖空卡槽条 / 铲子 / 菜单，矩形由 HUD 现给（窗口缩放后自动跟上）。
+func start_storm_weather() -> void:
+	if _leaving or _map == null or not is_instance_valid(_map):
+		return
+	var holes := Callable()
+	if _hud != null and is_instance_valid(_hud):
+		holes = _hud.get_storm_blackout_rects
+	_map.start_storm_weather(holes)
+
+
 ## 卡 id → 卡定义（没登记的跳过并记一条错误）
 func _resolve_cards(card_ids: Array[StringName]) -> Array[CardDef]:
 	var cards: Array[CardDef] = []

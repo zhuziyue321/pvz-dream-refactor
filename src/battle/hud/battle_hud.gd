@@ -348,6 +348,25 @@ func get_shovel_rect() -> Rect2:
 	return Rect2(xform * Vector2.ZERO, Vector2.ZERO).expand(xform * _shovel_button.size)
 
 
+## 暴雨夜黑幕要**留洞**的 UI 矩形（视口坐标）：卡槽条 / 铲子按钮 / 菜单木牌
+##
+## 原版是黑幕铺满整屏后由 `DrawUIBottom()` / `DrawTopRightUI()` 把 UI 补画一遍；
+## 本作这三件在 `HudLayer`(-1)（黑幕下面），所以由黑幕反过来在它们身上不画。
+## 每帧现取（`StormWeather` 每帧调），窗口缩放后跟着 `place_at()` 的位置走。
+func get_storm_blackout_rects() -> Array[Rect2]:
+	var rects: Array[Rect2] = []
+	var bank := get_seed_bank_rect()
+	if bank.size.x > 0.0:
+		rects.append(bank)
+	var shovel := get_shovel_rect()
+	if shovel.size.x > 0.0:
+		rects.append(shovel)
+	if _menu_button != null and is_instance_valid(_menu_button) and _menu_button.visible:
+		var xform := _menu_button.get_global_transform_with_canvas()
+		rects.append(Rect2(xform * Vector2.ZERO, Vector2.ZERO).expand(xform * _menu_button.size))
+	return rects
+
+
 ## 卡槽栏整条藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：底板 / 阳光数 / 卡片一起藏）
 func hide_seed_bank() -> void:
 	_kill_seed_bank_tween()

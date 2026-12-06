@@ -7,8 +7,8 @@ extends BattleLevel
 ## （`ZombieWaves.MINI_BOSS_MULTIPLIER`），首波 1 秒就来。
 ##
 ## 4-10 在原版同时是「暴雨夜」（`LawnApp::IsStormyNightLevel()` = 冒险 40 关）：
-## 二周目起中段会夹带一只**雪人**客串（`decorate_wave()`，见 `docs/模块/迷雾僵尸.md` §6），
-## 雷雨闪烁本作未接（差异见 `docs/模块/关卡4-10.md`）。
+## 平时整块草坪纯黑、打闪电的那一瞬才亮起来（`StormWeather`，见 `docs/模块/关卡4-10.md`）；
+## 二周目起中段还会夹带一只**雪人**客串（`decorate_wave()`，见 `docs/模块/迷雾僵尸.md` §6）。
 ##
 ## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
 ## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
@@ -74,13 +74,15 @@ func _init() -> void:
 	## （`SEED_CABBAGEPULT`）算成卷心菜投手种子包；重打 / 二周目由宿主改判钱袋
 
 
-## 流程：预览僵尸 → 卡槽落下 → 小推车 → 准备安放植物 → 传送带开转 → 开战 → 结算
+## 流程：起暴雨夜 → 预览僵尸 → 卡槽落下 → 小推车 → 准备安放植物 → 传送带开转 → 开战 → 结算
 ##
 ## 不选卡，所以没有 `choose_card()`；后院浓雾关不挪镜头，卡槽直接落到 6000 tick 那一段
 ## （与 1-10 / 3-10 同口径），落下走 `show_seed_bank()`（传送带不能用 `set_seed_bank()`）。
-## 皮带与第一波同一拍启动。
+## 皮带与第一波同一拍启动。暴雨夜排在第一拍：原版 `Challenge::StartLevel()` 进关就把
+## 黑幕拉上，过场也是黑着过的。
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	await start_storm_weather()
 	await preview_zombie()
 	await show_seed_bank()
 	await init_lawn_mover()
