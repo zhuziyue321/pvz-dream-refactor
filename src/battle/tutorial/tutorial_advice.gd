@@ -9,10 +9,12 @@ extends Control
 ## 通栏纯黑条钉在 `y = 400`、高 110（黑 alpha 128），文字 (253, 245, 173) 28 号、
 ## 在条内垂直居中再上移 4px（原版 `aTextOffsetY = -4`）；几何全在 tscn 里，本类不摆位。
 ## 文字按原版 `AnimateCurve(75, 0, counter % 75, 192, 255, BOUNCE_SLOW_MIDDLE)` 呼吸。
-## 文字阴影：原版这一档也用 `FONT_HOUSEOFTERROR28`，黑边 + 右下阴影烤在位图字模里；
-## `方正少儿_GBK` 没有那层，靠 tscn 里 Label 的 `font_shadow_color` + 偏移 (2, 3) 补上
-## （与 `HouseNameNotice` 的「{用户名}的房子」同一口径）。阴影颜色带 alpha，随
-## `modulate.a` 的呼吸一起明暗，对应原版 `aOutlineColor.mAlpha = aColor.mAlpha`。
+## 文字外观：原版这一档也用 `FONT_HOUSEOFTERROR28`，黑描边与右下阴影是烤在位图字模里的
+## （`pak/data/HouseofTerror28.png` 实测：黑边 上/左 3px、下 6px、右 5px）。`方正少儿_GBK`
+## 没有那层，tcn 里用「3px 黑描边 + 带 3px 描边的黑色阴影副本偏移 (2,3)」复刻，两处差值
+## 正好落在下 3+3=6 / 右 3+2=5（与 `HouseNameNotice` 的「{用户名}的房子」同一口径）。
+## 副本自己不描边会被前景的 3px 描边整块盖住（2,3 < 3），所以 `shadow_outline_size = 3` 不能省。
+## 阴影颜色带 alpha，随 `modulate.a` 的呼吸一起明暗，对应原版 `aOutlineColor.mAlpha = aColor.mAlpha`。
 ##
 ## 箭头照原版 `PARTICLE_SEED_PACKET_PICK`（`pak/particles/SeedPacketPick.xml`）**唯一**那个发射器：
 ##   · `DownArrow.png` 32x26、粒子色 `(1, .9, .4)`，落在「系统原点 + (25, 80)」；
