@@ -33,6 +33,9 @@ const MAX_CARD_SLOT_DECLINES := 2
 
 ## 泳池清洁车价格（原版 `StoreScreen::GetItemCost(STORE_ITEM_POOL_CLEANER)` = 100 内部币 → $1,000）
 const POOL_CLEANER_PRICE := 100
+## 钉耙价格（原版 `STORE_ITEM_RAKE` = 20 内部币 → $200）与一次购买给的把数（原版写死 3）
+const RAKE_PRICE := 20
+const RAKE_STOCK := 3
 
 var id := 0
 var name := ""
@@ -45,6 +48,8 @@ var card_slot_upgrades := 0
 var card_slot_declines := 0
 ## 泳池清洁车（原版 `STORE_ITEM_POOL_CLEANER`）：买过之后泳池行的推车换成会吸僵尸的清洁车
 var pool_cleaner := false
+## 钉耙库存（原版 `mPurchases[STORE_ITEM_RAKE]`）：一次买 3 把，每关开始摆一把扣 1
+var rake_stock := 0
 ## 已通关冒险模式周目数
 var finished_adventure := 0
 ## 三个模式的解锁标记：原版由关卡里的「礼物」掉落设置，不是只看 level
@@ -78,6 +83,7 @@ func to_dict() -> Dictionary:
 		"card_slot_upgrades": card_slot_upgrades,
 		"card_slot_declines": card_slot_declines,
 		"pool_cleaner": pool_cleaner,
+		"rake_stock": rake_stock,
 		"finished_adventure": finished_adventure,
 		"has_unlocked_minigames": has_unlocked_minigames,
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
@@ -103,6 +109,7 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 		CARD_SLOT_UPGRADE_PRICES.size())
 	profile.card_slot_declines = clampi(int(data.get("card_slot_declines", 0)), 0, 99)
 	profile.pool_cleaner = bool(data.get("pool_cleaner", false))
+	profile.rake_stock = clampi(int(data.get("rake_stock", 0)), 0, RAKE_STOCK)
 	profile.finished_adventure = maxi(int(data.get("finished_adventure", 0)), 0)
 	profile.has_unlocked_minigames = bool(data.get("has_unlocked_minigames", false))
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
@@ -157,6 +164,28 @@ func grant_pool_cleaner() -> bool:
 	if pool_cleaner:
 		return false
 	pool_cleaner = true
+	return true
+
+
+## 还有没有钉耙可用（每关开始消耗一把）
+func has_rake() -> bool:
+	return rake_stock > 0
+
+
+## 买钉耙：原版 `PurchaseItem(STORE_ITEM_RAKE)` 直接写 3，不与旧库存相加。
+## 不动钱；扣费由调用方做。已有库存时返回 false（商店同时也显示售罄）。
+func grant_rake() -> bool:
+	if rake_stock >= RAKE_STOCK:
+		return false
+	rake_stock = RAKE_STOCK
+	return true
+
+
+## 消耗一把钉耙（每关摆出来时调；没库存返回 false）
+func consume_rake() -> bool:
+	if rake_stock <= 0:
+		return false
+	rake_stock -= 1
 	return true
 
 

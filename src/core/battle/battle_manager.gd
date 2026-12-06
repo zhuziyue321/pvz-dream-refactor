@@ -145,6 +145,8 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_craters.clear()
 	_mowers.clear()
 	_mowers_built = false
+	_rake = null
+	_rake_placed = false
 	_mower_wave_by_lane.clear()
 	_spawned_zombies = 0
 	_started_emitted = false
@@ -290,6 +292,9 @@ var _mowers_built := false
 var pool_cleaner_owned := false
 ## 各行推车触发时所在的波（原版 `mWaveRowGotLawnMowered`，出怪选行读它做丢车保护）
 var _mower_wave_by_lane: Dictionary = {}
+## 本场的钉耙（买过商店钉耙时每关摆一把；原版 `Board::PlaceRake()`）
+var _rake: Rake = null
+var _rake_placed := false
 
 ## 场上还活着的僵尸数
 func get_living_zombie_count() -> int:
@@ -1127,6 +1132,44 @@ func _attach_map(map_instance: BattleMap) -> void:
 	if battlefield == null:
 		battlefield = map
 		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在地图节点下")
+
+
+#region 钉耙
+## 摆一把钉耙（原版 `Board::PlaceRake()`）：随机一条普通行（第 7 列），泳池行 / 第 5 行不摆。
+##
+## 只负责摆；库存扣减与落盘由宿主（`BattleScreen`）在返回 true 之后做，
+## 这样「本关没地方摆」时不会白扣一把。返回是否真的摆出来。
+func place_rake() -> bool:
+	if _closing or map == null or _rake_placed:
+		return false
+	var candidates: Array[int] = []
+	for lane in get_row_count():
+		if lane == 5 or map.is_pool_row(lane) or not map.can_use_row(lane):
+			continue
+		candidates.append(lane)
+	if candidates.is_empty():
+		return false
+	var lane := candidates[_spawn_rng.randi_range(0, candidates.size() - 1)]
+	var rake := Rake.new()
+	rake.name = "Rake"
+	rake.setup(self, lane)
+	get_battlefield().add_child(rake)
+	rake.removed.connect(_on_rake_removed.bind(rake))
+	_rake = rake
+	_rake_placed = true
+	Log.info("战斗管理器：钉耙就位（行 %d / 列 %d）" % [lane, Rake.COL])
+	return true
+
+
+## 本场还摆着的钉耙（没摆 / 已消失返回 null）
+func get_rake() -> Rake:
+	return _rake if is_instance_valid(_rake) else null
+
+
+func _on_rake_removed(rake: Rake) -> void:
+	if _rake == rake:
+		_rake = null
+#endregion
 
 
 ## 惰性建车：本场第一次 `play_lawn_mower_intro()` 时才建（关卡流程在「展示僵尸 → 选卡 →

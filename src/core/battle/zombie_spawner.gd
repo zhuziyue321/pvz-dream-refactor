@@ -14,7 +14,7 @@ extends Node
 ##
 ## 与原版的差异：
 ##   · 割草机行保护已接（原版 `mWaveRowGotLawnMowered` 的 0.01 / 0.5 权重）；
-##   · 钉耙吸引没接 → 其余可用行均等随机（原版是平滑权重）。
+##   · 钉耙吸引已接（原版 `RAKE_ATTRACTING → RAKE_WAITING`），其余可用行仍按权重随机。
 ##
 ## 泳池行的僵尸不再换类型：类型照旧（路障 / 铁桶 / 旗帜都保留），走进水道由
 ## `ZombiePoolComponent` 按原版 `CheckForPool()` 挂上 `Zombie_duckytube` 部件
@@ -191,6 +191,12 @@ func _pick_lane(zombie_id: StringName, wave_number: int) -> int:
 		return 0
 	var map := manager.get_map()
 	var wave_index := maxi(wave_number - 1, 0)
+	## 钉耙拉客：还空着的耙子优先拉一只「这一行放得下」的僵尸过去
+	## （原版 `PickRowForNewZombie()` 先判 `GRIDITEM_STATE_RAKE_ATTRACTING`）
+	var rake := manager.get_rake()
+	if rake != null and rake.state == Rake.State.ATTRACTING \
+			and _row_allows(zombie_id, rake.lane, wave_index, map, rows) and rake.attract():
+		return rake.lane
 	var candidates: Array[int] = []
 	for row in range(rows):
 		## 1-1 首周目只有中间一行铺了草皮，僵尸也只能从这一行来

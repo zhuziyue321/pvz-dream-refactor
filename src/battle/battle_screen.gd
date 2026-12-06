@@ -689,6 +689,10 @@ func _create_manager() -> bool:
 	## 泳池行要不要换成清洁车，由当前用户档的商店购买记录决定（车是惰性建的，这时写还来得及）
 	var profile := UserManager.get_current_profile()
 	_manager.pool_cleaner_owned = profile != null and profile.owns_pool_cleaner()
+	## 买过钉耙：每关开始摆一把，摆成功才扣库存并落盘（原版 `Board::PlaceRake()`）
+	if profile != null and profile.rake_stock > 0 and _manager.place_rake():
+		profile.consume_rake()
+		UserManager.save_users()
 	_manager.battle_started.connect(_on_battle_started)
 	_manager.wave_started.connect(_on_wave_started)
 	_manager.all_waves_spawned.connect(_on_all_waves_spawned)

@@ -2,9 +2,10 @@ extends Control
 ## 商店（原版 `StoreScreen`，实现见 `Lawn/Widget/StoreScreen.cpp`）
 ##
 ## **只上架已经能用的商品**：`STORE_CATALOG` 里没有的货，货架上就没有格子。
-## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）和
-## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）；
-## 植物升级 / 屋顶清洁车 / 钉耙 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
+## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）、
+## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）和
+## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）；
+## 植物升级 / 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
 ##
 ## 坐标照 C++：
 ##   · 背景 `Store_Background.jpg`（800x600）、车 `Store_Car.jpg` `(196,138)` 604x462、
@@ -37,20 +38,22 @@ const SLOT_STEP := 74.0
 const CLICK_SIZE := Vector2(50.0, 87.0)
 
 ## 商品 id（购买记录：卡片槽 = `PlayerProfile.card_slot_upgrades`，
-## 泳池清洁车 = `PlayerProfile.pool_cleaner`）
+## 泳池清洁车 = `PlayerProfile.pool_cleaner`，钉耙 = `PlayerProfile.rake_stock`）
 const ITEM_PACKET_UPGRADE := &"packet_upgrade"
 const ITEM_POOL_CLEANER := &"pool_cleaner"
+const ITEM_RAKE := &"rake"
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
 ## 没进来的（原因详见 `docs/模块/商店.md`）：
 ##   · 9 张植物升级卡：plant 表有卡面，但行为没移植，买了也只是「能选一张不会动的卡」；
-##   · 屋顶清洁车、钉耙：屋顶关没做，关卡里也没有钉耙实体 / 烘焙场景；
+##   · 屋顶清洁车：屋顶关没做，`RoofCleaner` 的场景也没烘焙；
 ##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
 ##   · 坚果包扎术：坚果没有原版三段裂纹，包扎没有作用对象。
 const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PACKET_UPGRADE, "page": 0, "slot": 0},
 	{"id": ITEM_POOL_CLEANER, "page": 0, "slot": 1},
+	{"id": ITEM_RAKE, "page": 0, "slot": 2},
 ]
 
 ## 商品图标底图的透明度：原版 `SetColor(255,255,255,32)`（32/255）
@@ -206,6 +209,12 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 		icon.position = Vector2(1.0, 7.0)
 		icon.size = Vector2(47.0, 64.0)
 		icon.modulate = Color.WHITE
+	elif item_id == ITEM_RAKE:
+		## 原版：钉耙图标实色，落点 `(aPosX - 5, aPosY + 10)`，60x61
+		icon.texture = AssetRegistry.get_texture("res://pak/images/icon_rake.png")
+		icon.position = Vector2(-5.0, 10.0)
+		icon.size = Vector2(60.0, 61.0)
+		icon.modulate = Color.WHITE
 	else:
 		## 卡片槽：半透明种子包底图 + 「买完能到几格」
 		icon.texture = AssetRegistry.get_texture("res://pak/images/Store_PacketUpgrade.png")
@@ -288,6 +297,8 @@ func _slot_position(index: int) -> Vector2:
 func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
 	if item_id == ITEM_POOL_CLEANER:
 		return PlayerProfile.POOL_CLEANER_PRICE
+	if item_id == ITEM_RAKE:
+		return PlayerProfile.RAKE_PRICE
 	var price := profile.get_card_slot_upgrade_price()
 	if price < 0:
 		return PlayerProfile.CARD_SLOT_UPGRADE_PRICES.back()
@@ -297,6 +308,8 @@ func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
 func _is_sold_out(profile: PlayerProfile, item_id: StringName) -> bool:
 	if item_id == ITEM_POOL_CLEANER:
 		return profile.owns_pool_cleaner()
+	if item_id == ITEM_RAKE:
+		return profile.has_rake()
 	return profile.is_card_slot_upgrade_max()
 #endregion
 
@@ -321,6 +334,8 @@ func _on_item_pressed(item: Dictionary) -> void:
 		on_yes = _buy_packet_upgrade.bind(price)
 	elif item_id == ITEM_POOL_CLEANER:
 		on_yes = _buy_pool_cleaner.bind(price)
+	elif item_id == ITEM_RAKE:
+		on_yes = _buy_rake.bind(price)
 	else:
 		Log.warn("商店：%s 还没有购买逻辑" % String(item_id))
 		return
@@ -365,6 +380,26 @@ func _buy_pool_cleaner(price: int) -> void:
 	])
 	_show_message("泳池清洁车！",
 		"现在你的泳池每一行都有清洁车了！它会吸走僵尸，而且不会沉。")
+
+
+## 扣钱 + 补满 3 把钉耙 + 落盘；之后每关开始摆一把
+func _buy_rake(price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	if profile == null or price <= 0 or profile.has_rake():
+		return
+	if profile.coins < price:
+		return
+	if not profile.grant_rake():
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	_refresh_page()
+	Log.info("商店：买下钉耙 %d 把（-%s，余额 %s）" % [
+		PlayerProfile.RAKE_STOCK, BattleHud.format_money(price),
+		BattleHud.format_money(profile.coins),
+	])
+	_show_message("钉耙！",
+		"现在每关开始时会多一把钉耙，帮你耙掉靠近房子的僵尸。一共 3 把，用完再来买。")
 #endregion
 
 
