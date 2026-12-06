@@ -14,3 +14,15 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:pole_vaulter"]
 	## 原版本关通关奖励是大嘴花种子包（= `LootAwards.award_plant_id(7)`）
 	complete_loot = "chomper_seed_packet"
+
+
+## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
+## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+func run_flow(host: Node) -> void:
+	bind_host(host)
+	await preview_zombie()
+	await choose_card()
+	await init_lawn_mover()
+	await ready_set_plant()
+	await start_battle()
+	await gain()

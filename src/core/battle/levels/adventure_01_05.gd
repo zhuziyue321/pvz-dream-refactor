@@ -144,13 +144,24 @@ func run_flow(host: Node) -> void:
 	## （`CutScene::IsNonScrollingCutscene()`），戴夫离场那一拍把过场时钟直接跳到
 	## `TimePanLeftEnd` —— 右移看僵尸、再左移归位这两段都不发生（镜头一直停在草坪）。
 	## `PlaceStreetZombies()` 摆的预览群在屏幕右侧外，玩家从来看不到，所以这里也不摆。
+	## 传送带三步自己排：装配（卡池 / 权重 / 开局坚果）→ 整条落下 → 小推车 → 皮带开转
+	await setup_conveyor()
+	if _is_cancelled():
+		return
+	await show_seed_bank()
+	if _is_cancelled():
+		return
 	await init_lawn_mover()
 	if _is_cancelled():
 		return
-	await start_battle()
+	## 皮带与第一波同一拍起：`start_battle()` 会一直跑到分出胜负，所以滚动排在它前面
+	await start_conveyor()
 	if _is_cancelled():
 		return
-	await gain(complete_loot)
+	await start_battle(wave_count, allowed_zombies, complete_loot)
+	if _is_cancelled():
+		return
+	await gain()
 
 
 ## 铲子教学：拿铲子 → 铲一株 → 一直铲到草坪上没有植物（原版 `TUTORIAL_SHOVEL_*` 三步）

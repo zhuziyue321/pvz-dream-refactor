@@ -334,6 +334,8 @@ func introduce_seed_bank() -> void:
 		return
 	_kill_seed_bank_tween()
 	_seed_bank_revealed = true
+	## 卡槽一露面就回到常规显隐：教学期那面「单独画的铲子」不再抢戏
+	_shovel_independent = false
 	if SEED_BANK_SLIDE_TIME <= 0.0:
 		_seed_bank_slot.position.y = 0.0
 	else:

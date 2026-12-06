@@ -37,25 +37,22 @@ func run_flow(host: Node) -> void:
 	## 首周目地图：未铺草皮底图 + 中间三行可种。1-1 铺好的中间一行是固定满宽层，
 	## 本关只把上三行从左往右铺开（原版 `IMAGE_SOD1ROW` + `IMAGE_SOD3ROW`）。
 	## 两卷草皮上下各一 + 对应泥点（原版 `CutScene` 的 `AddReanimation` 坐标）。
-	await set_map_variant({
-		"playable_rows": [1, 2, 3],
-		"background": "res://pak/images/background1unsodded.jpg",
-		"sod_layers": [
-			{
-				"texture": "res://assets/image/background/sod1row.png",
-				"position": Vector2(19.0, 265.0),
-			},
-			{
-				"texture": "res://assets/image/background/sod3row.png",
-				"position": Vector2(15.0, 149.0),
-				"reveal": true,
-			},
-		],
-		"sod_rolls": [
-			{"offset": Vector2(0.0, -102.0), "particle": Vector2(35.0, 246.0)},
-			{"offset": Vector2(0.0, 111.0), "particle": Vector2(35.0, 459.0)},
-		],
-	})
+	await set_playable_rows([1, 2, 3])
+	await set_background(UNSODDED_BACKGROUND)
+	await set_sod_layers([
+		{
+			"texture": "res://assets/image/background/sod1row.png",
+			"position": Vector2(19.0, 265.0),
+		},
+		{
+			"texture": "res://assets/image/background/sod3row.png",
+			"position": Vector2(15.0, 149.0),
+			"reveal": true,
+		},
+	], [
+		{"offset": Vector2(0.0, -102.0), "particle": Vector2(35.0, 246.0)},
+		{"offset": Vector2(0.0, 111.0), "particle": Vector2(35.0, 459.0)},
+	])
 	if _is_cancelled():
 		return
 

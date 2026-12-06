@@ -1613,12 +1613,12 @@ func _on_battle_ended(payload: Dictionary) -> void:
 #region 流程回调
 ## 开打：正式战斗段开始后放开草坪操作
 ##
-## 1-1 的教程排在开战之前，已经自己 `allow_operation()` 过，这里再调是幂等的；
-## 其余关卡没有教程步骤，靠这一拍把卡槽 / 铲子 / 种植打开（原版过场结束后即可操作）。
-## 1-5 首周目教学期间 `allow_operation(false)` 只开了手、没放卡槽，这一拍必须再走一次
-## 把传送带整条放下来（`set_operation_allowed` 里的 `_reveal_seed_bank()` 是幂等的）。
+## 只放开「手」：卡槽 / 传送带什么时候落下由流程的 `show_seed_bank()` 显式决定
+## （选卡关在 `choose_card()` 里落、传送带关在自己排的那一拍落），这里不再替它们做决定。
+## 1-1 / 1-5 的教程排在开战前，已经自己 `allow_operation()` 过。
 func _on_battle_started() -> void:
-	set_operation_allowed(true)
+	_operation_allowed = true
+	Log.info("战斗场景：玩家操作已放开（开战）")
 
 
 ## 阶段变了：胜利那一拍把场上剩下的阳光自动收走
@@ -2065,6 +2065,69 @@ func _reveal_seed_bank() -> void:
 		_hud.introduce_seed_bank()
 
 
+## 流程 `show_seed_bank()` 的入口：卡槽 / 传送带从屏幕上方落下
+func show_seed_bank() -> void:
+	_reveal_seed_bank()
+
+
+## 流程 `setup_conveyor()` 的入口：装配 / 重配传送带卡槽
+##
+## 三个参数留空 = 用关卡 `_init()` 的 `conveyor_*`（与进关时 `_create_seed_bank()` 同一口径）。
+## 重配后皮带仍是停着的，由流程的 `start_conveyor()` 放行。
+func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = [],
+		initial_cards: Array[StringName] = []) -> void:
+	if _seed_bank == null or _level_def == null:
+		Log.warn("战斗场景：没有卡槽，装配传送带被跳过")
+		return
+	var pool := _resolve_cards(cards) if not cards.is_empty() \
+		else _level_def.get_conveyor_cards(ModLoader.registries)
+	var initial := _resolve_cards(initial_cards) if not initial_cards.is_empty() \
+		else _level_def.get_conveyor_initial_cards(ModLoader.registries)
+	var use_weights := weights if not weights.is_empty() else _level_def.conveyor_weights
+	if not _seed_bank.setup_conveyor(pool, use_weights, initial):
+		Log.error("战斗场景：传送带装配失败（卡池为空）")
+		return
+	## 卡槽栏按新内容重建（`BattleHud.setup()` 会先摘掉旧的那一份）
+	if _hud != null:
+		_hud.setup(_seed_bank)
+	Log.info("战斗场景：传送带装配完成（卡池 %d 张 / 开局 %d 张）"
+		% [pool.size(), initial.size()])
+
+
+## 流程 `start_conveyor()` 的入口：皮带开始滑动 + 定时补卡
+func start_conveyor() -> void:
+	if _seed_bank == null or not _seed_bank.is_conveyor:
+		Log.warn("战斗场景：本关不是传送带，start_conveyor 被跳过")
+		return
+	_seed_bank.set_conveyor_paused(false)
+
+
+## 卡 id → 卡定义（没登记的跳过并记一条错误）
+func _resolve_cards(card_ids: Array[StringName]) -> Array[CardDef]:
+	var cards: Array[CardDef] = []
+	for card_id: StringName in card_ids:
+		var card := CardRegistry.find(ModLoader.registries, card_id)
+		if card == null:
+			Log.error("战斗场景：卡片 %s 没有登记，已跳过" % String(card_id))
+			continue
+		cards.append(card)
+	return cards
+
+
+## 开战覆盖（流程 `start_battle(wave_count, allowed_zombies)` 显式传数时由开战事件调）
+##
+## 开打前一刻才生效：`BattleFlow` 重新 `setup()`（波数 / 首波），出怪计划按新波数重生成。
+## `-1` / 空数组 = 维持进关时配好的那一份。
+func apply_battle_overrides(wave_count: int, allowed_zombies: Array[StringName]) -> void:
+	var round_index := int(_entry.get("round", 1))
+	if wave_count > 0 and _flow != null and _level_def != null:
+		_level_def.configure_flow(_flow, _scene_setting, round_index, wave_count)
+	if _spawner != null:
+		_spawner.set_battle_overrides(wave_count, allowed_zombies)
+	Log.info("战斗场景：开战覆盖（波数 %s / 允许出怪 %d 种）"
+		% ["关卡字段" if wave_count <= 0 else str(wave_count), allowed_zombies.size()])
+
+
 ## 只把铲子单独画出来（卡槽继续藏着、玩家操作照旧锁着）
 ##
 ## 原版 1-5 一进关 HUD 上就有铲子（`Board::DrawShovel()` 只看关卡 unlocked），
@@ -2155,19 +2218,36 @@ func play_camera_back() -> void:
 	_clear_zombie_preview()
 
 
-## 套用关卡级地图变体（未铺草皮底图 / 能种的行 / 草皮层）
+## 关卡级地图三步（流程开头逐个调）：能用的行 / 底图 / 草皮层
 ##
-## 流程第一步 `set_map_variant()` 走到这里（`BattleEventSetMapVariant`）；变体口径见
-## `BattleLevel.set_map_variant()`。二周目整份忽略：原版只有首周目前四关是未铺草皮地图
+## 分别对应 `BattleLevel.set_playable_rows()` / `set_background()` / `set_sod_layers()`，
+## 三步各自可省。二周目整份忽略：原版只有首周目前四关是未铺草皮地图
 ## （`IsFirstTimeAdventureMode()`），二周目起满 5 行草皮、底图也不换。
-func apply_map_variant(variant: Dictionary) -> void:
-	if _leaving or variant.is_empty():
+func set_playable_rows(rows: Array) -> void:
+	if not _can_apply_level_map():
 		return
-	if _map == null or not is_instance_valid(_map):
+	_map.set_playable_rows(rows)
+
+
+## 换成本关的底图（原版 `IMAGE_BACKGROUND1UNSODDED`）
+func set_unsodded_background(path: String) -> void:
+	if not _can_apply_level_map():
 		return
-	if int(_entry.get("round", 1)) > 1:
+	_map.set_unsodded_background(path)
+
+
+## 搭本关的草皮层（固定层满宽 / 揭示层宽 0 等 `roll_sod()` 起播）
+func set_sod_layers(layers: Array, rolls: Array = []) -> void:
+	if not _can_apply_level_map():
 		return
-	_map.apply_variant(variant)
+	_map.set_sod_layers(layers, rolls)
+
+
+## 关卡级地图能不能改：没在离场、首周目、地图还在
+func _can_apply_level_map() -> bool:
+	if _leaving or _map == null or not is_instance_valid(_map):
+		return false
+	return int(_entry.get("round", 1)) <= 1
 
 
 ## 铺草皮（1-1 首周目）：草皮从左往右滚开，2 秒铺完（草皮卷 / 泥点 / digger 音由地图起）

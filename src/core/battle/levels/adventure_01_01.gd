@@ -30,20 +30,16 @@ func run_flow(host: Node) -> void:
 	var cleared := is_cleared()
 
 	## 首周目地图：未铺草皮底图 + 只开中间一行 + 这一行从左往右铺开
-	## （原版 `mLevel == 1 && IsFirstTimeAdventureMode()` 分支，`DrawImageF(IMAGE_SOD1ROW, 239-220, 265)`）。
+	##（原版 `mLevel == 1 && IsFirstTimeAdventureMode()` 分支，`DrawImageF(IMAGE_SOD1ROW, 239-220, 265)`）。
 	## 底图 jpg 外圈是黑底，草皮按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）。
 	## 二周目宿主整份忽略：满 5 行草皮、不换底图。
-	await set_map_variant({
-		"playable_rows": [2],
-		"background": "res://pak/images/background1unsodded.jpg",
-		"sod_layers": [{
-			"texture": "res://assets/image/background/sod1row.png",
-			"position": Vector2(19.0, 265.0),
-			"reveal": true,
-		}],
-		## 原版 TimeRollSodStart=6000ms / End=8000ms，2 秒铺完
-		"sod_seconds": 2.0,
-	})
+	await set_playable_rows([2])
+	await set_background(UNSODDED_BACKGROUND)
+	await set_sod_layers([{
+		"texture": "res://assets/image/background/sod1row.png",
+		"position": Vector2(19.0, 265.0),
+		"reveal": true,
+	}])
 	if _is_cancelled():
 		return
 

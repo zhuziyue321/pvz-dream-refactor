@@ -35,6 +35,8 @@ var manager: BattleManager = null
 var _registries: ModRegistries = null
 ## 本关允许出现的僵尸（`BattleLevel.allowed_zombies` 解析结果）
 var _allowed: Array[StringName] = []
+## 开战覆盖的首周目波数（-1 = 用关卡字段；`set_battle_overrides()` 写）
+var _wave_count_override: int = -1
 ## 本波放出的僵尸（调试 / 关卡脚本读）
 var _wave_zombies: Array[Zombie] = []
 ## 整关出怪表（setup 时一次性预生成；每项一波）
@@ -112,6 +114,27 @@ func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 	return _wave_zombies
 
 
+## 开战覆盖（`BattleEventStartBattle` → `battle_screen.apply_battle_overrides()` 调）
+##
+## 关卡脚本在流程里 `start_battle(wave_count, allowed_zombies)` 显式传数时，波数 / 允许表
+## 到开打前一刻才定；这里按覆盖值把整关计划重生成一遍，展示僵尸仍用进关时那份。
+## [param wave_count] 首周目波数（-1 = 用关卡字段），换算仍走 `BattleLevel.convert_wave_count()`。
+func set_battle_overrides(wave_count: int, allowed: Array[StringName]) -> void:
+	_wave_count_override = wave_count
+	if not allowed.is_empty():
+		_allowed = allowed
+	_build_wave_plan()
+
+
+## 本局实际波数（覆盖优先，其次关卡字段的二周目换算）
+func _resolve_wave_count() -> int:
+	if manager == null or manager.level == null:
+		return 0
+	if _wave_count_override > 0:
+		return manager.level.convert_wave_count(_wave_count_override, manager.round_index)
+	return manager.level.get_wave_count(manager.round_index)
+
+
 #region 内部：订流程
 ## 开场预生成整关出怪表（原版 `PickZombieWaves()` 在进关时就填好 `mZombiesInWave`）
 ##
@@ -121,7 +144,7 @@ func _build_wave_plan() -> void:
 	_wave_plan.clear()
 	if manager == null or manager.level == null:
 		return
-	var total := manager.level.get_wave_count(manager.round_index)
+	var total := _resolve_wave_count()
 	if total <= 0:
 		return
 	var flow := manager.get_flow()

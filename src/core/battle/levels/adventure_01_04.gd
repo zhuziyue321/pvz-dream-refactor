@@ -27,26 +27,23 @@ func run_flow(host: Node) -> void:
 	## 首周目地图：上三行沿用已铺好的草皮（固定层），最后两行用正常底图揭开
 	##（`src_x` = 底图草坪左沿 232，落点 (12,0)，铺满 773 宽）。
 	## 两卷草皮在最上 / 最下沿各一 + 对应泥点（原版 `AddReanimation` 坐标）。
-	await set_map_variant({
-		"background": "res://pak/images/background1unsodded.jpg",
-		"sod_layers": [
-			{
-				"texture": "res://assets/image/background/sod3row.png",
-				"position": Vector2(15.0, 149.0),
-			},
-			{
-				"texture": "res://pak/images/background1.jpg",
-				"position": Vector2(12.0, 0.0),
-				"reveal": true,
-				"width": 773.0,
-				"src_x": 232.0,
-			},
-		],
-		"sod_rolls": [
-			{"offset": Vector2(-3.0, -198.0), "particle": Vector2(32.0, 150.0)},
-			{"offset": Vector2(-3.0, 203.0), "particle": Vector2(32.0, 511.0)},
-		],
-	})
+	await set_background(UNSODDED_BACKGROUND)
+	await set_sod_layers([
+		{
+			"texture": "res://assets/image/background/sod3row.png",
+			"position": Vector2(15.0, 149.0),
+		},
+		{
+			"texture": "res://pak/images/background1.jpg",
+			"position": Vector2(12.0, 0.0),
+			"reveal": true,
+			"width": 773.0,
+			"src_x": 232.0,
+		},
+	], [
+		{"offset": Vector2(-3.0, -198.0), "particle": Vector2(32.0, 150.0)},
+		{"offset": Vector2(-3.0, 203.0), "particle": Vector2(32.0, 511.0)},
+	])
 	if _is_cancelled():
 		return
 

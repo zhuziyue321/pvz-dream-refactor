@@ -15,3 +15,15 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket", &"pvz:pole_vaulter"]
 	## 不写 `complete_loot`：卡片 / 铁桶这些关按 `LootAwards.award_plant_id()` 算，
 	## x-9 的纸条也收在 `LootAwards.adventure_reward()`，一处事实不拆两处
+
+
+## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
+## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+func run_flow(host: Node) -> void:
+	bind_host(host)
+	await preview_zombie()
+	await choose_card()
+	await init_lawn_mover()
+	await ready_set_plant()
+	await start_battle()
+	await gain()

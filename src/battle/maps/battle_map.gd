@@ -84,7 +84,7 @@ const FOG_COLOR := Color(0.86, 0.9, 0.94, 0.34)
 const FOG_INTRO_TIME := 0.8
 ## 草皮闪烁：一轮闪烁的秒数（原版 `GetFlashingColor(.., 75)` = 75 tick）
 const SOD_FLASH_SECONDS := 0.75
-## 草皮铺满的缺省秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）；关卡变体可覆盖
+## 草皮铺满的秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）
 const DEFAULT_SOD_SECONDS := 2.0
 ## 铺草卷缺省布局：1-1 的单卷口径
 ## （原版 `CutScene` 对 1-1 只加一个 `REANIM_SODROLL` + 一份 `PARTICLE_SOD_ROLL` 于 35,348）
@@ -99,7 +99,7 @@ const TINT_INTRO_TIME := 0.8
 ## 本次装配的场景数据（未激活时为 null）
 var setting: BattleSceneSetting = null
 ## 本关允许种 / 出怪的行；空 = 全部行（1-1 首周目只有中间一行铺草皮）
-## 由关卡流程第一步 `set_map_variant()` 经 `apply_variant()` 写（见 `BattleLevel.set_map_variant()`）
+## 由关卡流程开头的 `set_playable_rows()` 写（见 `BattleLevel.set_playable_rows()`）
 var playable_rows: Array[int] = []
 ## 行数（前院 / 屋顶 5，后院 / 浓雾 6）
 var rows: int = 5
@@ -142,8 +142,6 @@ var _sod_reveal_widths := PackedFloat32Array()
 ## 铺草过程中的草皮卷 + 泥土粒子 + digger 循环音（原版 REANIM_SODROLL 三件套）
 var _sod_roll_specs: Array[Dictionary] = []
 var _sod_roll_effects: Array[SodRollEffect] = []
-## 铺满整条草皮需要的秒数（由关卡参数给，`play_sod_reveal()` 用）
-var _sod_seconds := 2.0
 ## 草皮是否已经起播（流程只会起一次；重复调用直接返回）
 var _sod_played := false
 ## 揭示补间（中途重开地图时掐掉）
@@ -224,26 +222,13 @@ func activate(scene_setting: BattleSceneSetting) -> bool:
 	return true
 
 
-## 套上**关卡级**的地图变体（1-1~1-4 首周目：未铺草皮底图 + 逐关铺草的行）
+## 本关只开放哪几行（空 = 全部行）；关卡流程开头 `set_playable_rows()` 写
 ##
-## 场景数据归 `pvz:front_day`（其它前院关共用），一关独有的地形 / 底图只能由关卡流程给：
-## 各关 `run_flow()` 的第一步 `set_map_variant()` 走到这里（`BattleEventSetMapVariant`）。
-## 留空的键 = 不改，重复调用先清掉旧草皮层。
-## 草皮层只搭不起播（起播见 `play_sod_reveal()`：流程排在过场预览之后）。
-##
-## 变体字典的口径见 `BattleLevel.set_map_variant()`：
-## `playable_rows` / `background` / `sod_layers` / `sod_rolls` / `sod_seconds`，每项都可省。
-func apply_variant(variant: Dictionary) -> void:
+## 种植校验 / 出怪选行 / 小推车都只读这一份（`can_use_row()` / `get_playable_rows()`）。
+func set_playable_rows(rows: Array) -> void:
 	playable_rows.clear()
-	for row in variant.get("playable_rows", []):
+	for row in rows:
 		playable_rows.append(int(row))
-	_clear_sod_reveal()
-	var layers: Array = variant.get("sod_layers", [])
-	if layers.is_empty():
-		return
-	_apply_unsodded_background(String(variant.get("background", "")))
-	_build_sod_layers(layers, variant)
-	relayout()
 
 
 ## 本关能种 / 能出怪的行（空 = 全部行）；小推车也按它建
@@ -256,8 +241,10 @@ func can_use_row(row: int) -> bool:
 	return playable_rows.is_empty() or playable_rows.has(row)
 
 
-## 换成未铺草皮的底图（原版 `IMAGE_BACKGROUND1UNSODDED`，1-1~1-4 共用一张）
-func _apply_unsodded_background(path: String) -> void:
+## 换成本关的底图（原版首周目前四关共用 `IMAGE_BACKGROUND1UNSODDED`）
+##
+## 贴着 `Activate()` 之后调（关卡流程开头），底图尺寸变了要重算居中偏移。
+func set_unsodded_background(path: String) -> void:
 	if background == null or path.is_empty():
 		return
 	var texture := AssetRegistry.get_texture(path)
@@ -266,13 +253,17 @@ func _apply_unsodded_background(path: String) -> void:
 		return
 	background.texture = texture
 	background.size = texture.get_size()
+	relayout()
 
 
 ## 建草皮层（原版 `Board::Draw()` 逐关不同：1-1 铺一行、1-2 铺三行、1-3 三行已铺、1-4 铺满）
 ##
 ## 固定层进关就是满宽；揭示层宽 0，只搭不起播，起播交给 `play_sod_reveal()`
-## （原版 `TimeRollSodStart` 排在「预览 → 镜头归位」之后）。
-func _build_sod_layers(layers: Array, variant: Dictionary) -> void:
+## （原版 `TimeRollSodStart` 排在「预览 → 镜头归位」之后）。重复调用先清掉旧草皮层。
+##
+## 铺满时长固定 [constant DEFAULT_SOD_SECONDS]，关卡不再各自配。
+func set_sod_layers(layers: Array, rolls: Array = []) -> void:
+	_clear_sod_reveal()
 	var parent := _ensure_sod_root()
 	if parent == null:
 		## 没有独立背景层时退回地形层（生成 / 探针等异常路径，正常游戏不会走）
@@ -280,8 +271,7 @@ func _build_sod_layers(layers: Array, variant: Dictionary) -> void:
 		Log.warn("BattleMap：草皮没有背景层可挂，退回 Terrain")
 	if parent == null:
 		return
-	_sod_seconds = maxf(float(variant.get("sod_seconds", DEFAULT_SOD_SECONDS)), 0.01)
-	_sod_roll_specs = _resolve_sod_rolls(variant.get("sod_rolls", []))
+	_sod_roll_specs = _resolve_sod_rolls(rolls)
 	for layer: Dictionary in layers:
 		var path := String(layer.get("texture", ""))
 		var texture := AssetRegistry.get_texture(path)
@@ -321,7 +311,7 @@ func _make_sod_source(texture: Texture2D, layer: Dictionary, full_width: float) 
 	return atlas
 
 
-## 铺草卷布局：变体给了就用它，空表退回 1-1 的单卷口径
+## 铺草卷布局：关卡给了就用它，空表退回 1-1 的单卷口径
 func _resolve_sod_rolls(specs: Array) -> Array[Dictionary]:
 	var rolls: Array[Dictionary] = []
 	for spec: Dictionary in specs:
@@ -335,6 +325,7 @@ func _resolve_sod_rolls(specs: Array) -> Array[Dictionary]:
 ## 草皮从左往右铺开（原版 `CutScene::Update()` 的 `TimeRollSodStart..End`，6000~8000ms）
 ##
 ## 起卷的同一刻撒泥 + 响 digger（`SodRollEffect`），铺满即返回；没有揭示层的关直接返回。
+## 铺满时长固定 [constant DEFAULT_SOD_SECONDS]（2 秒）。
 func play_sod_reveal() -> void:
 	if _sod_played or _sod_reveal_clips.is_empty():
 		return
@@ -343,7 +334,7 @@ func play_sod_reveal() -> void:
 	_sod_tween.set_parallel(true)
 	for i in _sod_reveal_clips.size():
 		_sod_tween.tween_property(_sod_reveal_clips[i], "size:x", _sod_reveal_widths[i],
-			_sod_seconds)
+			DEFAULT_SOD_SECONDS)
 	## 原版同一时刻起卷 / 撒泥 / 响 digger（CutScene.cpp 的 TimeRollSodStart）：
 	## 1-1 单卷、1-2 / 1-4 各两卷，偏移与粒子落点由关卡参数给。
 	## 草皮卷也放背景层：1-4 顶上一卷正好从卡槽下沿滚过，挂在世界层会盖住卡片。
@@ -352,7 +343,8 @@ func play_sod_reveal() -> void:
 	for spec: Dictionary in _sod_roll_specs:
 		var offset: Vector2 = spec.get("offset", Vector2.ZERO)
 		var particle: Vector2 = spec.get("particle", SodRollEffect.PARTICLE_ORIGIN)
-		_sod_roll_effects.append(SodRollEffect.spawn(roll_parent, _sod_seconds, offset, particle))
+		_sod_roll_effects.append(
+			SodRollEffect.spawn(roll_parent, DEFAULT_SOD_SECONDS, offset, particle))
 	await _sod_tween.finished
 	_sod_tween = null
 

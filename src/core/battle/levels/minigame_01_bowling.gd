@@ -51,10 +51,19 @@ func _init() -> void:
 
 
 ## 入场：原版把这一关算作「非滚动过场」，镜头不右移看僵尸，直接开打。
-## 流程只保留「小推车 → 开战 → 奖杯」。
+## 传送带三步自己排：装配 → 整条落下 → 小推车 → 皮带开转 → 开战 → 奖杯。
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	await setup_conveyor()
+	if _is_flow_cancelled():
+		return
+	await show_seed_bank()
+	if _is_flow_cancelled():
+		return
 	await init_lawn_mover()
+	if _is_flow_cancelled():
+		return
+	await start_conveyor()
 	if _is_flow_cancelled():
 		return
 	await start_battle()

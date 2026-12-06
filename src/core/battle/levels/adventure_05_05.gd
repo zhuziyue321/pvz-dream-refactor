@@ -11,3 +11,15 @@ func _init() -> void:
 	wave_count = 20
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 45 关一行；权重 0 的只由固定规则放）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket", &"pvz:ladder"]
+
+
+## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
+## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+func run_flow(host: Node) -> void:
+	bind_host(host)
+	await preview_zombie()
+	await choose_card()
+	await init_lawn_mover()
+	await ready_set_plant()
+	await start_battle()
+	await gain()

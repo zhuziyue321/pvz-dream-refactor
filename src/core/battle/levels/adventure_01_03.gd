@@ -8,9 +8,8 @@ extends BattleLevel
 ## `CutScene::StartLevelIntro()` 只给 1 / 2 / 4 关设 `mSodTime`），进关就是
 ## 未铺草皮底图 + 三行草皮（`mSodPosition = 1000` 的静态画面）。
 ##
-## 本关没有任何特殊演出（无教程 / 无铺草 / 无戴夫）：流程只多一步「套地图变体」，
-## 套完直接交给基类的 `run_common_flow()`（预览僵尸 → 选卡 → 小推车 → 准备安放植物 →
-## 开战 → 结算）—— 这一关的流程整条仍只有一份事实。
+## 本关没有任何特殊演出（无教程 / 无铺草 / 无戴夫）：流程就是「三步地图设置 + 标准七步」，
+## 不再拆到基类的公共串里 —— 每关的流程都在自己脚本里看得到。
 
 
 func _init() -> void:
@@ -28,20 +27,23 @@ func _init() -> void:
 ## 三层草皮进关就是满宽（`mSodTime = 0`）—— 没有 `reveal` 层，所以流程里不用 `roll_sod()`。
 func run_flow(host: Node) -> void:
 	bind_host(host)
-	await set_map_variant({
-		"playable_rows": [1, 2, 3],
-		"background": "res://pak/images/background1unsodded.jpg",
-		"sod_layers": [
-			{
-				"texture": "res://assets/image/background/sod1row.png",
-				"position": Vector2(19.0, 265.0),
-			},
-			{
-				"texture": "res://assets/image/background/sod3row.png",
-				"position": Vector2(15.0, 149.0),
-			},
-		],
-	})
+	await set_playable_rows([1, 2, 3])
+	await set_background(UNSODDED_BACKGROUND)
+	await set_sod_layers([
+		{
+			"texture": "res://assets/image/background/sod1row.png",
+			"position": Vector2(19.0, 265.0),
+		},
+		{
+			"texture": "res://assets/image/background/sod3row.png",
+			"position": Vector2(15.0, 149.0),
+		},
+	])
 	if _is_cancelled():
 		return
-	await run_common_flow(host)
+	await preview_zombie()
+	await choose_card()
+	await init_lawn_mover()
+	await ready_set_plant()
+	await start_battle()
+	await gain()

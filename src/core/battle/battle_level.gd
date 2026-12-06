@@ -18,27 +18,34 @@ extends RefCounted
 ##           "plant": &"pvz:peashooter", "cells": [Vector2i(5, 1)], "first_time": true,
 ##       }]
 ##
-## 流程只有两种写法，按「这一关有没有演出」一刀切：
-##   1. **正常冒险关（没有任何特殊演出）**：不覆写 `run_flow()`。
-##      基类默认就是 `await run_common_flow(host)`：预览僵尸 → 选卡 → 小推车 →
-##      准备安放植物 → 开战 → 结算（1-6~5-10 都是这样）。
-##   2. **有演出 / 教程 / 特殊节奏的关（含迷你游戏）**：整个覆写 `run_flow()`，
-##      一步一步自己排，**不要调 `run_common_flow()`**（它自带开战与结算，混着用会跑两遍）。
-##      先 `bind_host(host)`，再逐个 `await` 单步方法，演出夹在中间：
+## 流程**每关都要显式声明** `run_flow()`（基类不再提供默认串）：一步一个 `await`，
+## 翻脚本就知道这一关演了什么。正常冒险关照抄这七步：
 ##
 ##   func run_flow(host: Node) -> void:
 ##       bind_host(host)
-##       await set_map_variant({...})  ## 只在首周目是未铺草皮地图的前四关才要
+##       await preview_zombie()
+##       await choose_card()
+##       await init_lawn_mover()
+##       await ready_set_plant()
+##       await start_battle()
+##       await gain()
+##
+## 有教程 / 铺草 / 戴夫 / 传送带 / 特殊节奏的关在这七步中间插自己的事件：
+##
+##   func run_flow(host: Node) -> void:
+##       bind_host(host)
+##       await set_playable_rows([2])   ## 只在首周目是未铺草皮地图的前四关才要
+##       await set_background(UNSODDED_BACKGROUND)
+##       await set_sod_layers([...])
 ##       await preview_zombie()
 ##       await choose_card()
 ##       await wait_seconds(2.0)     ## 教程 / 演出就写在这里
 ##       await init_lawn_mover()
 ##       await start_battle()
-##       await gain(complete_loot)
+##       await gain()
 ##
-## 关卡专属地图（未铺草皮底图 / 能种的行 / 草皮层）也走流程第一步 `set_map_variant()`，
+## 关卡专属地图（未铺草皮底图 / 能种的行 / 草皮层）也走流程开头这几步，
 ## `_init()` 只留节奏参数与「进关就该在那儿」的静态状态。
-## 只为套地图变体而在流程开头插一脚的关（1-3）套完照旧 `await run_common_flow(host)`。
 ##
 ## 节奏参数（场景 / 波数 / 首波 / 周目换算 / 迷你 boss）仍写在字段与方法上，
 ## 由 `configure_flow()` 灌进 `BattleFlow`（战斗段执行器），关卡脚本不自己数倒计时。
@@ -54,6 +61,8 @@ extends RefCounted
 const DEFAULT_FLOW_ID := BattleFlows.ADVENTURE
 ## 原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE` = 1800 tick = 18 秒
 const DEFAULT_FIRST_WAVE_DELAY := 18.0
+## 首周目前四关共用的未铺草皮底图（原版 `IMAGE_BACKGROUND1UNSODDED`）
+const UNSODDED_BACKGROUND := "res://pak/images/background1unsodded.jpg"
 ## 二周目规则里「不足 10 波补到」的目标波数（原版 `mNumWaves < 10 ? 20 : ...`）
 const SECOND_ROUND_MIN_WAVES := 20
 ## 二周目其余关卡加多少波（原版 `mNumWaves + 10`）
@@ -138,11 +147,20 @@ var is_bowling: bool = false
 
 ## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
+## `start_battle()` 定下的通关战利品（已并过 `complete_loot`；`gain()` 留空时用它）
+var _battle_loot: String = ""
 
 
 ## 本周目实际波数（原版 `Board::PickZombieWaves()` 的二周目分支）
 func get_wave_count(round_index: int = 1) -> int:
-	var waves := maxi(wave_count, 1)
+	return convert_wave_count(wave_count, round_index)
+
+
+## 把「首周目波数」换算成某一周目的实际波数
+##
+## 流程里 `start_battle(wave_count)` 显式传数时也走这一支，二周目加波不会被绕过。
+func convert_wave_count(base_waves: int, round_index: int = 1) -> int:
+	var waves := maxi(base_waves, 1)
 	if round_index > 1 and not is_mini_boss:
 		waves = SECOND_ROUND_MIN_WAVES if waves < SECOND_ROUND_MIN_WAVES \
 			else waves + SECOND_ROUND_EXTRA_WAVES
@@ -278,51 +296,26 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 #region 关卡流程（run_flow + 一步一个事件）
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
-## 默认实现只有一句 `await run_common_flow(host)`，**只给没有任何特殊演出的正常冒险关用**。
-## 带教程 / 铺草 / 戴夫 / 传送带 / 其它特殊节奏的关**整个覆写**，逐步自己排
-## （`bind_host(host)` → 逐个 `await` 单步方法），不要调 `run_common_flow()`：
-## 它自带开战与结算，混着用会把开战 / 结算跑两遍。
-func run_flow(host: Node) -> void:
-	await run_common_flow(host)
-
-
-## 标准冒险关的整条流程：预览僵尸 → 选卡（不选卡的关：停一下 → 相机归位）→ 小推车 →
-## 「准备…安放…植物」→ 开战 → 结算；开关不满足的那一步整步跳过。
+## **每一关都必须自己声明**（基类不再提供默认串）：一行一个事件，翻脚本就知道本关演了什么。
+## 正常冒险关照抄这七步（不选卡的关把 `choose_card()` 换成 `camera_back()`）：
 ##
-## **有演出 / 教程的关不要调这里**（见 `run_flow()` 的说明）；它存在只为让正常关
-## 一个字都不用写，正常关的时序也因此只有一份事实。
-## 「准备…安放…植物」由 `can_play_ready_set_plant()` 把关（首周目 1-1 / 1-2、不选卡的关不播）；
-## 结算的掉落写 `complete_loot`（留空 = 宿主按 `LootAwards` 的关卡表算）。
-func run_common_flow(host: Node) -> void:
-	bind_host(host)
-	await preview_zombie()
-	if _is_cancelled():
-		return
-	if can_choose_cards:
-		await choose_card()
-		if _is_cancelled():
-			return
-	else:
-		## 不选卡的关（传送带 / 预选卡）：预览完直接等镜头归位，别留在右侧马路开战
-		await camera_back()
-		if _is_cancelled():
-			return
-	await init_lawn_mover()
-	if _is_cancelled():
-		return
-	## 「准备…安放…植物」：小推车落位、开战之前（原版 `CutScene` 的 `aTimeReadySetPlant`）
-	if can_play_ready_set_plant():
-		await ready_set_plant()
-		if _is_cancelled():
-			return
-	await start_battle()
-	if _is_cancelled():
-		return
-	await gain(complete_loot)
+##   func run_flow(host: Node) -> void:
+##       bind_host(host)
+##       await preview_zombie()
+##       await choose_card()
+##       await init_lawn_mover()
+##       await ready_set_plant()
+##       await start_battle()
+##       await gain()
+##
+## 取消（退出关卡 / 切场景）由 `_run_event()` 统一挡住，逐句不用再判。
+func run_flow(_host: Node) -> void:
+	Log.error("BattleLevel(%s)：没有声明 run_flow()，本关流程整段跳过"
+		% String(level_id))
 
 
 ## 注入流程宿主：单步方法靠它拿场景 / 面板 / 结算口
-## （驱动器在 `run_flow()` 之前会调一次；自排流程的关卡脚本自己也要先调）
+## （驱动器在 `run_flow()` 之前会调一次；关卡脚本自己也要先调）
 func bind_host(host: Node) -> void:
 	_host = host
 
@@ -350,14 +343,28 @@ func choose_card() -> void:
 
 
 ## 开战：战斗段交给 `battle_flow` 表里的流程实现（阶段 / 波次 / 倒计时）
-func start_battle() -> void:
-	await _run_event(BattleEventStartBattle.new(), "开战")
+##
+## 三个参数都是**可选覆盖**，不传（`-1` / 空数组 / 空串）就用 `_init()` 里配的那一份：
+##   · [param wave_count] 首周目波数（二周目仍由 `get_wave_count()` 换算，不在这里展开）；
+##   · [param allowed_zombies] 本关允许出怪（空 = `allowed_zombies` 字段）；
+##   · [param complete_loot] 通关战利品（空 = `complete_loot` 字段，仍空 = `LootAwards` 关卡表）。
+## 覆盖发生在开战前一刻：`BattleFlow` 重新 `setup()`、出怪计划重生成，之后才真正开打。
+## `complete_loot` 会记住给末尾的 `gain()` 用，正常关不用再写一遍。
+func start_battle(wave_count: int = -1, allowed_zombies: Array[StringName] = [],
+		complete_loot: String = "") -> void:
+	_battle_loot = complete_loot if not complete_loot.is_empty() else self.complete_loot
+	var event := BattleEventStartBattle.new()
+	event.wave_count = wave_count
+	event.allowed_zombies = allowed_zombies
+	await _run_event(event, "开战")
 
 
 ## 结算：先掉本关战利品、等玩家点开，再收尾（见 `BattleEventGain` / `模块/战利品.md`）
+##
+## [param loot] 留空 = 用 `start_battle()` 记下的那份（它已经并过 `_init()` 的 `complete_loot`）。
 func gain(loot: String = "") -> void:
 	var event := BattleEventGain.new()
-	event.loot = loot
+	event.loot = loot if not loot.is_empty() else _battle_loot
 	await _run_event(event, "结算")
 
 
@@ -376,25 +383,41 @@ func camera_back() -> void:
 
 ## 套上本关的地图变体（前四关首周目：未铺草皮底图 + 能种的行 + 草皮层）
 ##
-## 排在 `run_flow()` 的**第一步**（`bind_host()` 之后、`preview_zombie()` 之前）：
+## 都是 `run_flow()` 的**开头几步**（`bind_host()` 之后、`preview_zombie()` 之前）：
 ## 原版这层是 `Board::DrawBackdrop()` 的静态分支，进关第一帧就该是「未铺草皮的样子」。
+## 三步各自可省，只写这一关真正需要的：
+##
+##   await set_playable_rows([2])                       ## 能种 / 出怪的行，空 = 全部行
+##   await set_background(UNSODDED_BACKGROUND)          ## 未铺草皮底图
+##   await set_sod_layers(layers, rolls)                ## 草皮层（固定 / 揭示 + 草皮卷）
+##
 ## 二周目由宿主整份忽略（`IsFirstTimeAdventureMode()` 只覆盖首周目前四关）。
+## 填了带 `reveal = true` 的草皮层时还要在流程里调 `roll_sod()`（原版排在过场预览、
+## 镜头归位之后），否则草坪永远停在未铺状态。
+func set_playable_rows(rows: Array[int]) -> void:
+	var event := BattleEventSetPlayableRows.new()
+	event.rows = rows
+	await _run_event(event, "设置可玩行")
+
+
+## 换成本关的底图（原版首周目 1-1~1-4 共用 `IMAGE_BACKGROUND1UNSODDED`）
+func set_background(path: String) -> void:
+	var event := BattleEventSetBackground.new()
+	event.path = path
+	await _run_event(event, "设置底图")
+
+
+## 搭本关的草皮层（固定层满宽、揭示层宽 0 等 `roll_sod()` 起播），铺满时长固定 2 秒
 ##
-## 每项都可省：
-##   · `playable_rows: Array[int]` —— 能种 / 出怪的行，空 = 全部行；
-##   · `background: String` —— 未铺草皮底图（`res://pak/images/background1unsodded.jpg`）；
-##   · `sod_layers: Array[Dictionary]` —— 草皮层 `{texture, position, reveal, width, src_x}`：
-##     `reveal = false` 进关满宽；`reveal = true` 按 `sod_seconds` 从 0 铺到 `width`（缺省 = 贴图宽）；
-##     `src_x > 0` 从源图该 x 起裁（1-4 用正常底图揭开最后两行）；
-##   · `sod_rolls: Array[Dictionary]` —— 铺草卷 + 泥点 `{offset, particle}`，空 = 1-1 单卷口径；
-##   · `sod_seconds: float` —— 铺满秒数，缺省 2 秒（原版 `TimeRollSodStart=6000..End=8000`）。
-##
-## 填了 `sod_layers` 只代表「进关时是未铺草皮的样子」；有 `reveal = true` 的层时
-## 还要在流程里调 `roll_sod()`（原版排在过场预览、镜头归位之后），否则草坪永远停在未铺状态。
-func set_map_variant(variant: Dictionary) -> void:
-	var event := BattleEventSetMapVariant.new()
-	event.variant = variant
-	await _run_event(event, "套用地图变体")
+## `layers` 每层 = `{texture, position, reveal, width, src_x}`：
+##   `reveal = false` 进关满宽；`reveal = true` 从 0 铺到 `width`（缺省 = 贴图宽）；
+##   `src_x > 0` 从源图该 x 起裁（1-4 用正常底图揭开最后两行）。
+## `rolls` 每项 = `{offset, particle}`；空表 = 1-1 的单卷口径。
+func set_sod_layers(layers: Array[Dictionary], rolls: Array[Dictionary] = []) -> void:
+	var event := BattleEventSetSodLayers.new()
+	event.layers = layers
+	event.rolls = rolls
+	await _run_event(event, "设置草皮层")
 
 
 ## 铺草皮（原版首周目 1-1：镜头归位后才起卷，2 秒铺完）
@@ -425,13 +448,41 @@ func reveal_shovel() -> void:
 	await _run_event(BattleEventRevealShovel.new(), "显示铲子")
 
 
+## 卡槽 / 传送带整条从屏幕上方落下（原版 `CutScene` 的 `TimeSeedBankOnStart ~ End`，0.25 秒）
+##
+## 选卡关不用写：`choose_card()` 内部会放。**传送带 / 预选卡关要自己排这一步**
+## （1-5 是铲子教学结束、开打之前那一拍）。
+func show_seed_bank() -> void:
+	await _run_event(BattleEventShowSeedBank.new(), "卡槽落下")
+
+
+## 装配 / 重配传送带卡槽：卡池 + 权重 + 开局已有的卡（原版 `SeedBank::mConveyorBelt`）
+##
+## 三个参数留空 = 用 `_init()` 的 `conveyor_cards` / `conveyor_weights` / `conveyor_initial_cards`。
+## 传送带在这一步之后仍是**停着**的，要走得再 `start_conveyor()`。
+func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = [],
+		initial_cards: Array[StringName] = []) -> void:
+	var event := BattleEventSetupConveyor.new()
+	event.cards = cards
+	event.weights = weights
+	event.initial_cards = initial_cards
+	await _run_event(event, "装配传送带")
+
+
+## 传送带开始滚动（卡片滑到卡位 + 定时补新卡；原版 `mConveyorBeltCounter` 从这里起算）
+##
+## 停在开战前那一步：教学 / 过场期间皮带不动，玩家拿不到卡，也不会提前掉卡。
+func start_conveyor() -> void:
+	await _run_event(BattleEventStartConveyor.new(), "传送带开始滚动")
+
+
 ## 本关播不播「准备…安放…植物」（原版 `CutScene::StartLevelIntro()` 的 `mReadySetPlantTime > 0`）
 ##
 ## 原版置 0 的两类：
 ##   · 首周目 1-1 / 1-2（`IsFirstTimeAdventureMode() && aLevel <= 2`）：那两关是教程关，
 ##     1-1 自己排流程、1-2 在关卡脚本里按「已通关」覆写本方法；
 ##   · 不选卡的特殊模式（我是僵尸 / 砸罐子 / 保龄球…）：这里用 `can_choose_cards` 兜住。
-## 默认流程在「小推车入场」与「开战」之间调它（原版 `aTimeReadySetPlant`）。
+## 流程在「小推车入场」与「开战」之间调它（原版 `aTimeReadySetPlant`）。
 func can_play_ready_set_plant() -> bool:
 	return can_choose_cards
 
@@ -597,13 +648,13 @@ func is_cleared() -> bool:
 
 ## 跑一个流程事件：填备注后 await 它的 run()
 ##
-## 宿主没了就直接放弃这段流程：流程协程可能挂在某个等待上时玩家退出了关卡，
-## 醒来后再访问宿主就是已释放对象。
+## 宿主没了 / 流程已取消就直接放弃这段流程：流程协程可能挂在某个等待上时玩家退出了关卡，
+## 醒来后再访问宿主就是已释放对象。取消判定收在这一个口子上，关卡脚本逐句不用再判。
 func _run_event(event: BattleTimelineEvent, note: String) -> void:
 	event.note = note
 	if not event.is_enabled:
 		return
-	if _host == null or not is_instance_valid(_host):
+	if _is_cancelled():
 		return
 	await event.run(_host)
 
@@ -619,12 +670,17 @@ func _is_cancelled() -> bool:
 
 
 ## 把本关参数套进一份流程实例（宿主进关时调；场景实例由宿主从注册表取）
-func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: int = 1) -> void:
+##
+## [param base_wave_override] > 0 时用流程里 `start_battle(wave_count)` 显式传的首周目波数，
+## 仍走 `convert_wave_count()` 换算本周目；不传就用字段 `wave_count`。
+func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: int = 1,
+		base_wave_override: int = -1) -> void:
 	if flow == null:
 		Log.error("BattleLevel(%s)：configure_flow 收到空流程" % String(level_id))
 		return
+	var base := base_wave_override if base_wave_override > 0 else wave_count
 	flow.setup(scene, adventure_level, round_index,
-		get_wave_count(round_index), get_first_wave_delay(round_index))
+		convert_wave_count(base, round_index), get_first_wave_delay(round_index))
 	flow.use_flag_wave_gap = flag_wave_gap
 
 
