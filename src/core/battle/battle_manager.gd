@@ -1160,6 +1160,9 @@ func _attach_map(map_instance: BattleMap) -> void:
 func place_rake() -> bool:
 	if _closing or map == null or _rake_placed:
 		return false
+	## 原版 `StageHasZombieWalkInFromRight()` 为假的关不摆：打僵尸是墓碑放怪，不是从右边走进来
+	if level != null and level.is_whack_a_zombie:
+		return false
 	var candidates: Array[int] = []
 	for lane in get_row_count():
 		if lane == 5 or map.is_pool_row(lane) or not map.can_use_row(lane):
