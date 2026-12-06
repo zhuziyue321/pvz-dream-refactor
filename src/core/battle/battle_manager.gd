@@ -341,6 +341,9 @@ func get_bowling_launch_reject_reason(card_index: int, lane: int, col: int) -> S
 		return "战斗已经结束"
 	if not is_bowling_level():
 		return "本关不是坚果保龄球"
+	## 开战之前（1-5 的铲子教学）只能拿铲子：原版保龄球关这一拍还不收发射
+	if flow != null and not flow.is_running():
+		return "还没开战"
 	if seed_bank == null:
 		return "卡槽不可用"
 	var reason := seed_bank.get_reject_reason(card_index)
@@ -490,6 +493,47 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		"sun_cost": card.sun_cost,
 	})
 	_play_planting_effect(plant, lane, col)
+	return plant
+
+
+## 关卡直接摆一株植物（原版 `Board::NewPlant()` 的开场摆位）：
+## 不经过卡槽、不扣阳光、不进冷却，也不出种植特效 —— 1-5 铲子教学那 3 株豌豆射手用它。
+##
+## 成功返回植物实体（已入树、已占格），失败返回 null（已打日志）。
+func spawn_plant_at(plant_id: StringName, lane: int, col: int) -> Plant:
+	if _closing:
+		return null
+	if lane < 0 or lane >= get_row_count():
+		Log.warn("战斗管理器：摆植物行号越界（%d）" % lane)
+		return null
+	if col < 0 or col >= PLANT_COLUMNS:
+		Log.warn("战斗管理器：摆植物列号越界（%d）" % col)
+		return null
+	if map != null and not map.can_use_row(lane):
+		Log.warn("战斗管理器：第 %d 行还没铺草皮，摆植物被跳过" % lane)
+		return null
+	if get_plant_at(lane, col) != null:
+		Log.warn("战斗管理器：(%d, %d) 已有植物，摆植物被跳过" % [lane, col])
+		return null
+	var plant := PlantRegistry.create_plant(registries, plant_id)
+	if plant == null:
+		return null
+	plant.set_shadow_night(is_night_stage())
+	plant.set_cell(lane, col)
+	if map != null:
+		plant.position = map.get_plant_anchor(col, lane)
+	get_battlefield().add_child(plant)
+	_plants.append(plant)
+	_plant_cells[cell_key(lane, col)] = plant
+	plant.removed.connect(_on_plant_removed.bind(plant))
+	plant_placed.emit(plant)
+	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
+		"plant": plant,
+		"card_index": -1,
+		"lane": lane,
+		"col": col,
+		"plant_id": plant_id,
+	})
 	return plant
 
 
@@ -763,6 +807,9 @@ func _on_flow_phase_changed(phase: int, previous: int) -> void:
 	CoreEvents.emit(CoreEvents.BATTLE_PHASE_CHANGED, {"phase": phase, "previous": previous})
 	if phase == BattleFlow.Phase.BATTLE and not _started_emitted:
 		_started_emitted = true
+		## 传送带从开战这一拍才走（原版 `mConveyorBeltCounter`）：1-5 的铲子教学期间皮带停着
+		if seed_bank != null:
+			seed_bank.set_conveyor_paused(false)
 		battle_started.emit()
 		CoreEvents.emit(CoreEvents.BATTLE_STARTED, {"level_id": get_level_key()})
 	if phase == BattleFlow.Phase.WIN:

@@ -143,6 +143,8 @@ var _shovel_enabled := true
 var _chooser_mode := false
 ## 卡槽栏是否已经落到屏幕上（原版过场里它一直在屏幕上方，见 `introduce_seed_bank()`）
 var _seed_bank_revealed := false
+## 卡槽栏没落下时也单独画铲子（1-5 首周目铲子教学：教完才把传送带放下来）
+var _shovel_independent := false
 ## 卡槽栏落下的补间（重复调用时先掐掉旧的）
 var _seed_bank_tween: Tween = null
 ## 木牌三段 / 文字的原始位置（按下态整体 +1 像素，抬起要还原）
@@ -232,7 +234,8 @@ func setup(bank: SeedBank) -> bool:
 			func(index: int, reason: String) -> void: packet_rejected.emit(index, reason))
 	else:
 		Log.warn("战斗 HUD：本关没有可用卡片，卡槽栏只占位")
-	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(count)
+	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(
+		bank.get_slot_count() if bank != null else 0)
 	## 卡槽栏重建后是新节点，选卡界面还占着屏时要按当前状态重贴一次
 	_apply_chooser_state()
 	return true
@@ -301,6 +304,19 @@ func get_seed_bank_rect() -> Rect2:
 		return Rect2()
 	var xform := _seed_bank_ui.get_global_transform_with_canvas()
 	return Rect2(xform * Vector2.ZERO, Vector2.ZERO).expand(xform * _seed_bank_ui.size)
+
+
+## 铲子按钮在**视口坐标**里的矩形（1-5 铲子教学箭头摆位用）；没解锁 / 没建返回空矩形
+##
+## 与 `get_seed_bank_rect()` 同一套换算：箭头在 `UILayer`，铲子在 `HudLayer`，
+## 两边都先换成视口坐标再比较。
+func get_shovel_rect() -> Rect2:
+	if _shovel_button == null or not is_instance_valid(_shovel_button):
+		return Rect2()
+	if not _shovel_button.visible:
+		return Rect2()
+	var xform := _shovel_button.get_global_transform_with_canvas()
+	return Rect2(xform * Vector2.ZERO, Vector2.ZERO).expand(xform * _shovel_button.size)
 
 
 ## 卡槽栏整条藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：底板 / 阳光数 / 卡片一起藏）
@@ -510,6 +526,14 @@ func clear_shovel() -> void:
 	_shovel_held = false
 	_sync_shovel_visual()
 	shovel_toggled.emit(false)
+
+
+## 卡槽栏还藏着时是否单独画铲子（1-5 首周目铲子教学用；教完开战时宿主会关掉）
+func set_shovel_independent(independent: bool) -> void:
+	if _shovel_independent == independent:
+		return
+	_shovel_independent = independent
+	_sync_shovel_visible()
 
 
 func _on_shovel_clicked() -> void:

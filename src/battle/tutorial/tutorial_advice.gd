@@ -38,20 +38,18 @@ extends Control
 signal advice_changed(text: String)
 
 ## 箭头指向的目标类型
-enum Mode { NONE, CARD, SUN }
+enum Mode { NONE, CARD, SUN, SHOVEL }
 
 ## 呼吸周期（原版 `AnimateCurve(75, 0, counter % 75, 192, 255, ...)` = 0.75 秒）
 const PULSE_SECONDS := 0.75
 const ALPHA_MIN := 192.0
 const ALPHA_MAX := 255.0
-## 原版 tick 频率（100 tick/秒）：粒子场 / 提示条呼吸都按它计
-const TICK_RATE := 100.0
 ## `SeedPacketPick.xml` 的发射器偏移（系统原点 = 种子包左上角）
 const CARD_ARROW_OFFSET := Vector2(25.0, 80.0)
 ## `Arrow` 发射器的粒子色（`ParticleRed 1` / `ParticleGreen .9` / `ParticleBlue .4`）
 const ARROW_TINT := Color(1.0, 0.9, 0.4, 1.0)
-## `Position` 场一轮的 tick 数（= `ParticleDuration` 40）与最大下漂距离
-const BOB_TICKS := 40.0
+## `Position` 场一轮的秒数（= `ParticleDuration` 40 tick）与最大下漂距离
+const BOB_SECONDS := 0.4
 const BOB_DISTANCE := 10.0
 ## 阳光箭头相对阳光中心的上移（原版没有这一步，取一个不压住阳光的高度）
 const SUN_ARROW_LIFT := 46.0
@@ -143,6 +141,14 @@ func point_at_sun(sun_center: Vector2) -> void:
 	_apply_pointer()
 
 
+## 箭头指向卡槽右边的铲子：[param arrow_origin] = 原版 `TutorialArrowShow()`
+## 给的系统原点（= 铲子按钮中心 x、按钮底边上方 65px，本控件的局部坐标）
+func point_at_shovel(arrow_origin: Vector2) -> void:
+	_enter_mode(Mode.SHOVEL)
+	_anchor = arrow_origin
+	_apply_pointer()
+
+
 func hide_pointer() -> void:
 	_mode = Mode.NONE
 	_bob_elapsed = 0.0
@@ -162,9 +168,9 @@ func _enter_mode(mode: Mode) -> void:
 	_bob_elapsed = 0.0
 	_arrow.position = _anchor
 	_arrow.show()
-	## 原版贴图朝下 + `ParticleStretch = -1` 上下翻转 → 指种子包时箭尖朝上（顶指卡片）；
+	## 原版贴图朝下 + `ParticleStretch = -1` 上下翻转 → 指种子包 / 铲子时箭尖朝上（顶指按钮）；
 	## 自加的指阳光那一步不翻，箭尖朝下对着阳光
-	_tip.flip_v = mode == Mode.CARD
+	_tip.flip_v = mode == Mode.CARD or mode == Mode.SHOVEL
 	set_process(true)
 
 
@@ -173,14 +179,15 @@ func _apply_pointer() -> void:
 	if _mode == Mode.NONE:
 		return
 	_arrow.position = _anchor
-	var offset := CARD_ARROW_OFFSET if _mode == Mode.CARD else Vector2(0.0, -SUN_ARROW_LIFT)
+	var points_up := _mode == Mode.CARD or _mode == Mode.SHOVEL
+	var offset := CARD_ARROW_OFFSET if points_up else Vector2(0.0, -SUN_ARROW_LIFT)
 	_tip.position = offset + Vector2(0.0, _bob_offset())
 
 
 ## 原版粒子场 `0 EaseInOutWeak 10 EaseInOutWeak 0`：前半个寿命漂到 10、后半个寿命回 0，
 ## 段内走 `TodCurveS()`（smoothstep）；粒子一轮 40 tick，循环发射 → 0.4 秒一个来回
 func _bob_offset() -> float:
-	var t := fmod(_bob_elapsed * TICK_RATE, BOB_TICKS) / BOB_TICKS
+	var t := fmod(_bob_elapsed, BOB_SECONDS) / BOB_SECONDS
 	var curve := _tod_curve_s(t * 2.0) if t <= 0.5 else 1.0 - _tod_curve_s((t - 0.5) * 2.0)
 	return curve * BOB_DISTANCE
 

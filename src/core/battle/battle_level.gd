@@ -116,6 +116,9 @@ var respect_zombie_first_wave: bool = true
 var drop_sky_sun: bool = true
 ## 是否显示铲子（原版坚果保龄球不画铲子）
 var show_shovel: bool = true
+## 进关镜头是否直接停在归位点（原版 `camera_init_x = CAM_POS_ORI` 的关：
+## 1-5 保龄球不先拍房子；默认 false = 从底图左沿的房子开场）
+var starts_at_camera_home: bool = false
 ## 旗帜波之后是否用 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`（45 秒）当下一波间隔
 ## （原版只在坚果保龄球 / Last Stand 用）
 var flag_wave_gap: bool = false
@@ -371,8 +374,13 @@ func init_lawn_mover() -> void:
 
 
 ## 放开玩家操作（能种 / 收阳光，但还没开战）
-func allow_operation() -> void:
-	await _run_event(BattleEventAllowOperation.new(), "允许操作")
+##
+## [param show_seed_bank] 默认 true：卡槽栏同时落下（普通教程关的「开手」= 开卡槽）。
+## 1-5 首周目铲子教学传 false：只开手、卡槽整条继续藏着，铲子单独画。
+func allow_operation(show_seed_bank: bool = true) -> void:
+	var event := BattleEventAllowOperation.new()
+	event.show_seed_bank = show_seed_bank
+	await _run_event(event, "允许操作")
 
 
 ## 本关播不播「准备…安放…植物」（原版 `CutScene::StartLevelIntro()` 的 `mReadySetPlantTime > 0`）
@@ -398,6 +406,23 @@ func hint(text: String = "") -> void:
 	await _run_event(event, "提示：" + text)
 
 
+## 关卡戴夫对话：播完一段台词（逐句点击 / 空格推进）才继续流程
+##
+## [param lines] 每项 `{"text": String, "event": StringName}`；`event` 可省，非空时宿主在
+## 念到那句时处理（1-5 的「我们去玩保龄球！」→ 显示红线）。
+func dave_dialog(lines: Array) -> void:
+	var event := BattleEventDaveDialog.new()
+	event.lines = lines
+	await _run_event(event, "戴夫对话")
+
+
+## 显示 / 隐藏坚果保龄球红线（幂等）
+func bowling_stripe(visible: bool = true) -> void:
+	var event := BattleEventBowlingStripe.new()
+	event.visible = visible
+	await _run_event(event, "保龄球红线")
+
+
 ## 箭头指向卡槽里的某张植物卡
 func arrow_card(plant_id: StringName) -> void:
 	var event := BattleEventArrow.new()
@@ -411,6 +436,13 @@ func arrow_sun() -> void:
 	var event := BattleEventArrow.new()
 	event.target = BattleEventArrow.Target.SUN
 	await _run_event(event, "箭头指向阳光")
+
+
+## 箭头指向卡槽右边的铲子（1-5 铲子教学第一步）
+func arrow_shovel() -> void:
+	var event := BattleEventArrow.new()
+	event.target = BattleEventArrow.Target.SHOVEL
+	await _run_event(event, "箭头指向铲子")
 
 
 ## 收起箭头
@@ -463,6 +495,34 @@ func wait_collect_sun() -> void:
 func wait_sun_enough(sun_value: int = 100) -> void:
 	await _wait_action(BattleEventWaitAction.Kind.SUN_ENOUGH, 0, &"", sun_value, 0.0,
 		"等待阳光足够")
+
+
+## 等玩家拿起铲子（1-5 铲子教学）
+func wait_take_shovel() -> void:
+	await _wait_action(BattleEventWaitAction.Kind.TAKE_SHOVEL, 1, &"", 0, 0.0,
+		"等待玩家拿起铲子")
+
+
+## 等玩家铲掉 count 株植物（1-5 铲子教学）
+func wait_dig_plant(count: int = 1) -> void:
+	await _wait_action(BattleEventWaitAction.Kind.DIG_PLANT, count, &"", 0, 0.0,
+		"等待玩家铲掉植物")
+
+
+## 等草坪上一株植物都不剩（1-5 铲子教学收尾）
+func wait_dig_all() -> void:
+	await _wait_action(BattleEventWaitAction.Kind.DIG_ALL, 1, &"", 0, 0.0,
+		"等待玩家铲光草坪")
+
+
+## 开局直接摆植物（原版 `Board::NewPlant()`）：不花阳光、不经过卡槽
+##
+## [param cells] 每项 `Vector2i(x = 列, y = 行)`，与 `BattleMap.get_cell_at()` 同序。
+func system_plant(plant_id: StringName, cells: Array[Vector2i]) -> void:
+	var event := BattleEventSpawnPlant.new()
+	event.plant_id = plant_id
+	event.cells = cells
+	await _run_event(event, "摆放植物")
 
 
 func _make_action(kind: BattleEventWaitAction.Kind, count: int, plant_id: StringName,

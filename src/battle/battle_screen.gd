@@ -2083,6 +2083,11 @@ func play_dave_dialog(lines: Array) -> void:
 		return
 	var dave := BattleCrazyDave.new()
 	dave.name = "CrazyDave"
+	## 戴夫的身子和气泡都用原版 800x600 棋盘坐标，挂到棋盘原点去（宽屏居中后左右有黑边）
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	dave.position = origin
 	_ui_layer.add_child(dave)
 	dave.talk_event.connect(_on_dave_talk_event)
 	dave.start(lines)

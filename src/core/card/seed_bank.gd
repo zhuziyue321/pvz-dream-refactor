@@ -45,6 +45,8 @@ var conveyor_weights: Array[Dictionary] = []
 var conveyor_offsets: Array[float] = []
 ## 卡片名单变化（抽到新卡 / 用掉一张）时 +1，UI 据此重建控件
 var conveyor_version: int = 0
+## 传送带是否暂停：原版 `mConveyorBeltCounter` 从开战才走，过场 / 铲子教学期间皮带不动
+var conveyor_paused: bool = false
 
 ## 每张卡的基准 X（原版 `Board::GetSeedPacketPositionX()` 的传送带分支：
 ## `theIndex * 50 + 91`）
@@ -105,6 +107,8 @@ func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
 	conveyor_offsets.clear()
 	_conveyor_rng.randomize()
 	_conveyor_timer = 4.0
+	## 原版传送带在「开战」那一拍才启动：过场 / 1-5 铲子教学期间卡片不滑、不补
+	conveyor_paused = true
 	for card: CardDef in initial:
 		if card != null:
 			_append_conveyor_card(card)
@@ -117,11 +121,18 @@ func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
 	return true
 
 
+## 传送带启停（原版开战才走；1-5 的铲子教学期间要停住皮带）
+func set_conveyor_paused(paused: bool) -> void:
+	conveyor_paused = paused
+
+
 ## 每帧推进全部卡的冷却（暂停 / 非战斗时由调用方决定要不要调）
 func advance(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	if is_conveyor:
+		if conveyor_paused:
+			return
 		_advance_conveyor(delta)
 		return
 	for i in packets.size():
@@ -392,3 +403,12 @@ func get_card(index: int) -> CardDef:
 
 func get_count() -> int:
 	return packets.size()
+
+
+## 卡槽「占多宽」：常规卡槽按当前卡片数，传送带按**容量**算。
+##
+## 铲子位置 = 456 + 卡槽延长宽（原版 `Board::GetShovelButtonRect()` 用
+## `mSeedBank->mNumPackets`，传送带这边是固定 10 格）。开局传送带上只有 1~2 张卡，
+## 按 `get_count()` 算会把铲子摆到第 7 张卡的位置（1-5 实测与卡重叠）。
+func get_slot_count() -> int:
+	return CONVEYOR_CAPACITY if is_conveyor else packets.size()

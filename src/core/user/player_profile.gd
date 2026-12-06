@@ -150,8 +150,9 @@ static func _read_achievements(raw: Variant) -> Array:
 
 
 #region 主菜单需要的派生状态
-## 以下判断都多一条 `creator_mode`：创造模式（调试页开关）一开，全部入口视为已解锁。
-## 只是放行判断，不改真实存档字段。
+## 以下判断（铲子除外）都多一条 `creator_mode`：创造模式（调试页开关）一开，
+## 全部入口视为已解锁。只是放行判断，不改真实存档字段。
+## 铲子不进这一组：它跟着原版由 1-4 的通关奖励发，创造模式也不提前发。
 ## 是否已经开打冒险模式：原版 `mShowStartButton = mLevel >= 2`（通关过 1-1）
 func is_adventure_started() -> bool:
 	return creator_mode or finished_adventure > 0 or level >= 2
@@ -192,8 +193,10 @@ func is_garden_unlocked() -> bool:
 	return creator_mode or finished_adventure > 0 or level >= GARDEN_UNLOCK_LEVEL
 
 
-## 是否已解锁铲子：通关 1-4 之后（`level` 已推到 5 起），或已经打过一轮冒险
-## （二周目起老玩家不会重新被锁）；创造模式直接放行
+## 是否已解锁铲子：**只认真实进度** —— 通关 1-4 之后（`level` 已推到 5 起），
+## 或已经打过一轮冒险（二周目起老玩家不会重新被锁）。
+## 这一条**不看 `creator_mode`**：创造模式只放行菜单入口，不把 1-4 的奖励提前发出来，
+## 否则 1-1~1-4 的战斗 HUD 里就会多出一把本关不该有的铲子（原版这几关不画）。
 func is_shovel_unlocked() -> bool:
-	return creator_mode or finished_adventure > 0 or level > SHOVEL_UNLOCK_LEVEL
+	return finished_adventure > 0 or level > SHOVEL_UNLOCK_LEVEL
 #endregion
