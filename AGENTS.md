@@ -28,6 +28,7 @@
 8. 交付前跑编译门禁：`powershell -ExecutionPolicy Bypass -File test/check_scripts.ps1`，`result=PASS` 即算过。
 9. 表现以 `../stabledecompile-master` 为准，差异写进注释或对应 `docs/模块/<名>.md`（跨模块才用 `备忘.md` 一行）。
 10. `pak/` **只读**：不手改 / 不增删 / 不改名里面任何一个文件（Godot 自动生成的 `.import` 不去手改）。要换贴图、音频就放 `assets/`，由代码或 `AssetRegistry` 指向 `assets/` 的那份。
+11. 原版素材的 id **查表不猜名**：图片 / 字体 / 音效查 `pak/properties/resources.xml`，粒子效果查 `../stabledecompile-master/Sexy.TodLib/TodParticle.cpp`（枚举名 ≠ xml 文件名，`pak/particles/` 里有死文件）。见 `docs/架构.md` §5.1。
 
 > 完整表述、例外与落位见 `docs/规范.md`；这里不重复。
 
