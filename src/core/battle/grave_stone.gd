@@ -6,8 +6,10 @@ extends Node2D
 ## （`BattleManager` 拿它挡种植）。「最后一波之后从墓碑里爬僵尸」也归管理器调度，
 ## 本类只回答 `is_risen()`。
 ##
-## 贴图：`pak/images/Tombstones.png`（5 列 × 4 行，每格 86×91）画墓碑，
+## 贴图：`assets/image/battle/tombstones.png`（5 列 × 4 行，每格 86×91，RGBA）画墓碑，
 ## `pak/images/Tombstone_mounds.png`（同尺寸）画土包，两层的 `look` 一致。
+## pak 里墓碑是 `Tombstones.jpg`（彩图，黑底）+ `Tombstones_.png`（灰度蒙版）两张，
+## `_` 结尾的蒙版不能直接当贴图画（那是一整块白色剪影），所以离线烘进 alpha 存到 assets。
 ## 原版 `DrawGraveStone()` 的落点 = 格子左上 + (-4, -9)，底边压在格子底边上方 9 px：
 ##   · `look` 决定用第几列 / 第几行（原版 `mGridCelLook` / `mGridCelRow`），
 ##     第一行特殊墓碑（`GRIDITEM_STATE_GRAVESTONE_SPECIAL`，2-9 以后才用）取第 0 行；
@@ -25,7 +27,7 @@ signal risen()
 signal removed()
 
 ## 墓碑 / 土包贴图（同尺寸、同切格）
-const TOMBSTONE_TEXTURE := "res://pak/images/Tombstones_.png"
+const TOMBSTONE_TEXTURE := "res://assets/image/battle/tombstones.png"
 const MOUND_TEXTURE := "res://pak/images/Tombstone_mounds.png"
 ## 每格像素（原版 `IMAGE_TOMBSTONES` 430x364 = 5 列 × 4 行）
 const CEL_SIZE := Vector2(86.0, 91.0)
