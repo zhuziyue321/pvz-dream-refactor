@@ -34,6 +34,9 @@ const MOVE_SECONDS := 2.0
 const BACK_SECONDS := 1.5
 ## 底图宽（原版 1400x600 宽屏图，与 `BattleMap.BACKGROUND_OFFSET_X` 配套）
 const BACKGROUND_WIDTH := 1400.0
+## 归位停靠点在画布坐标里的 x（原版 `CAM_POS_ORI` = 底图左沿 + 220，换成「棋盘居中」就是 0）；
+## 关卡 `_init()` 写 `camera_init_x = BattleCamera.CAM_POS_ORI` 就是一进关停在草坪
+const CAM_POS_ORI := 0.0
 ## 原版 `Board::ShakeBoard()`：`mShakeCounter = 12` tick（0.12 秒），`CURVE_BOUNCE` 三角波
 const SHAKE_SECONDS := 0.12
 ## X 方向每 tick 有 1/3 概率翻向（原版 `if (!Rand(3)) mShakeAmountX = -mShakeAmountX`）
@@ -44,14 +47,17 @@ enum Dock {
 	ENTRY,
 	LOOK_ZOMBIE,
 	HOME,
+	## 关卡 `camera_init_x` 指定的进关 x（只出现在进关那一瞬，之后归位就换回 HOME）
+	CUSTOM,
 }
 
 var _map: BattleMap = null
 var _move_tween: Tween = null
 ## 横移途中改过视口比例：落地后按新视口补一次吸附
 var _resize_pending := false
-## 现在停在哪个停靠点
+## 现在停在哪个停靠点 / 关卡指定的进关 x（`Dock.CUSTOM` 时用）
 var _dock := Dock.ENTRY
+var _custom_x := 0.0
 ## 震屏：剩余秒数 / 总秒数 / 幅度 / X 当前朝向
 var _shake_left := 0.0
 var _shake_total := 0.0
@@ -90,12 +96,17 @@ func shake(amount: Vector2, seconds: float = SHAKE_SECONDS) -> void:
 	_shake_x_sign = 1.0
 
 
-## 绑定本场地图；进关落到「拍房子」的停靠点，续玩快照跳过整段过场则直接停在归位点
-## （原版 `CutScene::CancelIntro()` 把棋盘归到归位点，不再从左侧开始）
-func bind(map: BattleMap, skip_intro: bool = false) -> void:
+## 绑定本场地图；[param start_x] 是关卡 `_init()` 里的 `camera_init_x`：
+## 留 NAN = 进关落到「拍房子」的停靠点（默认，完整播过场）；
+## 数字 = 一进关就停在这个 x（`CAM_POS_ORI` = 草坪归位点，保龄球这类非滚动过场用）。
+func bind(map: BattleMap, start_x: float = NAN) -> void:
 	_map = map
-	_dock = Dock.HOME if skip_intro else Dock.ENTRY
 	_resize_pending = false
+	if is_nan(start_x):
+		_dock = Dock.ENTRY
+	else:
+		_dock = Dock.CUSTOM
+		_custom_x = start_x
 	global_position = _dock_position(_dock)
 
 
@@ -107,7 +118,7 @@ func get_entry_position() -> Vector2:
 ## 归位停靠点：棋盘在可见区里居中 —— 画布就是视口，相机 x = 0 即「不偏移」；
 ## 4:3 下 `origin.x = 0`，等价原版 `mBoard->Move(0, 0)`（Dream `CAM_POS_ORI`）
 func get_home_position() -> Vector2:
-	return Vector2.ZERO
+	return Vector2(CAM_POS_ORI, 0.0)
 
 
 ## 看僵尸停靠点：可见区右沿贴住底图右沿（Dream `CAM_POS_LOOK_ZOMBIE`）
@@ -163,6 +174,8 @@ func _on_viewport_resized() -> void:
 
 func _dock_position(dock: int) -> Vector2:
 	match dock:
+		Dock.CUSTOM:
+			return Vector2(_custom_x, 0.0)
 		Dock.LOOK_ZOMBIE:
 			return get_look_zombie_position()
 		Dock.HOME:

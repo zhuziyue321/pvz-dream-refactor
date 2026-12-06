@@ -25,6 +25,9 @@ func run(level: BattleLevel, host: Node) -> void:
 		return
 	_run_id += 1
 	var my_run := _run_id
+	## 先注入宿主：关卡脚本自排流程时直接调单步方法（`preview_zombie()` 等），
+	## 不用每关自己写 `_host = host`
+	level.bind_host(host)
 	await level.run_flow(host)
 	if my_run != _run_id:
 		return

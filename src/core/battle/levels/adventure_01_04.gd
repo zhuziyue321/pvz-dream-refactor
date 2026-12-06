@@ -41,9 +41,9 @@ func _init() -> void:
 
 
 func run_flow(host: Node) -> void:
-	_host = host
+	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal", &"pvz:cone"]
-	await show_zombie(zombie_list)
+	await preview_zombie(zombie_list)
 	if _is_cancelled():
 		return
 	await choose_card()

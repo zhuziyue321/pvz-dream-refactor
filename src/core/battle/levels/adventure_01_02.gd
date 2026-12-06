@@ -52,9 +52,9 @@ func get_first_wave_delay(round_index: int = 1) -> float:
 
 
 func run_flow(host: Node) -> void:
-	_host = host
+	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
-	await show_zombie(zombie_list)
+	await preview_zombie(zombie_list)
 	if _is_cancelled():
 		return
 	## 选卡（`begin_choose_card()` 内部会把镜头归位）

@@ -9,7 +9,7 @@ extends BattleTimelineEvent
 ##   · 停到最后一步选卡 / 左移开始（选卡关 3500 → 4000 是 0.5 秒，见 [member hold_seconds]）。
 ## 摄像机归位交给 `choose_card()` / `camera_back()`。
 ##
-## [zombie_ids] 本关出怪表（原版 `show_zombie(refresh_types)` 的口径）
+## [zombie_ids] 本关出怪表（`BattleLevel.preview_zombie()` 传进来；原版 `show_zombie(refresh_types)` 同口径）
 
 var zombie_ids: Array[StringName] = []
 ## 摆好僵尸后的停留秒数（原版过场 0 ~ `TimePanRightStart` = 1500 tick；Dream 写 1.0 秒）

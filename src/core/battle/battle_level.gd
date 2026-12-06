@@ -3,8 +3,9 @@ extends RefCounted
 ## 一关的战斗定义：**一关一个脚本**，脚本 `_init()` 里写这一关的流程参数。
 ##
 ## 与 Dream `LevelScriptBase` 同构：**关卡 = 参数（`_init()`）+ 流程（`run_flow()`）**。
-## 流程是一段顺序协程，用 `await` 串起 `timeline/events/` 里的步骤；一格一步，
-## 翻这一个文件就知道本关教了什么 / 演了什么：
+## 参数里除了场景 / 波数 / 卡组，还有「进关就该在那儿」的静态状态：
+## `initial_plants`（开局预置植物）与 `camera_init_x`（进关镜头 x）——
+## 它们由宿主在流程起播前就摆好，不占流程的一步：
 ##
 ##   extends BattleLevel
 ##   func _init() -> void:
@@ -12,14 +13,25 @@ extends RefCounted
 ##       display_name = "1-1"
 ##       scene_id = BattleScenes.FRONT_DAY
 ##       wave_count = 4
+##       camera_init_x = BattleCamera.CAM_POS_ORI    ## 一进关就停在草坪
+##       initial_plants = [{                         ## 进关就站在草坪上
+##           "plant": &"pvz:peashooter", "cells": [Vector2i(5, 1)], "first_time": true,
+##       }]
 ##
-##   ## 这一关流程特殊就整个覆写（不覆写 = 基类的「展示僵尸 → 选卡 → 开战 → 结算」）
+## 流程三种写法（按复杂度挑；不覆写 = 第一种）：
+##   1. **标准流程**：不写 `run_flow()`，基类默认就是 `await run_common_flow(host)`；
+##   2. **标准流程 + 补演出**：`await run_common_flow(host)` 前后插自己的事件
+##      （它已含开战 / 结算，别在它之后再 `start_battle()`）；
+##   3. **自排流程**：覆写 `run_flow()`，逐个 `await` 单步方法，教程夹在中间：
+##
 ##   func run_flow(host: Node) -> void:
-##       await show_zombie()
+##       bind_host(host)             ## 自排流程要先注入宿主（标准流程内部自己注）
+##       await preview_zombie()
 ##       await choose_card()
 ##       await wait_seconds(2.0)     ## 教程 / 演出就写在这里
+##       await init_lawn_mover()
 ##       await start_battle()
-##       await gain(level_complete_loot)
+##       await gain(complete_loot)
 ##
 ## 节奏参数（场景 / 波数 / 首波 / 周目换算 / 迷你 boss）仍写在字段与方法上，
 ## 由 `configure_flow()` 灌进 `BattleFlow`（战斗段执行器），关卡脚本不自己数倒计时。
@@ -75,6 +87,19 @@ var starting_sun: int = 50
 var card_slot_count: int = 6
 ## 本关固定卡组（`card` 表 id）；留空 = 按冒险解锁进度自动取前 N 张
 var starting_cards: Array[StringName] = []
+## 开局预置植物（原版 `Board::InitLevel()` 里就站在草坪上的那几株）：
+## 宿主装配完管理器、流程起播前摆一次，进关第一帧就看得见，**不占流程的一步**。
+## 每项 = {plant: StringName, cells: Array[Vector2i], first_time: bool}
+##   · `cells` 与 `system_plant()` / `BattleMap.get_cell_at()` 同序（`Vector2i(x = 列, y = 行)`，0 起算）；
+##   · `first_time = true`：只有本关从未通关过才摆（1-5 铲子教学那 3 株豌豆射手）；
+##     重打 / 迷你游戏再摆一遍会把保龄球关的草坪堵住。
+## 流程中途补种（砸罐子摆障碍、屋顶铺花盆）仍走 `system_plant()`。
+var initial_plants: Array[Dictionary] = []
+## 进关镜头的 x（画布坐标；口径同 Dream `LevelData.camera_init_x`）：
+## 留 NAN = 用相机自己的进门停靠点（可见区左沿贴底图左沿，先拍房子，原版 `CAM_POS_INIT`）；
+## 填数字 = 一进关就停在这个 x（`BattleCamera.CAM_POS_ORI` = 草坪归位点，特殊关 / 迷你游戏用）。
+## 只影响进关那一瞬，看僵尸 / 归位 / 失败流程的停靠点照旧。
+var camera_init_x: float = NAN
 ## 本关允许出现的僵尸（`zombie` 表 id，原版 `gZombieAllowedLevels` 的一行）；
 ## 留空 = 按 `starting_level <= 本关` 兜底（模组关卡不用抄这张表）
 var allowed_zombies: Array[StringName] = []
@@ -116,9 +141,6 @@ var respect_zombie_first_wave: bool = true
 var drop_sky_sun: bool = true
 ## 是否显示铲子（原版坚果保龄球不画铲子）
 var show_shovel: bool = true
-## 进关镜头是否直接停在归位点（原版 `camera_init_x = CAM_POS_ORI` 的关：
-## 1-5 保龄球不先拍房子；默认 false = 从底图左沿的房子开场）
-var starts_at_camera_home: bool = false
 ## 旗帜波之后是否用 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`（45 秒）当下一波间隔
 ## （原版只在坚果保龄球 / Last Stand 用）
 var flag_wave_gap: bool = false
@@ -126,7 +148,7 @@ var flag_wave_gap: bool = false
 var is_bowling: bool = false
 #endregion
 
-## 流程宿主（由 `BattleTimelineRunner` 注入；事件方法靠它拿场景 / 面板 / 结算口）
+## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
 var _host: Node = null
 
 
@@ -142,6 +164,11 @@ func get_wave_count(round_index: int = 1) -> int:
 ## 首波延迟（秒）；1-2 这类特殊关在子类覆写
 func get_first_wave_delay(_round_index: int = 1) -> float:
 	return first_wave_delay
+
+
+## 本关是否配了进关镜头 x（NAN = 没配，走相机的进门停靠点）
+func has_camera_init_x() -> bool:
+	return not is_nan(camera_init_x)
 
 
 #region 卡槽（出战卡组）
@@ -284,18 +311,23 @@ func get_sod_rolls() -> Array[Dictionary]:
 #region 关卡流程（run_flow + 一步一个事件）
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
-## 基类默认：展示僵尸 → 选卡 → 开战 → 结算。
-## 关卡要加教程 / 演出 / 特殊判胜就**整个覆写**（Dream 的做法），不要往基类里加分支：
-##
-##   func run_flow(host: Node) -> void:
-##       await show_zombie([ZombieIds.NORM])
-##       await choose_card()
-##       await wait_seconds(3.0)        ## 一关独有的演出
-##       await start_battle()
-##       await gain(level_complete_loot)
+## 默认实现只有一句 `await run_common_flow(host)`：常见关卡不覆写就拿到标准流程
+## （预览僵尸 → 选卡 / 相机归位 → 小推车 → 准备安放植物 → 开战 → 结算）。
+## 要加教程 / 演出 / 特殊判胜就**覆写**，两种写法：
+##   · 在标准流程前后补一段：先 / 后 `await run_common_flow(host)`（它已含开战与结算）；
+##   · 自己排：`bind_host(host)` 之后逐个 `await` 单步方法，见文件头的例子。
 func run_flow(host: Node) -> void:
-	_host = host
-	await show_zombie()
+	await run_common_flow(host)
+
+
+## 封装的常见关卡流程：预览僵尸 → 选卡（不选卡的关：停一下 → 相机归位）→ 小推车 →
+## 「准备…安放…植物」→ 开战 → 结算；开关不满足的那一步整步跳过。
+##
+## 「准备…安放…植物」由 `can_play_ready_set_plant()` 把关（首周目 1-1 / 1-2、不选卡的关不播）；
+## 结算的掉落写 `complete_loot`（留空 = 宿主按 `LootAwards` 的关卡表算）。
+func run_common_flow(host: Node) -> void:
+	bind_host(host)
+	await preview_zombie()
 	if _is_cancelled():
 		return
 	if can_choose_cards:
@@ -321,16 +353,27 @@ func run_flow(host: Node) -> void:
 	await gain(complete_loot)
 
 
-## 展示僵尸（原版开场预览：摆出怪表 + 停 1.5 秒 + 镜头右移 2 秒 + 停一下再看下一步）
+## 注入流程宿主：单步方法靠它拿场景 / 面板 / 结算口
+## （驱动器在 `run_flow()` 之前会调一次；自排流程的关卡脚本自己也要先调）
+func bind_host(host: Node) -> void:
+	_host = host
+
+
+## 预览僵尸（原版开场预览：摆出怪表 + 停 1.5 秒 + 镜头右移 2 秒 + 停一下再看下一步）
 ##
 ## 右移到位后的停留按原版过场时间轴分两档：选卡关到选卡面板滑入（`TimePanRightEnd` 3500 →
 ## `TimeSeedChoserSlideOnStart` 4000 = 0.5 秒）；不选卡的关直接等到左移开始（`TimePanLeftStart`
 ## 4500 = 1.0 秒）。
-func show_zombie(zombie_ids: Array[StringName] = []) -> void:
+func preview_zombie(zombie_ids: Array[StringName] = []) -> void:
 	var event := BattleEventShowZombie.new()
 	event.zombie_ids = zombie_ids
 	event.hold_seconds = 0.5 if can_choose_cards else 1.0
 	await _run_event(event, "展示僵尸")
+
+
+## `preview_zombie()` 的旧名（早期关卡脚本与文档里写作 `show_zombie()`）
+func show_zombie(zombie_ids: Array[StringName] = []) -> void:
+	await preview_zombie(zombie_ids)
 
 
 ## 选卡：宿主按已填好的卡槽直接放行；不能选卡的关卡由 `can_choose_cards` 整步跳过
@@ -523,8 +566,10 @@ func wait_dig_all() -> void:
 		"等待玩家铲光草坪")
 
 
-## 开局直接摆植物（原版 `Board::NewPlant()`）：不花阳光、不经过卡槽
+## 流程中途直接摆植物（原版 `Board::NewPlant()`）：不花阳光、不经过卡槽
 ##
+## 进关就该在那儿的（1-5 铲子教学那 3 株豌豆射手）别用这里，写 `_init()` 的 `initial_plants`：
+## 那种植物要在过场第一帧就站着，不能等流程走到某一步。
 ## [param cells] 每项 `Vector2i(x = 列, y = 行)`，与 `BattleMap.get_cell_at()` 同序。
 func system_plant(plant_id: StringName, cells: Array[Vector2i]) -> void:
 	var event := BattleEventSpawnPlant.new()

@@ -38,12 +38,12 @@ func _init() -> void:
 
 
 func run_flow(host: Node) -> void:
-	_host = host
+	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
 	var cleared := is_cleared()
 
 	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
-	await show_zombie(zombie_list)
+	await preview_zombie(zombie_list)
 	if _is_cancelled():
 		return
 	## 选卡；当前工程卡槽按解锁进度自动填好，流程自动放行

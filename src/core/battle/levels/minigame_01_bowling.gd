@@ -46,15 +46,14 @@ func _init() -> void:
 	## 没有天降阳光 / 铲子
 	drop_sky_sun = false
 	show_shovel = false
+	## 非滚动过场：一进关镜头就停在草坪（原版 `camera_init_x = CAM_POS_ORI`，不先拍房子）
+	camera_init_x = BattleCamera.CAM_POS_ORI
 
 
-## 入场：原版把这一关算作「非滚动过场」，镜头不右移看僵尸，直接归位开打。
-## 流程只保留「镜头归位 → 小推车 → 开战 → 奖杯」。
+## 入场：原版把这一关算作「非滚动过场」，镜头不右移看僵尸，直接开打。
+## 流程只保留「小推车 → 开战 → 奖杯」。
 func run_flow(host: Node) -> void:
-	_host = host
-	await camera_back()
-	if _is_flow_cancelled():
-		return
+	bind_host(host)
 	await init_lawn_mover()
 	if _is_flow_cancelled():
 		return

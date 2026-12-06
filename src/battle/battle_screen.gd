@@ -279,6 +279,8 @@ func _ready() -> void:
 		return
 	if not _create_manager():
 		return
+	## 开局预置植物要在流程起播前就摆好（过场第一帧就得看得见，见 `initial_plants`）
+	_apply_initial_plants()
 	_create_bowling_markers()
 	_create_spawner()
 	_create_sun_spawner()
@@ -638,9 +640,12 @@ func _create_manager() -> bool:
 	## 铲子教学的「铲掉一株 / 铲光」按实际拔掉的植物计数
 	_manager.plant_removed.connect(_on_plant_removed_for_tutorial)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
-	## 进关落在原版过场起点（底图最左侧的房子）再右移看僵尸
+	## 进关默认落在原版过场起点（底图最左侧的房子）；关卡 `camera_init_x` 配了值就停在那儿
 	if _camera != null:
-		_camera.bind(_map, _level_def != null and _level_def.starts_at_camera_home)
+		var start_x := NAN
+		if _level_def != null and _level_def.has_camera_init_x():
+			start_x = _level_def.camera_init_x
+		_camera.bind(_map, start_x)
 	return true
 
 
@@ -1923,6 +1928,31 @@ func spawn_tutorial_sun(position: Vector2, value: int) -> void:
 	if _sun_spawner == null:
 		return
 	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
+
+
+## 摆上本关的「开局预置植物」（`BattleLevel.initial_plants`）：装配完管理器就调，流程起播前
+##
+## 每项 `{plant, cells, first_time}`；`first_time = true` 的只在「本关从未通关过」时摆
+## （1-5 铲子教学那 3 株豌豆射手：重打是保龄球正赛，草坪不能再被堵住）。
+## 入树 / 占格仍走 `spawn_system_plants()` → `BattleManager.spawn_plant_at()`，这里只做筛选。
+func _apply_initial_plants() -> void:
+	if _level_def == null or _level_def.initial_plants.is_empty():
+		return
+	var cleared := is_level_cleared()
+	var placed := 0
+	for entry: Dictionary in _level_def.initial_plants:
+		if bool(entry.get("first_time", false)) and cleared:
+			continue
+		var plant_id := StringName(entry.get("plant", &""))
+		var raw_cells: Variant = entry.get("cells", [])
+		if plant_id == &"" or not (raw_cells is Array) or (raw_cells as Array).is_empty():
+			Log.error("战斗场景：initial_plants 里有一条缺少 plant / cells，已跳过")
+			continue
+		var cells: Array[Vector2i] = []
+		cells.assign(raw_cells)
+		spawn_system_plants(plant_id, cells)
+		placed += cells.size()
+	Log.info("战斗场景：开局预置植物 %d 株" % placed)
 
 
 ## 开局摆植物（原版 `Board::NewPlant()`）：关卡脚本给植物 id 与格子，这里转给管理器

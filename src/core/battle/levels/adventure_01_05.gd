@@ -96,24 +96,28 @@ func _init() -> void:
 	drop_sky_sun = false
 	show_shovel = true
 	## 保龄球关是非滚动过场：进关镜头直接停在草坪（不先拍房子，原版 `camera_init_x = CAM_POS_ORI`）
-	starts_at_camera_home = true
+	camera_init_x = BattleCamera.CAM_POS_ORI
+	## 首周目开场草坪上就站着 3 株豌豆射手（原版预置，铲子教学要玩家把它们挖光）；
+	## 声明成「开局预置」不占流程一步：过场第一帧它们就在，戴夫 7 句是绕着这几株说的。
+	## `first_time = true`：重打是保龄球正赛，草坪要空着，不能再摆
+	initial_plants = [{
+		"plant": PEASHOOTER,
+		"cells": PEASHOOTER_CELLS,
+		"first_time": true,
+	}]
 	## 首通奖励（土豆地雷种子包）不写 `complete_loot`：`LootAwards` 按第 5 关算，
 	## 写死会变成第二份事实（见 `模块/战利品.md` §3）
 
 
 func run_flow(host: Node) -> void:
-	_host = host
-	## 镜头已由 `starts_at_camera_home` 停在草坪，这里不再从房子滑回来
+	bind_host(host)
+	## 镜头已由 `camera_init_x` 停在草坪，这里不再从房子滑回来
 	## 进关就画铲子（原版 HUD 一进关就有这把铲子；卡槽仍藏着、板子仍锁着）
 	await reveal_shovel()
 	if _is_cancelled():
 		return
 	if not is_cleared():
-		## 开局就把 3 株豌豆射手种上：原版进关草坪上已经有它们，戴夫 7 句是绕着这几株说的，
-		## 不能等开场白播完再「凭空冒出来」。
-		await system_plant(PEASHOOTER, PEASHOOTER_CELLS)
-		if _is_cancelled():
-			return
+		## 3 株豌豆射手已由 `initial_plants` 在流程起播前摆好，这里直接从戴夫开场白开始
 		await dave_dialog(DAVE_OPENING)
 		if _is_cancelled():
 			return
@@ -139,7 +143,7 @@ func run_flow(host: Node) -> void:
 		await dave_dialog(DAVE_SURPRISE_REPLAY)
 		if _is_cancelled():
 			return
-	await show_zombie(ZOMBIE_LIST)
+	await preview_zombie(ZOMBIE_LIST)
 	if _is_cancelled():
 		return
 	## 原版不选卡时预览位多停 3 秒再收镜头
