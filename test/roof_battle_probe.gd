@@ -1,6 +1,6 @@
 extends Node2D
-## 屋顶探针（冒险 5-1 ~ 5-4）：真地图里验「花盆载体 / 屋顶必须先垫盆 / 蹦极偷植物 /
-## 5-2~5-4 关卡数据 / 梯子僵尸架梯与爬梯」。
+## 屋顶探针（冒险 5-1 ~ 5-9）：真地图里验「花盆载体 / 屋顶必须先垫盆 / 蹦极偷植物 /
+## 5-2~5-9 关卡数据 / 梯子僵尸架梯与爬梯」。
 ##
 ##   godot --headless --path . res://test/roof_battle_probe.tscn
 ##
@@ -9,7 +9,7 @@ extends Node2D
 ##   2. 摆花盆后同格种豌豆 → 成功（`stack_level = 1`，花盆还在下面）；
 ##   3. 花盆上不能再叠花盆；
 ##   4. 放一只蹦极：它会选中豌豆那格，约 8 秒后把豌豆抓走，花盆留下；
-##   5. 5-2~5-4 的关号 / 波数 / 允许出怪 / 奖励；
+##   5. 5-2~5-9 的关号 / 波数 / 允许出怪 / 奖励；
 ##   6. 5-3 放梯子僵尸：架梯 → 自己爬过坚果 → 普通僵尸也跟着爬过去，坚果不掉血。
 
 const LEVEL_ID := &"pvz:adventure_05_01"
@@ -79,10 +79,11 @@ func _ready() -> void:
 		"花盆留在原地")
 	_expect(not is_instance_valid(bungee) or not bungee.is_alive(), "蹦极升空后退场")
 	await _probe_ladder()
+	await _probe_bungee_drop()
 	_finish()
 
 
-## 5-2~5-4 的静态数据（关号 / 波数 / 场景 / 允许出怪 / 奖励）
+## 5-2~5-9 的静态数据（关号 / 波数 / 场景 / 允许出怪 / 奖励）
 func _probe_level_data() -> void:
 	var cases := [
 		{"id": &"pvz:adventure_05_02", "level": 42, "waves": 20,
@@ -91,6 +92,17 @@ func _probe_level_data() -> void:
 			"allowed": [&"pvz:ladder"]},
 		{"id": &"pvz:adventure_05_04", "level": 44, "waves": 30,
 			"allowed": [&"pvz:football", &"pvz:pogo", &"pvz:ladder"]},
+		{"id": &"pvz:adventure_05_05", "level": 45, "waves": 20,
+			"allowed": [&"pvz:bucket", &"pvz:ladder"]},
+		{"id": &"pvz:adventure_05_06", "level": 46, "waves": 20,
+			"allowed": [&"pvz:catapult"]},
+		{"id": &"pvz:adventure_05_07", "level": 47, "waves": 30,
+			"allowed": [&"pvz:bungee", &"pvz:ladder", &"pvz:catapult"]},
+		{"id": &"pvz:adventure_05_08", "level": 48, "waves": 20,
+			"allowed": [&"pvz:gargantuar", &"pvz:imp"]},
+		{"id": &"pvz:adventure_05_09", "level": 49, "waves": 30,
+			"allowed": [&"pvz:bucket", &"pvz:jack_in_the_box", &"pvz:bungee",
+				&"pvz:ladder", &"pvz:catapult", &"pvz:gargantuar", &"pvz:imp"]},
 	]
 	for item: Dictionary in cases:
 		var level := BattleLevels.create(ModLoader.registries, item["id"])
@@ -106,6 +118,19 @@ func _probe_level_data() -> void:
 	_expect(LootAwards.award_plant_id(42) == &"pvz:kernel_pult", "5-2 奖励是玉米投手")
 	_expect(LootAwards.award_plant_id(43) == &"pvz:coffee_bean", "5-3 奖励是咖啡豆")
 	_expect(LootAwards.adventure_loot(44) == LootRegistry.WATERING_CAN, "5-4 奖励是洒水壶")
+	_expect(LootAwards.award_plant_id(45) == &"pvz:garlic", "5-5 奖励是大蒜")
+	var blitz := BattleLevels.create(ModLoader.registries, &"pvz:adventure_05_05")
+	if blitz != null:
+		_expect(blitz.conveyor_mode and not blitz.can_choose_cards, "5-5 是传送带关、不选卡")
+		_expect(is_equal_approx(blitz.zombie_points_multiplier, 2.0), "5-5 出怪点数 ×2")
+		_expect(blitz.conveyor_cards.has(&"pvz:flower_pot") and blitz.conveyor_cards.size() == 4,
+			"5-5 传送带是花盆 / 大嘴花 / 南瓜头 / 樱桃 4 张")
+	else:
+		_fail("取不到关卡 5-5")
+	_expect(LootAwards.award_plant_id(46) == &"pvz:umbrella_leaf", "5-6 奖励是叶子保护伞")
+	_expect(LootAwards.award_plant_id(47) == &"pvz:marigold", "5-7 奖励是金盏花")
+	_expect(LootAwards.award_plant_id(48) == &"pvz:melon_pult", "5-8 奖励是西瓜投手")
+	_expect(LootAwards.adventure_loot(49) == LootRegistry.note_id(5), "5-9 奖励是第 5 张纸条")
 
 
 ## 5-3：梯子僵尸架梯 → 自己翻过坚果 → 普通僵尸也跟着翻，坚果不掉血
@@ -155,6 +180,68 @@ func _probe_ladder() -> void:
 	_expect(normal.position.x < nut_rect.position.x - 40.0,
 		"普通僵尸跟着梯子翻过坚果（x=%.1f）" % normal.position.x)
 	_expect(nut.get_health() == health_before, "普通僵尸也没啃坚果（%d）" % nut.get_health())
+
+
+## 5-5：蹦极空投 —— 被吊的僵尸落地前不显示，落地后显形并开走，蹦极升空退场
+func _probe_bungee_drop() -> void:
+	var level := BattleLevels.create(ModLoader.registries, &"pvz:adventure_05_05")
+	var scene := BattleScenes.find(ModLoader.registries, level.scene_id) if level != null else null
+	if level == null or scene == null:
+		_fail("5-5 装配材料缺失")
+		return
+	var manager := BattleManager.new()
+	manager.name = "BungeeBattleManager"
+	add_child(manager)
+	if not manager.setup(level, scene, 1, ModLoader.registries):
+		_fail("5-5 战斗管理器装配失败")
+		return
+	var cell := Vector2i(5, 2)
+	var carried := manager.spawn_zombie(&"pvz:normal", cell.y, 0.0, 10)
+	if carried == null:
+		_fail("5-5 被空投的僵尸没生成")
+		return
+	carried.visible = false
+	carried.set_motion_hold(true)
+	carried.set_eat_blocked(true)
+	var bungee := manager.spawn_zombie(&"pvz:bungee", cell.y, 0.0, 10)
+	if bungee == null or bungee.bungee == null:
+		_fail("5-5 空投蹦极没生成 / 组件没挂")
+		return
+	bungee.bungee.setup_drop(carried, cell)
+	await _wait(3.0)
+	_expect(not carried.visible, "空投途中被吊的僵尸不显示")
+	await _wait(1.4)
+	_expect(carried.visible, "空投落地后僵尸显形")
+	_expect(not carried.is_motion_held(), "空投落地后僵尸松开、开始走")
+	var drop_x := manager.get_map().grid_to_pixel(cell.x, cell.y).x \
+		- ZombieBungeeComponent.DROP_X_OFFSET
+	_expect(absf(carried.position.x - drop_x) < 80.0,
+		"僵尸落在目标列附近（x=%.1f / 期望 %.1f）" % [carried.position.x, drop_x])
+	await _wait(1.0)
+	_expect(not is_instance_valid(bungee) or not bungee.is_alive(), "空投完蹦极升空退场")
+
+	var spawner := ZombieSpawner.new()
+	spawner.name = "BungeeSpawner"
+	add_child(spawner)
+	if not spawner.setup(manager, ModLoader.registries):
+		_fail("5-5 出怪执行器装配失败")
+		return
+	var made := level.spawn_wave_zombies(spawner, [&"pvz:normal", &"pvz:cone"], 5, false)
+	await _wait(0.2)
+	_expect(made.size() == 2, "普通波 2 只常规僵尸全部空投（%d）" % made.size())
+	_expect(_count_zombies(manager, &"pvz:bungee") == 2, "普通波配 2 只空投蹦极")
+	var flag_made := level.spawn_wave_zombies(spawner, [&"pvz:normal", &"pvz:flag"], 10, true)
+	await _wait(0.2)
+	_expect(flag_made.size() == 5, "非最终旗帜波整波只有 5 只（%d）" % flag_made.size())
+	_expect(_count_zombies(manager, &"pvz:bungee") == 7, "旗帜波另加 5 只偷植物的蹦极")
+
+
+func _count_zombies(manager: BattleManager, zombie_id: StringName) -> int:
+	var count := 0
+	for zombie in manager.get_zombies():
+		if is_instance_valid(zombie) and zombie.is_alive() and zombie.id == zombie_id:
+			count += 1
+	return count
 
 
 ## 把僵尸挪到指定 x，并按屋顶斜坡补 y（只用于探针缩短走近的时间）

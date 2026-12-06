@@ -179,7 +179,7 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 			manager.level.zombie_points_multiplier,
 			manager.level.respect_zombie_first_wave)
 		ids = manager.level.decorate_wave(ids, wave, total, manager.round_index)
-	spawn_wave(ids, wave, is_flag)
+	manager.level.spawn_wave_zombies(self, ids, wave, is_flag)
 #endregion
 
 

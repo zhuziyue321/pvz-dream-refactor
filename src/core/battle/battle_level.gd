@@ -214,9 +214,14 @@ func get_wave_count(round_index: int = 1) -> int:
 ## 把「首周目波数」换算成某一周目的实际波数
 ##
 ## 流程里 `start_battle(wave_count)` 显式传数时也走这一支，二周目加波不会被绕过。
+##
+## 两条不加波（原版 `Board::PickZombieWaves()` 的写法顺序就是依据）：
+##   · 迷你 boss（`IsMiniBossLevel()`）；
+##   · 锤僵尸（`IsWhackAZombieLevel()`）：波数在 `mNumWaves = 8` 那一支就写死了，
+##     加波分支排在它后面，所以冒险 2-5 二周目仍是 8 组。
 func convert_wave_count(base_waves: int, round_index: int = 1) -> int:
 	var waves := maxi(base_waves, 1)
-	if round_index > 1 and not is_mini_boss:
+	if round_index > 1 and not is_mini_boss and not is_whack_a_zombie:
 		waves = SECOND_ROUND_MIN_WAVES if waves < SECOND_ROUND_MIN_WAVES \
 			else waves + SECOND_ROUND_EXTRA_WAVES
 	return waves
@@ -401,6 +406,15 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 func decorate_wave(wave_ids: Array[StringName], _wave: int, _total: int,
 		_round_index: int) -> Array[StringName]:
 	return wave_ids
+
+
+## 本波僵尸怎么进场：默认整波从场地右沿走进来（`ZombieSpawner.spawn_wave()`）。
+##
+## 一关专属的进场方式覆写这里（5-5 蹦极闪电战：每只都由蹦极僵尸吊到场上）；
+## 「这一波出哪些僵尸」仍归 `ZombieWaves` / `decorate_wave`，本钩子只管怎么放进来。
+func spawn_wave_zombies(spawner: ZombieSpawner, zombie_ids: Array[StringName],
+		wave: int, is_flag: bool) -> Array[Zombie]:
+	return spawner.spawn_wave(zombie_ids, wave, is_flag)
 #endregion
 
 
@@ -915,6 +929,13 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 	if is_pot_mode:
 		flow.spawn_waves = false
 		flow.use_flag_waves = false
+	## 打僵尸（冒险 2-5 / 迷你游戏 15）：原版 `WhackAZombieSpawning()` 把波写成**固定 20 秒窗口**
+	## —— 没有旗帜波，也不按「本波打残」提前发下一波，窗口最后 3 秒不再冒新怪（那一段在导演里）。
+	if is_whack_a_zombie:
+		flow.use_flag_waves = false
+		flow.use_health_skip = false
+		flow.wave_interval_seconds = 20.0
+		flow.wave_interval_range_seconds = 0.0
 
 
 #region 流程钩子（子类按需覆写；默认什么都不做）
