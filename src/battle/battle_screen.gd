@@ -1935,6 +1935,10 @@ func _play_zombies_won_cutscene() -> void:
 		_hud.clear_shovel()
 	if _hand != null:
 		_hand.clear()
+	## 原版 `TutorialArrowRemove()`：教程箭头 / 提示条不留在过场里
+	if _tutorial_advice != null and is_instance_valid(_tutorial_advice):
+		show_tutorial_hint("")
+		point_tutorial_arrow(0, &"")
 	## 原版 `DrawHouseDoorBottom()` / `DrawHouseDoorTop()`：只在 `SCENE_ZOMBIES_WON` 里画
 	if _map != null:
 		_map.set_house_door_open(true)
