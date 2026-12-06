@@ -244,6 +244,11 @@ func run_flow(host: Node) -> void:
 	await init_lawn_mover()
 	if _is_cancelled():
 		return
+	## 「准备…安放…植物」：小推车落位、开战之前（原版 `CutScene` 的 `aTimeReadySetPlant`）
+	if can_play_ready_set_plant():
+		await ready_set_plant()
+		if _is_cancelled():
+			return
 	await start_battle()
 	if _is_cancelled():
 		return
@@ -306,6 +311,17 @@ func init_lawn_mover(instant: bool = false) -> void:
 ## 放开玩家操作（能种 / 收阳光，但还没开战）
 func allow_operation() -> void:
 	await _run_event(BattleEventAllowOperation.new(), "允许操作")
+
+
+## 本关播不播「准备…安放…植物」（原版 `CutScene::StartLevelIntro()` 的 `mReadySetPlantTime > 0`）
+##
+## 原版置 0 的两类：
+##   · 首周目 1-1 / 1-2（`IsFirstTimeAdventureMode() && aLevel <= 2`）：那两关是教程关，
+##     1-1 自己排流程、1-2 在关卡脚本里按「已通关」覆写本方法；
+##   · 不选卡的特殊模式（我是僵尸 / 砸罐子 / 保龄球…）：这里用 `can_choose_cards` 兜住。
+## 默认流程在「小推车入场」与「开战」之间调它（原版 `aTimeReadySetPlant`）。
+func can_play_ready_set_plant() -> bool:
+	return can_choose_cards
 
 
 ## 「准备…安放…植物」红字（重打已通关的关时用）

@@ -17,3 +17,9 @@ func get_first_wave_delay(round_index: int = 1) -> float:
 	if round_index == 1:
 		return 50.0
 	return super.get_first_wave_delay(round_index)
+
+
+## 首周目这一关仍是教程关，`mReadySetPlantTime = 0`（`IsFirstTimeAdventureMode() && aLevel <= 2`）；
+## 已通关再打才播「准备…安放…植物」（Dream `adventure_01_02.gd` 同口径）。
+func can_play_ready_set_plant() -> bool:
+	return is_cleared()

@@ -58,19 +58,19 @@ const SFX_FINAL_WAVE := "res://pak/sounds/finalwave.ogg"
 const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
 ## 教程提示条 / 箭头场景
 const TUTORIAL_ADVICE_SCENE := "res://src/battle/tutorial/tutorial_advice.tscn"
-## 「准备…安放…植物」三张字卡（原版 `StartReadySetPlant.reanim` 的三条 track）
-const READY_TEXTURES: Array[String] = [
-	"res://pak/reanim/StartReady.png",
-	"res://pak/reanim/StartSet.png",
-	"res://pak/reanim/StartPlant.png",
-]
-## 三张字卡相对画面中心的落点（reanim 的 track x/y；Plant 另有 1.3 倍缩放）
-const READY_OFFSETS: Array[Vector2] = [
-	Vector2(-147.2, -63.7), Vector2(-150.3, -63.3), Vector2(-192.9, -91.4),
-]
-const READY_SCALES: Array[float] = [1.0, 1.0, 1.3]
-## 每张字卡停留时长（Dream `UIRemindWord.ready_set_plant()`）
-const READY_CARD_SECONDS := 0.6
+## 「准备…安放…植物」：原版 `REANIM_READYSETPLANT`（`pak/reanim/StartReadySetPlant.reanim`），
+## 由 R2GA 烤成一条整轴动画，三张字卡的出现 / 弹跳 / 缩放全在轨道里
+## （转换口径见 `docs/模块/植物.md` §3，产物与其他一次性特效同放 `assets/reanim/effects/`）
+const READY_SET_SCENE := "res://assets/reanim/effects/ready_set_plant/StartReadySetPlant.tscn"
+## R2GA 产物里的动画名：这条 reanim 没有 `anim_*` 分段，整条时间轴就叫 `ALL_ANIMS`
+const READY_SET_ANIMATION := &"ALL_ANIMS"
+## 原版 `CutScene::Update()`：`AddReanimation(400, 324, RENDER_LAYER_SCREEN_FADE, REANIM_READYSETPLANT)`
+## —— (400, 324) 是 reanim 自己的原点（三张字卡的偏移已烘在轨道里），按棋盘坐标量
+const READY_SET_ORIGIN := Vector2(400.0, 324.0)
+## 整条时间轴时长（`StartReadySetPlant.tscn` 21 帧 @12fps = 1.75 秒；原版该段 1830 tick）
+const READY_SET_SECONDS := 1.75
+## 原版 `SOUND_READYSETPLANT`，与字卡同时起
+const READY_SET_SOUND := "res://pak/sounds/readysetplant.ogg"
 
 @onready var _map_slot: Control = $MapSlot
 @onready var _sun_layer: Control = $SunLayer
@@ -126,8 +126,6 @@ var _almanac_returns_to_pause := false
 var _chooser: SeedChooserScreen = null
 ## 教程提示条 + 箭头（1-1 首次游玩时由流程事件逐句驱动）
 var _tutorial_advice: TutorialAdvice = null
-## 「准备…安放…植物」三张字卡容器
-var _ready_set_layer: Control = null
 ## 展示僵尸阶段摆在街道上的预览群（相机归位时清掉）
 var _zombie_preview: ZombiePreview = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
@@ -961,20 +959,6 @@ func _create_tutorial_ui() -> void:
 	_overlay.add_child(_tutorial_advice)
 
 
-## 建「准备…安放…植物」字卡层（默认三张都藏着，由 `play_ready_set_plant()` 逐张亮）
-func _create_ready_set_layer() -> void:
-	_ready_set_layer = Control.new()
-	_ready_set_layer.name = "ReadySetLayer"
-	_ready_set_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.add_child(_ready_set_layer)
-	for path: String in READY_TEXTURES:
-		var rect := TextureRect.new()
-		rect.texture = AssetRegistry.get_texture(path)
-		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rect.visible = false
-		_ready_set_layer.add_child(rect)
-
-
 ## 提示条显示一句台词（空串 = 收起）
 func show_tutorial_hint(text: String) -> void:
 	if _tutorial_advice != null:
@@ -1054,29 +1038,36 @@ func play_lawn_mower_intro(instant: bool = false) -> void:
 		_manager.play_lawn_mower_intro(instant)
 
 
-## 「准备…安放…植物」：三张字卡依次亮 0.6 秒（原版 reanim 同拍）
+## 「准备…安放…植物」：整条 reanim 播一次（Ready → Set → Plant 由轨道自己排，共 1.75 秒）
+##
+## 原版把整个 `REANIM_READYSETPLANT` 加在 `RENDER_LAYER_SCREEN_FADE`（画在棋盘 / 卡槽 / 手持物之上），
+## 所以这里挂 `Overlay` 而不是地图层；播完节点自毁，流程继续去开战。
+## 资源缺了（场景 / 动画名对不上）只等同样时长，不让一次演出卡住流程。
 func play_ready_set_plant() -> void:
-	if _ready_set_layer == null:
+	if _leaving:
 		return
-	var stream := AssetRegistry.get_audio("res://pak/sounds/readysetplant.ogg")
-	if stream != null:
-		SoundManager.play_sfx_with_pool(stream)
+	var animator := ReanimAnimator.new()
+	animator.name = "ReadySetPlant"
+	if not animator.setup_scene(READY_SET_SCENE, "ReadySetPlant"):
+		animator.free()
+		await get_tree().create_timer(READY_SET_SECONDS, false).timeout
+		return
 	var origin := Vector2.ZERO
 	if _manager != null and _manager.get_map() != null:
 		origin = _manager.get_map().get_battle_origin()
-	for i in range(READY_TEXTURES.size()):
-		var rect := _ready_set_layer.get_child(i) as TextureRect
-		if rect == null or rect.texture == null:
-			continue
-		rect.position = origin + Vector2(400.0, 300.0) + READY_OFFSETS[i]
-		rect.pivot_offset = rect.texture.get_size() * 0.5
-		rect.scale = Vector2(READY_SCALES[i], READY_SCALES[i])
-		rect.visible = true
-		await get_tree().create_timer(READY_CARD_SECONDS).timeout
-		if _leaving or not is_instance_valid(_ready_set_layer):
-			return
-		rect.visible = false
-	await get_tree().create_timer(0.4).timeout
+	animator.position = origin + READY_SET_ORIGIN
+	_overlay.add_child(animator)
+	if not animator.play(READY_SET_ANIMATION, false):
+		animator.queue_free()
+		await get_tree().create_timer(READY_SET_SECONDS, false).timeout
+		return
+	var stream := AssetRegistry.get_audio(READY_SET_SOUND)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
+	## `process_always = false`：暂停菜单打开时这段演出跟着一起冻住
+	await get_tree().create_timer(READY_SET_SECONDS, false).timeout
+	if is_instance_valid(animator):
+		animator.queue_free()
 
 
 ## 相机归位：先 2 秒移回归位点（棋盘居中），镜头停稳后再收掉预览僵尸；已在归位点就直接返回
