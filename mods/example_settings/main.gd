@@ -43,8 +43,6 @@ func _reset_values() -> void:
 
 ## 面板调用它拼设置项（此时 `SettingsPanel` 已就绪，模组在标题画面的安装阶段装）
 func _build_settings(page: SettingsPage) -> void:
-	page.add_hint("示例：每类设置项各一个。改动只存进模组私有 data 并记日志，"
-		+ "不影响游戏，也不落盘；复制本模组后把回调里的赋值换成真逻辑即可。")
 	page.add_toggle("开关（bool）", bool(data.get("enabled", DEFAULT_ENABLED)), _on_toggle_changed)
 	page.add_slider("滑条（float）", SPEED_MIN, SPEED_MAX, SPEED_STEP,
 		float(data.get("speed", DEFAULT_SPEED)), _on_slider_changed)

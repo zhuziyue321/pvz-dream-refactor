@@ -45,18 +45,12 @@ func on_unload() -> void:
 
 ## 面板调用它拼设置项（此时 `SettingsPanel` / `UserManager` 都已就绪）
 func _build_page(page: SettingsPage) -> void:
-	page.add_hint("创造模式（调试用）：所有解锁判断直接放行 —— 三个模式、图鉴 / 商店 / 花园入口、"
-		+ "选关界面的奖杯锁、成就墙。只改判断不改存档，关掉即回到真实进度。")
-	page.add_hint("改动写进当前用户的存档；主菜单立刻重刷，选关 / 成就界面重进一次才更新。")
 	var row := page.add_row("创造模式")
 	_creator_check = UiStyle.make_check_box("")
 	_creator_check.button_pressed = _is_creator_mode()
 	_creator_check.toggled.connect(_on_creator_mode_toggled)
 	row.add_control(_creator_check)
 
-	page.add_hint("直接过关（调试用）：战斗里点 = 本关直接判胜（战利品 / 淡出 / 颁奖照常）；"
-		+ "不在战斗里点 = 把当前该打的那关记成已通关（0 金币）、进度推到下一关。"
-		+ "周目 / 解锁 / 通关记录都按正常通关写。")
 	var pass_row := page.add_row("直接过关")
 	_pass_button = UiStyle.make_button("过关")
 	_pass_button.tooltip_text = "调试：把眼前这一关直接过掉"

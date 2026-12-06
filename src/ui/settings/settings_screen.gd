@@ -154,20 +154,21 @@ func _build_display_page(page: SettingsPage) -> void:
 		Callable(GameplaySettings, "set_auto_collect_sun")))
 	collect.add_content(_setting_toggle("自动收集钱币", GameplaySettings.is_auto_collect_coin(),
 		Callable(GameplaySettings, "set_auto_collect_coin")))
-	page.add_hint("滑动收集：鼠标划过阳光 / 钱币 / 战利品即可拾取，不用按键。"
-		+ "自动收集在落地后 0.3 秒左右飞走，与原版手感不同，默认关闭。")
 
 	var operation := page.add_section("操作")
 	operation.add_content(_setting_toggle("操作提示", GameplaySettings.is_operation_hint(),
 		Callable(GameplaySettings, "set_operation_hint")))
-	page.add_hint("操作提示：手持植物卡或铲子时，在场上所有能操作的格子四角画出绿色 L 形框，"
-		+ "以约 1.4 秒一轮放大缩小；格子能不能操作与点击时同一套校验。")
+	## 快捷键开关：关掉后对应按键不响应；键位本身仍在「快捷键」页改
+	operation.add_content(_setting_toggle("允许使用卡槽快捷键", GameplaySettings.is_hotkey_card_slots(),
+		Callable(GameplaySettings, "set_hotkey_card_slots")))
+	operation.add_content(_setting_toggle("允许使用铲子快捷键", GameplaySettings.is_hotkey_shovel(),
+		Callable(GameplaySettings, "set_hotkey_shovel")))
+	operation.add_content(_setting_toggle("一键收集掉落物", GameplaySettings.is_hotkey_collect(),
+		Callable(GameplaySettings, "set_hotkey_collect")))
 
 	var battle_show := page.add_section("战斗显示")
 	battle_show.add_content(_setting_toggle("显示僵尸受伤", GameplaySettings.is_show_damage(),
 		Callable(GameplaySettings, "set_show_damage")))
-	page.add_hint("显示僵尸受伤：僵尸每次受伤都会在身上弹出红色伤害数字，"
-		+ "数字向四周散开后逐渐淡出；数值包含护盾 / 头盔吃掉的量，默认关闭。")
 
 	var debug_show := page.add_section("调试显示")
 	debug_show.add_content(_setting_toggle("显示植物血量", GameplaySettings.is_show_plant_health(),
@@ -178,10 +179,6 @@ func _build_display_page(page: SettingsPage) -> void:
 		Callable(GameplaySettings, "set_show_plant_box")))
 	debug_show.add_content(_setting_toggle("显示僵尸碰撞箱", GameplaySettings.is_show_zombie_box(),
 		Callable(GameplaySettings, "set_show_zombie_box")))
-	page.add_hint("碰撞箱：白色 1 像素方框，与吃植物 / 子弹命中 / 撑杆跳判定用的是同一份矩形。\n"
-		+ "血量：两段橙色半透明胶囊叠在框正中同一位置（长度约框宽七成）—— 整条的是血量上限，"
-		+ "压在上面、左起按比例的是当前血量；当前血量数字压在胶囊上，字号偏大加粗。"
-		+ "四项都只画不看，不影响战斗，改动立即生效。")
 
 
 ## 一行「名称 + 勾选框」，勾选结果交给 [param setter]（`GameplaySettings` 的 setter）
@@ -206,7 +203,6 @@ func _build_mods_page(page: SettingsPage) -> void:
 
 
 func _build_key_page(page: SettingsPage) -> void:
-	page.add_hint("点右侧按钮后按下新按键即可改绑，Esc 取消。改动立即生效并写入 %s。" % KeyBindings.SAVE_PATH)
 	var section := page.add_section("快捷键")
 	var actions := KeyBindings.get_actions()
 	if actions.is_empty():
