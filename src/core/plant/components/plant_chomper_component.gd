@@ -28,6 +28,11 @@ const BITE_DAMAGE_FLAGS := DamageRangeFlags.GROUND | DamageRangeFlags.DOG
 const BITE_ANIM_FPS := 24.0
 const CHEW_ANIM_FPS := 15.0
 const SWALLOW_ANIM_FPS := 12.0
+## 原版 `PlayBodyReanim()` 的 `theBlendTime`：咬合 / 吞咽 / 回待机都是 20 tick，咀嚼是 0。
+##
+## 待机是 36 px 量级的整颗头呼吸摆动，硬切到 `bite` 第 0 帧会在一帧里把脑袋拽回起始姿势
+## （实测 14~36 px，正值「遇到僵尸」那一拍，看着就是动画断了一下）。
+const TRANSITION_BLEND_SECONDS := 0.2
 ## R2GA 转出的 `.tres` 是 reanim 的 12 fps
 const REANIM_FPS := 12.0
 ## 原版 `FOLEY_BIGCHOMP`：咬下那一下（咬中 / 咬空都响）
@@ -85,7 +90,7 @@ func _start_bite() -> void:
 	_state = State.BITING
 	_countdown = ticks_to_seconds(float(BITE_TICKS))
 	_bite_hit = false
-	play_action(&"bite", BITE_ANIM_FPS)
+	play_action(&"bite", BITE_ANIM_FPS, false, TRANSITION_BLEND_SECONDS)
 
 
 ## 咬下那一帧：重新找目标 → 吞 / 只咬 40 / 咬空；咬合动画播完再决定下一步
@@ -119,13 +124,13 @@ func _start_digest() -> void:
 func _start_swallow() -> void:
 	_state = State.SWALLOWING
 	_countdown = _action_seconds(&"swallow")
-	play_action(&"swallow", SWALLOW_ANIM_FPS)
+	play_action(&"swallow", SWALLOW_ANIM_FPS, false, TRANSITION_BLEND_SECONDS)
 
 
-## 咬空 / 吞完：回待机
+## 咬空 / 吞完：回待机（原版 `PlayIdleAnim()`，同样带 20 tick 混合）
 func _finish_ready() -> void:
 	_state = State.READY
-	plant.play_idle()
+	plant.play_idle(TRANSITION_BLEND_SECONDS)
 #endregion
 
 
@@ -162,7 +167,10 @@ func _is_hard_target(zombie: Zombie) -> bool:
 
 #region 演出
 ## 播一段动作动画：速度按「原版 fps × 源帧长」，30 fps 的源也不会播快
-func play_action(role: StringName, fps: float, loop: bool = false) -> bool:
+##
+## [param blend_seconds] 换动作的姿势混合（原版 `PlayBodyReanim()` 的 `theBlendTime`）
+func play_action(role: StringName, fps: float, loop: bool = false,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null or plant.animator == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
@@ -170,7 +178,7 @@ func play_action(role: StringName, fps: float, loop: bool = false) -> bool:
 		return false
 	## 起手动作前收掉眨眼（原版 `EndBlink()`），否则眨眼会被待机兜底拉回去
 	plant.end_blink()
-	return plant.play_animation(anim_name, loop, fps * _animation_step(anim_name))
+	return plant.play_animation(anim_name, loop, fps * _animation_step(anim_name), blend_seconds)
 
 
 ## 这段动作播完要多久（取不到就按 0 处理，免得卡在中间态）
@@ -212,3 +220,5 @@ func _animation_step(anim_name: StringName) -> float:
 func _play_big_chomp() -> void:
 	SoundManager.play_foley(AssetRegistry.get_audio(BIG_CHOMP_SOUND))
 #endregion
+
+

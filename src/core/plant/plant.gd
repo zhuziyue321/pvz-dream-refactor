@@ -81,6 +81,8 @@ var _eaten_freeze_left := 0.0
 var _blink_countdown := 0.0
 ## 正在播的眨眼动画名（空 = 没在眨）
 var _blink_anim: StringName = &""
+## 眨眼期间按住了「眨眼 + 待机」的可见并集（见 `_play_blink_animation()`）
+var _blink_union_held := false
 
 
 ## 装配：`PlantDef` → 身份 / 血量（`PlantDef.health`，原版 `mPlantHealth`）+ 动画 + 行为组件
@@ -191,15 +193,35 @@ func _setup_animation_states() -> void:
 			[PlantDef.ROLE_SHOOT, PlantDef.ROLE_IDLE])
 	anim_state.register(PlantDef.ROLE_SLEEP, PlantDef.ROLE_SLEEP, true)
 	anim_state.register(PlantDef.ROLE_BLINK, PlantDef.ROLE_BLINK, false, 1.0,
-			PlantDef.ROLE_IDLE)
+			PlantDef.ROLE_IDLE, false,
+			[PlantDef.ROLE_BLINK, PlantDef.ROLE_IDLE])
+
+
+## 直连播动画（组件播 `grow` / `bite` / `explode` …）：先撤掉眨眼按住的那套可见并集
+##
+## 眨眼期间按的是「眨眼 + 待机」的并集（见 `_play_blink_animation()`）；别的动作这时起手，
+## 若不撤掉，新动作只会按那两条的并集显示 —— 整株缺件。
+func play_animation(anim_name: StringName, loop: bool = true, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
+	_clear_blink_union()
+	return super(anim_name, loop, speed, blend_seconds)
 
 
 ## 待机（`idle` 循环；别名表优先 `full_idle`，豌豆系才有头）
-func play_idle() -> bool:
+##
+## [param blend_seconds] 见 `Entity.play_animation()`：原版 `PlayIdleAnim()` 用
+## `PlayBodyReanim(..., 20, rate)`，回到待机也带 0.2 秒混合（大嘴花吞完尤其明显）。
+func play_idle(blend_seconds: float = 0.0) -> bool:
+	var ok := false
 	if idle_role == PlantDef.ROLE_IDLE:
-		return play_state(idle_role)
-	## 大小形态切换（阳光菇 `bigidle`）：状态机只登记了 `idle`，这里直接播
-	return play_animation(definition.get_animation_name(idle_role), true, 1.0)
+		ok = play_state(idle_role, false, false,
+				AnimationStateMachine.NO_SPEED, blend_seconds)
+	else:
+		## 大小形态切换（阳光菇 `bigidle`）：状态机只登记了 `idle`，这里直接播
+		ok = play_animation(definition.get_animation_name(idle_role), true, 1.0, blend_seconds)
+	## 待机自己会写全部件的 `visible`，按住的那套并集这时候才撤
+	_clear_blink_union()
+	return ok
 
 
 ## 射击 / 产阳光等一次性动作：播完回待机
@@ -220,16 +242,19 @@ func play_shoot(speed: float = 1.0) -> bool:
 ## 所以起手动作前必须显式清掉；分层实例由 `PlantAnimator._play_shoot_layers()` 收眨眼层。
 func end_blink() -> void:
 	_blink_anim = &""
+	_clear_blink_union()
 
 
 ## 睡眠（白天蘑菇）：循环
 func play_sleep() -> bool:
-	return play_state(PlantDef.ROLE_SLEEP)
+	var ok := play_state(PlantDef.ROLE_SLEEP)
+	_clear_blink_union()
+	return ok
 
 
 ## 眨眼（一次性，播完回待机）
 func play_blink() -> bool:
-	return play_state(PlantDef.ROLE_BLINK, false, true)
+	return _start_blink_animation(_pick_blink_animation())
 
 
 ## 挂在茎轨上的点（豌豆口）按**当前姿势**换算；原版 `GetPeaHeadOffset()` 取的是 `mTransX/mTransY`
@@ -317,11 +342,48 @@ func _advance_blink(delta: float) -> void:
 	if _blink_countdown > 0.0:
 		return
 	_blink_countdown = _roll_blink_delay()
-	var anim_name := _pick_blink_animation()
+	_start_blink_animation(_pick_blink_animation())
+
+
+## 开始一次眨眼：记下动画名，按「眨眼 + 待机」的可见并集播；播不起来就不算在眨
+func _start_blink_animation(anim_name: StringName) -> bool:
 	if anim_name == &"":
-		return
+		return false
 	_blink_anim = anim_name
-	play_animation(anim_name, false, BLINK_FPS * _blink_step(anim_name))
+	if _play_blink_animation(anim_name, BLINK_FPS * _blink_step(anim_name)):
+		return true
+	_blink_anim = &""
+	return false
+
+
+## 播眨眼动画，并把「眨眼 + 待机」的可见并集按住
+##
+## R2GA 的每条动作都把**全部部件**的 `visible` 写死：`blink` 只开闭眼那一两帧，
+## 叶子 / 茎 / 脸全是 false（向日葵 `SunFlower_blink`、坚果 `Wallnut_blink_*` 都是）。
+## 单播等于把整株藏掉 —— 4~8 秒随机眨一次，看着就是「整株凭空消失一下」。
+## 兜法与射击、土豆雷待发眨眼同一套：可见并集把待机的部件一起亮着
+## （见 `ReanimAnimator.set_visible_union()`）。
+func _play_blink_animation(anim_name: StringName, speed: float) -> bool:
+	if not play_animation(anim_name, false, speed):
+		return false
+	if animator == null or definition == null:
+		return true
+	var names: Array[StringName] = [anim_name]
+	var idle_name := definition.get_animation_name(idle_role)
+	if idle_name != &"":
+		names.append(idle_name)
+	animator.set_visible_union(names)
+	_blink_union_held = true
+	return true
+
+
+## 撤掉眨眼的可见并集（没按住时什么都不做）
+func _clear_blink_union() -> void:
+	if not _blink_union_held:
+		return
+	_blink_union_held = false
+	if animator != null:
+		animator.clear_visible_union()
 
 
 ## 眨眼播完：回待机
@@ -447,6 +509,7 @@ func set_asleep(value: bool) -> void:
 		return
 	_asleep = value
 	_blink_anim = &""
+	_clear_blink_union()
 	if animator != null:
 		animator.set_frozen(false)
 	if _asleep:

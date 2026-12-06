@@ -220,13 +220,16 @@ func is_zombie_side() -> bool:
 ##
 ## 这是**绕过状态机**的直通口（大嘴花这类自带行为状态机的地方）：播完记得切回状态，
 ## 状态机会因为「播的不是它记的那一段」而正常重播。
-func play_animation(anim_name: StringName, loop: bool = true, speed: float = 1.0) -> bool:
+## [param blend_seconds] > 0 时把切换前那一帧的姿势混到新动画上（原版
+## `PlayBodyReanim()` 的 `theBlendTime`；硬切会让整株在一帧内挪十几像素）。
+func play_animation(anim_name: StringName, loop: bool = true, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if animator == null:
 		Log.warn("%s：还没有动画宿主，播放 %s 被忽略" % [_log_tag(), String(anim_name)])
 		return false
 	if anim_state != null:
 		anim_state.mark_external()
-	return animator.play(anim_name, loop, speed)
+	return animator.play(anim_name, loop, speed, 0.0, blend_seconds)
 
 
 ## 按角色直接播放（不走状态机；状态机内部也是这个口径）
