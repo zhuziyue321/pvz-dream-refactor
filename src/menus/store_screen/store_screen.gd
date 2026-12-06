@@ -45,19 +45,77 @@ const ITEM_PACKET_UPGRADE := &"packet_upgrade"
 const ITEM_POOL_CLEANER := &"pool_cleaner"
 const ITEM_RAKE := &"rake"
 const ITEM_PLANT_GATLING := &"plant_gatling_pea"
+## 其余八张紫卡（原版 `STORE_ITEM_PLANT_*`）
+const ITEM_PLANT_TWIN_SUNFLOWER := &"plant_twin_sunflower"
+const ITEM_PLANT_GLOOM_SHROOM := &"plant_gloom_shroom"
+const ITEM_PLANT_CATTAIL := &"plant_cattail"
+const ITEM_PLANT_WINTER_MELON := &"plant_winter_melon"
+const ITEM_PLANT_GOLD_MAGNET := &"plant_gold_magnet"
+const ITEM_PLANT_SPIKE_ROCK := &"plant_spike_rock"
+const ITEM_PLANT_COB_CANNON := &"plant_cob_cannon"
+const ITEM_PLANT_IMITATER := &"plant_imitater"
+
+## 花园两页（原版 Store 的第 3 / 4 页）；`garden` 标记的货只在花园解锁后上架
+const ITEM_GARDEN_GOLD_CAN := &"garden_gold_can"
+const ITEM_GARDEN_FERTILIZER := &"garden_fertilizer"
+const ITEM_GARDEN_BUG_SPRAY := &"garden_bug_spray"
+const ITEM_GARDEN_PHONOGRAPH := &"garden_phonograph"
+const ITEM_GARDEN_GLOVE := &"garden_glove"
+const ITEM_GARDEN_MUSHROOM := &"garden_mushroom"
+const ITEM_GARDEN_AQUARIUM := &"garden_aquarium"
+const ITEM_GARDEN_SNAIL := &"garden_snail"
+const ITEM_GARDEN_TREE := &"garden_tree"
+const ITEM_GARDEN_TREE_FOOD := &"garden_tree_food"
+const ITEM_GARDEN_MARIGOLD := &"garden_marigold"
+
+## 花园商品的图标 / 尺寸 / 落点（原版也是把道具贴图直接画在货架上）
+const GARDEN_ICONS: Dictionary = {
+	ITEM_GARDEN_GOLD_CAN: ["res://pak/images/WateringCanGold.png", Vector2(65, 65), Vector2(-7, 7)],
+	ITEM_GARDEN_FERTILIZER: ["res://pak/images/Fertilizer.png", Vector2(65, 65), Vector2(-7, 7)],
+	ITEM_GARDEN_BUG_SPRAY: ["res://pak/images/bug_spray.png", Vector2(60, 60), Vector2(-4, 9)],
+	ITEM_GARDEN_PHONOGRAPH: ["res://pak/images/Phonograph.png", Vector2(60, 60), Vector2(-2, 9)],
+	ITEM_GARDEN_GLOVE: ["res://pak/images/Zen_GardenGlove.png", Vector2(65, 65), Vector2(-7, 7)],
+	ITEM_GARDEN_MUSHROOM: ["res://pak/images/Store_MushroomGardenIcon.png", Vector2(64, 64), Vector2(-2, 6)],
+	ITEM_GARDEN_AQUARIUM: ["res://pak/images/Store_AquariumGardenIcon.png", Vector2(64, 64), Vector2(-2, 6)],
+	ITEM_GARDEN_SNAIL: ["res://pak/reanim/Stinky_turn3.png", Vector2(58, 58), Vector2(0, 8)],
+	ITEM_GARDEN_TREE: ["res://pak/images/Store_TreeOfWisdomIcon.png", Vector2(62, 62), Vector2(-1, 5)],
+	ITEM_GARDEN_TREE_FOOD: ["res://pak/images/TreeFood.png", Vector2(62, 62), Vector2(-1, 7)],
+	ITEM_GARDEN_MARIGOLD: ["res://pak/reanim/Marigold_head.png", Vector2(50, 50), Vector2(2, 12)],
+}
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
 ## 没进来的（原因详见 `docs/模块/商店.md`）：
-##   · 9 张植物升级卡：只有机枪射手做完（四连发），其余 8 张行为没移植；
+##   · 9 张植物升级卡全部上架（机枪射手 / 双胞向日葵 / 多嘴小蘑菇 / 猫尾草 / 钢地刺 /
+##     吸金菇 / 冰西瓜 / 玉米加农炮 / 模仿者），货位照原版 `gStoreItemSpots`：
+##     第 1 页 4~7 格 + 第 2 页 0~4 格；
 ##   · 屋顶清洁车：屋顶关没做，`RoofCleaner` 的场景也没烘焙；
 ##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
-##   · 坚果包扎术：坚果没有原版三段裂纹，包扎没有作用对象。
+##   · 坚果包扎术（原版 `STORE_ITEM_FIRSTAID`）：坚果没有原版三段裂纹，包扎没有作用对象。
 const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PACKET_UPGRADE, "page": 0, "slot": 0},
 	{"id": ITEM_POOL_CLEANER, "page": 0, "slot": 1},
 	{"id": ITEM_RAKE, "page": 0, "slot": 2},
-	{"id": ITEM_PLANT_GATLING, "page": 1, "slot": 0},
+	{"id": ITEM_PLANT_GATLING, "page": 0, "slot": 4},
+	{"id": ITEM_PLANT_TWIN_SUNFLOWER, "page": 0, "slot": 5},
+	{"id": ITEM_PLANT_GLOOM_SHROOM, "page": 0, "slot": 6},
+	{"id": ITEM_PLANT_CATTAIL, "page": 0, "slot": 7},
+	{"id": ITEM_PLANT_SPIKE_ROCK, "page": 1, "slot": 0},
+	{"id": ITEM_PLANT_GOLD_MAGNET, "page": 1, "slot": 1},
+	{"id": ITEM_PLANT_WINTER_MELON, "page": 1, "slot": 2},
+	{"id": ITEM_PLANT_COB_CANNON, "page": 1, "slot": 3},
+	{"id": ITEM_PLANT_IMITATER, "page": 1, "slot": 4},
+	{"id": ITEM_GARDEN_GOLD_CAN, "page": 2, "slot": 0, "garden": true},
+	{"id": ITEM_GARDEN_FERTILIZER, "page": 2, "slot": 1, "garden": true},
+	{"id": ITEM_GARDEN_BUG_SPRAY, "page": 2, "slot": 2, "garden": true},
+	{"id": ITEM_GARDEN_PHONOGRAPH, "page": 2, "slot": 3, "garden": true},
+	{"id": ITEM_GARDEN_GLOVE, "page": 2, "slot": 4, "garden": true},
+	{"id": ITEM_GARDEN_MUSHROOM, "page": 3, "slot": 0, "garden": true},
+	{"id": ITEM_GARDEN_AQUARIUM, "page": 3, "slot": 1, "garden": true},
+	{"id": ITEM_GARDEN_SNAIL, "page": 3, "slot": 2, "garden": true},
+	{"id": ITEM_GARDEN_TREE, "page": 3, "slot": 3, "garden": true},
+	{"id": ITEM_GARDEN_TREE_FOOD, "page": 3, "slot": 4, "garden": true},
+	{"id": ITEM_GARDEN_MARIGOLD, "page": 3, "slot": 5, "garden": true},
 ]
 
 ## 商品图标底图的透明度：原版 `SetColor(255,255,255,32)`（32/255）
@@ -124,9 +182,12 @@ func _ready() -> void:
 ## 按上架表分页：没有商品的页直接不收（原版也是「这一页不显示就不参与翻页」）
 func _build_pages() -> Array[Array]:
 	var pages: Array[Array] = []
+	var profile := UserManager.get_current_profile()
 	for page_index in PAGE_COUNT:
 		var items: Array = []
 		for item: Dictionary in STORE_CATALOG:
+			if bool(item.get("garden", false)) and (profile == null or not profile.is_garden_unlocked()):
+				continue
 			if int(item.get("page", -1)) == page_index:
 				items.append(item)
 		if not items.is_empty():
@@ -194,7 +255,7 @@ func _clear_slots() -> void:
 func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> Control:
 	var item_id: StringName = item.get("id", &"")
 	var root := Control.new()
-	root.name = "Item_%s" % String(item.get("id", "unknown"))
+	root.name = "Item_%s" % str(item.get("id", "unknown"))
 	root.size = SLOT_SIZE
 	root.position = _slot_position(index)
 	root.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -219,7 +280,7 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 		icon.position = Vector2(-5.0, 10.0)
 		icon.size = Vector2(60.0, 61.0)
 		icon.modulate = Color.WHITE
-	elif item_id == ITEM_PLANT_GATLING:
+	elif not _item_plant_id(item_id).is_empty():
 		## 原版 `DrawItemIcon()` 走 `DrawSeedPacket()`：整张紫卡原样画在格子上（50x70）
 		icon.visible = false
 		var card := CardRegistry.find(ModLoader.registries, _item_plant_id(item_id))
@@ -232,6 +293,14 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 			root.ready.connect(func() -> void:
 				packet.setup(-1, card)
 				packet.set_chooser_mode())
+	elif GARDEN_ICONS.has(item_id):
+		## 花园道具：实色贴图，直接按原版图标大小画
+		var info: Array = GARDEN_ICONS[item_id]
+		icon.texture = AssetRegistry.get_texture(info[0])
+		icon.position = info[2]
+		icon.size = info[1]
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.modulate = Color.WHITE
 	else:
 		## 卡片槽：半透明种子包底图 + 「买完能到几格」
 		icon.texture = AssetRegistry.get_texture("res://pak/images/Store_PacketUpgrade.png")
@@ -312,13 +381,32 @@ func _slot_position(index: int) -> Vector2:
 
 ## 商品 → 植物 id（紫卡）；非植物商品返回空
 func _item_plant_id(item_id: StringName) -> StringName:
-	if item_id == ITEM_PLANT_GATLING:
-		return &"pvz:gatling_pea"
+	match item_id:
+		ITEM_PLANT_GATLING:
+			return &"pvz:gatling_pea"
+		ITEM_PLANT_TWIN_SUNFLOWER:
+			return &"pvz:twin_sunflower"
+		ITEM_PLANT_GLOOM_SHROOM:
+			return &"pvz:gloom_shroom"
+		ITEM_PLANT_CATTAIL:
+			return &"pvz:cattail"
+		ITEM_PLANT_WINTER_MELON:
+			return &"pvz:winter_melon"
+		ITEM_PLANT_GOLD_MAGNET:
+			return &"pvz:gold_magnet"
+		ITEM_PLANT_SPIKE_ROCK:
+			return &"pvz:spike_rock"
+		ITEM_PLANT_COB_CANNON:
+			return &"pvz:cob_cannon"
+		ITEM_PLANT_IMITATER:
+			return &"pvz:imitater"
 	return &""
 
 
 ## 该商品当前价（内部币值，显示时 ×10）；卡片槽买满也停在最后一档（原版 `GetItemCost` 口径）
 func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
+	if GARDEN_ICONS.has(item_id):
+		return _garden_item_price(item_id)
 	if item_id == ITEM_POOL_CLEANER:
 		return PlayerProfile.POOL_CLEANER_PRICE
 	if item_id == ITEM_RAKE:
@@ -335,6 +423,8 @@ func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
 
 
 func _is_sold_out(profile: PlayerProfile, item_id: StringName) -> bool:
+	if GARDEN_ICONS.has(item_id):
+		return _garden_item_sold_out(item_id)
 	if item_id == ITEM_POOL_CLEANER:
 		return profile.owns_pool_cleaner()
 	if item_id == ITEM_RAKE:
@@ -368,8 +458,10 @@ func _on_item_pressed(item: Dictionary) -> void:
 		on_yes = _buy_pool_cleaner.bind(price)
 	elif item_id == ITEM_RAKE:
 		on_yes = _buy_rake.bind(price)
-	elif item_id == ITEM_PLANT_GATLING:
-		on_yes = _buy_plant_gatling.bind(price)
+	elif not _item_plant_id(item_id).is_empty():
+		on_yes = _buy_plant_upgrade.bind(item_id, price)
+	elif GARDEN_ICONS.has(item_id):
+		on_yes = _buy_garden_item.bind(item_id, price)
 	else:
 		Log.warn("商店：%s 还没有购买逻辑" % String(item_id))
 		return
@@ -436,10 +528,35 @@ func _buy_rake(price: int) -> void:
 		"现在每关开始时会多一把钉耙，帮你耙掉靠近房子的僵尸。一共 3 把，用完再来买。")
 
 
-## 扣钱 + 记下机枪射手 + 落盘；之后选卡界面才会出现这张紫卡
-func _buy_plant_gatling(price: int) -> void:
+## 买紫卡的结果框文案（原版 `LawnMessageBox` 的 2000~2008 号消息）
+const PLANT_UPGRADE_MESSAGES: Dictionary = {
+	&"pvz:gatling_pea": ["机枪射手！",
+		"机枪射手已经加入你的卡组。选卡时把它带上，它一轮能连发 4 颗豌豆。"],
+	&"pvz:twin_sunflower": ["双胞向日葵！",
+		"双胞向日葵已经加入你的卡组。它每一轮会冒出两颗阳光。"],
+	&"pvz:gloom_shroom": ["多嘴小蘑菇！",
+		"多嘴小蘑菇已经加入你的卡组。它朝四面八方喷浓烟，上下三行一起照顾。"],
+	&"pvz:cattail": ["猫尾草！",
+		"猫尾草已经加入你的卡组。种在水上，它发射的尖刺会追着僵尸跑，气球也打得下来。"],
+	&"pvz:winter_melon": ["冰西瓜！",
+		"冰西瓜已经加入你的卡组。砸中一群僵尸，还会把它们冻得走不动。"],
+	&"pvz:gold_magnet": ["吸金菇！",
+		"吸金菇已经加入你的卡组。它会自己把场上的钱吸进钱袋，不用再一个个点。"],
+	&"pvz:spike_rock": ["钢地刺！",
+		"钢地刺已经加入你的卡组。它比地刺扎得更狠、扛得更久，还能扎破冰车的轮胎。"],
+	&"pvz:cob_cannon": ["玉米加农炮！",
+		"玉米加农炮已经加入你的卡组。先点炮身、再点落点，一炮就能清掉一大片僵尸。"],
+	&"pvz:imitater": ["模仿者！",
+		"模仿者已经加入你的卡组。带上它，你可以把任意一张卡再复制一张。"],
+}
+
+
+## 扣钱 + 记下紫卡 + 落盘；之后选卡界面才会出现这张卡
+func _buy_plant_upgrade(item_id: StringName, price: int) -> void:
 	var profile := UserManager.get_current_profile()
-	var plant_id := _item_plant_id(ITEM_PLANT_GATLING)
+	var plant_id := _item_plant_id(item_id)
+	if plant_id == &"":
+		return
 	if profile == null or price <= 0 or profile.owns_upgrade_plant(plant_id):
 		return
 	if profile.coins < price:
@@ -449,11 +566,170 @@ func _buy_plant_gatling(price: int) -> void:
 	profile.add_coins(-price)
 	UserManager.save_users()
 	_refresh_page()
-	Log.info("商店：买下机枪射手（-%s，余额 %s）" % [
-		BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	Log.info("商店：买下 %s（-%s，余额 %s）" % [
+		String(plant_id), BattleHud.format_money(price),
+		BattleHud.format_money(profile.coins),
 	])
-	_show_message("机枪射手！",
-		"机枪射手已经加入你的卡组。选卡时把它带上，它一轮能连发 4 颗豌豆。")
+	var message: Array = PLANT_UPGRADE_MESSAGES.get(plant_id, ["卡片已加入卡组！", ""])
+	_show_message(String(message[0]), String(message[1]))
+
+
+#region 花园商品
+func _garden_save() -> GardenSave:
+	var dir := UserManager.get_current_user_dir()
+	if dir.is_empty():
+		return null
+	return GardenSave.load_from_dir(dir)
+
+
+func _garden_item_price(item_id: StringName) -> int:
+	match item_id:
+		ITEM_GARDEN_GOLD_CAN:
+			return GardenDefs.PRICE_GOLD_CAN
+		ITEM_GARDEN_FERTILIZER:
+			return GardenDefs.PRICE_FERTILIZER
+		ITEM_GARDEN_BUG_SPRAY:
+			return GardenDefs.PRICE_BUG_SPRAY
+		ITEM_GARDEN_PHONOGRAPH:
+			return GardenDefs.PRICE_PHONOGRAPH
+		ITEM_GARDEN_GLOVE:
+			return GardenDefs.PRICE_GLOVE
+		ITEM_GARDEN_MUSHROOM:
+			return GardenDefs.PRICE_MUSHROOM
+		ITEM_GARDEN_AQUARIUM:
+			return GardenDefs.PRICE_AQUARIUM
+		ITEM_GARDEN_SNAIL:
+			return GardenDefs.PRICE_SNAIL
+		ITEM_GARDEN_TREE:
+			return GardenDefs.PRICE_TREE
+		ITEM_GARDEN_TREE_FOOD:
+			return GardenDefs.PRICE_TREE_FOOD
+		ITEM_GARDEN_MARIGOLD:
+			return GardenDefs.PRICE_MARIGOLD
+	return 0
+
+
+func _garden_marigold_slots_used(save: GardenSave) -> int:
+	var used := 0
+	for slot in GardenDefs.MARIGOLD_DAILY_LIMIT:
+		if save.marigold_bought_today(slot):
+			used += 1
+	return used
+
+
+func _garden_item_sold_out(item_id: StringName) -> bool:
+	var save := _garden_save()
+	if save == null:
+		return true
+	match item_id:
+		ITEM_GARDEN_GOLD_CAN:
+			return save.is_tool_bought(GardenDefs.Tool.GOLD_WATERING_CAN)
+		ITEM_GARDEN_FERTILIZER:
+			return save.get_tool_num(GardenDefs.Tool.FERTILIZER) >= GardenDefs.TOOL_MAX_OWN
+		ITEM_GARDEN_BUG_SPRAY:
+			return save.get_tool_num(GardenDefs.Tool.BUG_SPRAY) >= GardenDefs.TOOL_MAX_OWN
+		ITEM_GARDEN_PHONOGRAPH:
+			return save.is_tool_bought(GardenDefs.Tool.PHONOGRAPH)
+		ITEM_GARDEN_GLOVE:
+			return save.is_tool_bought(GardenDefs.Tool.GLOVE)
+		ITEM_GARDEN_MUSHROOM:
+			return save.owned_areas.has(GardenDefs.Area.MUSHROOM)
+		ITEM_GARDEN_AQUARIUM:
+			return save.owned_areas.has(GardenDefs.Area.AQUARIUM)
+		ITEM_GARDEN_SNAIL:
+			return save.is_tool_bought(GardenDefs.Tool.SNAIL)
+		ITEM_GARDEN_TREE:
+			return save.tree_bought
+		ITEM_GARDEN_TREE_FOOD:
+			return not save.tree_bought or save.get_tool_num(GardenDefs.Tool.TREE_FOOD) >= GardenDefs.TREE_FOOD_MAX_OWN
+		ITEM_GARDEN_MARIGOLD:
+			return not save.has_empty_greenhouse() 				or _garden_marigold_slots_used(save) >= GardenDefs.MARIGOLD_DAILY_LIMIT
+	return false
+
+
+func _buy_garden_item(item_id: StringName, price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	var save := _garden_save()
+	if profile == null or save == null or price <= 0 or _garden_item_sold_out(item_id):
+		return
+	if profile.coins < price:
+		return
+	var ok := false
+	match item_id:
+		ITEM_GARDEN_GOLD_CAN:
+			ok = save.buy_tool(GardenDefs.Tool.GOLD_WATERING_CAN)
+		ITEM_GARDEN_FERTILIZER:
+			ok = save.add_tool_num(GardenDefs.Tool.FERTILIZER, GardenDefs.FERTILIZER_PER_BUY)
+		ITEM_GARDEN_BUG_SPRAY:
+			ok = save.add_tool_num(GardenDefs.Tool.BUG_SPRAY, GardenDefs.BUG_SPRAY_PER_BUY)
+		ITEM_GARDEN_PHONOGRAPH:
+			ok = save.buy_tool(GardenDefs.Tool.PHONOGRAPH)
+		ITEM_GARDEN_GLOVE:
+			ok = save.buy_tool(GardenDefs.Tool.GLOVE)
+		ITEM_GARDEN_MUSHROOM:
+			if not save.owned_areas.has(GardenDefs.Area.MUSHROOM):
+				save.owned_areas.append(GardenDefs.Area.MUSHROOM)
+				ok = true
+		ITEM_GARDEN_AQUARIUM:
+			if not save.owned_areas.has(GardenDefs.Area.AQUARIUM):
+				save.owned_areas.append(GardenDefs.Area.AQUARIUM)
+				ok = true
+		ITEM_GARDEN_SNAIL:
+			ok = save.buy_tool(GardenDefs.Tool.SNAIL)
+		ITEM_GARDEN_TREE:
+			if not save.tree_bought:
+				save.tree_bought = true
+				save.owned_areas.append(GardenDefs.Area.TREE)
+				if save.get_tool_num(GardenDefs.Tool.TREE_FOOD) <= 0:
+					save.add_tool_num(GardenDefs.Tool.TREE_FOOD, GardenDefs.TREE_FOOD_START)
+				ok = true
+		ITEM_GARDEN_TREE_FOOD:
+			ok = save.add_tool_num(GardenDefs.Tool.TREE_FOOD, GardenDefs.TREE_FOOD_PER_BUY)
+		ITEM_GARDEN_MARIGOLD:
+			var slot := _garden_marigold_slots_used(save)
+			if slot < GardenDefs.MARIGOLD_DAILY_LIMIT 					and save.add_plant(GardenDefs.Area.GREENHOUSE, &"pvz:marigold") >= 0:
+				save.mark_marigold_bought(slot)
+				ok = true
+	if not ok:
+		_show_message("买不了", "花园里已经放不下，或者这件东西已经满了。")
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	save.save()
+	_refresh_page()
+	Log.info("商店：买下花园商品 %s（-%s，余额 %s）" % [
+		String(item_id), BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	])
+	var message := _garden_item_message(item_id)
+	_show_message(str(message[0]), str(message[1]))
+
+
+func _garden_item_message(item_id: StringName) -> Array:
+	match item_id:
+		ITEM_GARDEN_GOLD_CAN:
+			return ["金水壶！", "现在选水壶点一盆植物，会把它周围一圈的植物一起浇到。"]
+		ITEM_GARDEN_FERTILIZER:
+			return ["肥料 ×5", "植物想要肥料时，选肥料点它。一次买 5 包。"]
+		ITEM_GARDEN_BUG_SPRAY:
+			return ["杀虫剂 ×5", "气泡里出现虫子时，用杀虫剂点那盆植物。"]
+		ITEM_GARDEN_PHONOGRAPH:
+			return ["留声机！", "气泡里出现音符时，选留声机点那盆植物，它就会开心。"]
+		ITEM_GARDEN_GLOVE:
+			return ["花园手套！", "选手套可以拿起一盆植物，翻页或换花盆重新放下。"]
+		ITEM_GARDEN_MUSHROOM:
+			return ["蘑菇园！", "花园右上角的箭头现在能翻到蘑菇园了，那里只收蘑菇和夜行植物。"]
+		ITEM_GARDEN_AQUARIUM:
+			return ["水族馆！", "水族馆只收水生植物。翻页过去，把它们从阳光房搬进来。"]
+		ITEM_GARDEN_SNAIL:
+			return ["臭臭！", "蜗牛臭臭会在阳光房帮你把地上的钱捡进钱袋。点它一下可以叫醒它。"]
+		ITEM_GARDEN_TREE:
+			return ["智慧树！", "第 4 页多了一棵智慧树。喂它树肥料就会长高，点它还会说话。
+先送你 5 袋树肥料。"]
+		ITEM_GARDEN_TREE_FOOD:
+			return ["树肥料 ×1", "选树肥料，点智慧树，它就会长高一英尺。"]
+		ITEM_GARDEN_MARIGOLD:
+			return ["金盏花幼苗！", "已经种到阳光房的空花盆里了。每天最多买 3 盆。"]
+	return ["买好了", "这件花园商品已经送到。"]
 #endregion
 
 
@@ -476,7 +752,9 @@ func _on_next_pressed() -> void:
 
 func _on_back_pressed() -> void:
 	_play_sfx(SFX_GRAVEBUTTON)
-	GlobalUtils.change_scene(START_MENU_SCENE)
+	var back := GardenDefs.store_return_scene
+	GardenDefs.store_return_scene = ""
+	GlobalUtils.change_scene(back if not back.is_empty() else START_MENU_SCENE)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
