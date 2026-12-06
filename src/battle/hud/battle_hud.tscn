@@ -130,48 +130,10 @@ offset_bottom = 46.0
 focus_mode = 0
 flat = true
 
-[node name="ProgressMeter" type="Control" parent="Board"]
-visible = false
-offset_left = 600.0
-offset_top = 575.0
-offset_right = 758.0
-offset_bottom = 629.0
-mouse_filter = 2
+[node name="TopHudLayer" type="CanvasLayer" parent="."]
+layer = 9
 
-[node name="Under" type="TextureRect" parent="Board/ProgressMeter"]
-offset_right = 158.0
-offset_bottom = 27.0
-mouse_filter = 2
-texture = SubResource("AtlasTexture_meter_under")
-
-[node name="Fill" type="TextureRect" parent="Board/ProgressMeter"]
-offset_left = 151.0
-offset_bottom = 27.0
-mouse_filter = 2
-texture = SubResource("AtlasTexture_meter_fill")
-
-[node name="Flags" type="Control" parent="Board/ProgressMeter"]
-offset_right = 158.0
-offset_bottom = 54.0
-mouse_filter = 2
-
-[node name="LevelSign" type="TextureRect" parent="Board/ProgressMeter"]
-offset_left = 38.0
-offset_top = 14.0
-offset_right = 124.0
-offset_bottom = 25.0
-mouse_filter = 2
-texture = ExtResource("6_meter_sign")
-
-[node name="ZombieHead" type="TextureRect" parent="Board/ProgressMeter"]
-offset_left = 138.0
-offset_top = -3.0
-offset_right = 163.0
-offset_bottom = 22.0
-mouse_filter = 2
-texture = SubResource("AtlasTexture_meter_head")
-
-[node name="CoinBank" type="Control" parent="Board"]
+[node name="CoinBank" type="Control" parent="TopHudLayer"]
 visible = false
 offset_left = 57.0
 offset_top = 568.0
@@ -179,13 +141,13 @@ offset_right = 185.0
 offset_bottom = 599.0
 mouse_filter = 2
 
-[node name="Bg" type="TextureRect" parent="Board/CoinBank"]
+[node name="Bg" type="TextureRect" parent="TopHudLayer/CoinBank"]
 offset_right = 128.0
 offset_bottom = 31.0
 mouse_filter = 2
 texture = ExtResource("13_coinbank")
 
-[node name="Amount" type="Label" parent="Board/CoinBank"]
+[node name="Amount" type="Label" parent="TopHudLayer/CoinBank"]
 offset_left = 36.0
 offset_top = 8.0
 offset_right = 116.0
@@ -200,10 +162,48 @@ text = "$0"
 horizontal_alignment = 2
 vertical_alignment = 1
 
-[node name="BannerLayer" type="CanvasLayer" parent="."]
-layer = 9
+[node name="ProgressMeter" type="Control" parent="TopHudLayer"]
+visible = false
+offset_left = 600.0
+offset_top = 575.0
+offset_right = 758.0
+offset_bottom = 629.0
+mouse_filter = 2
 
-[node name="ApproachImage" type="TextureRect" parent="BannerLayer"]
+[node name="Under" type="TextureRect" parent="TopHudLayer/ProgressMeter"]
+offset_right = 158.0
+offset_bottom = 27.0
+mouse_filter = 2
+texture = SubResource("AtlasTexture_meter_under")
+
+[node name="Fill" type="TextureRect" parent="TopHudLayer/ProgressMeter"]
+offset_left = 151.0
+offset_bottom = 27.0
+mouse_filter = 2
+texture = SubResource("AtlasTexture_meter_fill")
+
+[node name="Flags" type="Control" parent="TopHudLayer/ProgressMeter"]
+offset_right = 158.0
+offset_bottom = 54.0
+mouse_filter = 2
+
+[node name="LevelSign" type="TextureRect" parent="TopHudLayer/ProgressMeter"]
+offset_left = 38.0
+offset_top = 14.0
+offset_right = 124.0
+offset_bottom = 25.0
+mouse_filter = 2
+texture = ExtResource("6_meter_sign")
+
+[node name="ZombieHead" type="TextureRect" parent="TopHudLayer/ProgressMeter"]
+offset_left = 138.0
+offset_top = -3.0
+offset_right = 163.0
+offset_bottom = 22.0
+mouse_filter = 2
+texture = SubResource("AtlasTexture_meter_head")
+
+[node name="ApproachImage" type="TextureRect" parent="TopHudLayer"]
 visible = false
 offset_left = 154.0
 offset_top = 302.0
@@ -212,7 +212,7 @@ offset_bottom = 382.0
 mouse_filter = 2
 texture = ExtResource("10_approach")
 
-[node name="FinalWaveImage" type="TextureRect" parent="BannerLayer"]
+[node name="FinalWaveImage" type="TextureRect" parent="TopHudLayer"]
 visible = false
 offset_left = 220.0
 offset_top = 290.0

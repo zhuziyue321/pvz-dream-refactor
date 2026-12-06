@@ -22,8 +22,14 @@ extends Control
 ##     在 (638, 589)；第一波发出来之前整条不画（`Board::DrawProgressMeter()` / `HasProgressMeter()`）；
 ##   · 「一大群僵尸即将来袭」用 `APPROACHING.png` 居中、顶边 y=302（原版 28 号字基线 330），
 ##     在旗帜波**之前** 7.5 秒就出现（`MESSAGE_STYLE_HUGE_WAVE`）；最后一波 `FinalWave.png`
-##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。两张图挂场景自己的 `BannerLayer`
+##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。两张图挂场景自己的 `TopHudLayer`
 ##     （CanvasLayer 9），见下。
+##
+## 层：本 HUD 挂在 `HudLayer`(-1)，与卡槽栏同层——原版卡槽 / 铲子 / 菜单木牌确实画在
+## `RENDER_LAYER_UI_BOTTOM`(100000)，比草坪 / 植物 / 僵尸（200000~307000）**低**，所以那几件留在
+## `Board` 下不动。进度条 / 钱库 / 大字不一样：原版分别在 `RENDER_LAYER_UI_TOP`(700000) /
+## `RENDER_LAYER_COIN_BANK`(600000)，压在草坪之上、让给 `CursorObject`，所以它们挪进场景自己的
+## `TopHudLayer`（CanvasLayer 9，见下）。`z_index` 只在同一 CanvasLayer 内比较，跨层只看 `layer`。
 ##
 ## 本类只做表现与点击：卡槽状态在 `SeedBank`（`src/core/card/seed_bank.gd`），
 ## 波次状态在 `BattleFlow`，宿主每帧/每波把值写进来。种植 / 出怪还没接，
@@ -170,20 +176,21 @@ var _coin_bank_left := 0.0
 	$Board/MenuButton/Left, $Board/MenuButton/Middle, $Board/MenuButton/Right,
 ]
 @onready var _menu_label: Label = $Board/MenuButton/Label
-@onready var _progress: Control = $Board/ProgressMeter
-@onready var _progress_fill: TextureRect = $Board/ProgressMeter/Fill
-@onready var _progress_head: TextureRect = $Board/ProgressMeter/ZombieHead
-@onready var _flag_layer: Control = $Board/ProgressMeter/Flags
-## 大字（「一大群僵尸即将来袭」/ 最后一波）在自己的 `BannerLayer`（CanvasLayer 9）里：
-## 原版 `mAdvice->Draw()` 排在 `DrawUITop()` 最末（Board.cpp 9580，卡槽 8771 之前全画完了），
-## 压在草坪上的植物 / 僵尸 / 阳光之上；本 HUD 整体在 `HudLayer`(-1)，大字留在 `Board` 里就会被
-## 世界层的植物盖住（层号 -1 < 0）。9 号层仍让给 `UILayer`(10) 的手持物（原版 `mCursorObject`
-## 在 9583，比大字晚画）与暂停 / 结算面板。
-@onready var _banner_layer: CanvasLayer = $BannerLayer
-@onready var _approach: TextureRect = $BannerLayer/ApproachImage
-@onready var _final_wave: TextureRect = $BannerLayer/FinalWaveImage
-@onready var _coin_bank: Control = $Board/CoinBank
-@onready var _coin_bank_amount: Label = $Board/CoinBank/Amount
+@onready var _progress: Control = $TopHudLayer/ProgressMeter
+@onready var _progress_fill: TextureRect = $TopHudLayer/ProgressMeter/Fill
+@onready var _progress_head: TextureRect = $TopHudLayer/ProgressMeter/ZombieHead
+@onready var _flag_layer: Control = $TopHudLayer/ProgressMeter/Flags
+## `TopHudLayer`（CanvasLayer 9）里放原版 UI_TOP / COIN_BANK 那三样：钱库、波次进度条、两张大字。
+## 原版它们在 `RENDER_LAYER_COIN_BANK`(600000) / `RENDER_LAYER_UI_TOP`(700000)，都压在草坪实体
+## （200000~307000）之上；本 HUD 整体在 `HudLayer`(-1)，留在 `Board` 下就会被植物 / 僵尸盖住
+## （大字最先撞上，进度条 / 钱库落在草坪下沿同理）。9 号层仍让给 `UILayer`(10) 的手持物
+## （原版 `mCursorObject` 在 9583，比这些都晚画）与暂停 / 结算面板。
+## 层内顺序照原版：钱库 → 进度条 → 大字（`std::sort` 同键按插入序近似）。
+@onready var _top_hud_layer: CanvasLayer = $TopHudLayer
+@onready var _approach: TextureRect = $TopHudLayer/ApproachImage
+@onready var _final_wave: TextureRect = $TopHudLayer/FinalWaveImage
+@onready var _coin_bank: Control = $TopHudLayer/CoinBank
+@onready var _coin_bank_amount: Label = $TopHudLayer/CoinBank/Amount
 
 
 func _ready() -> void:
@@ -278,11 +285,11 @@ func _apply_chooser_state() -> void:
 
 ## 摆到棋盘位置：HUD 内部一律用原版 800x600 坐标，这里只给底图左上角
 ##
-## `BannerLayer` 是 CanvasLayer，不受 `Board` 那个 Control 的平移影响，得单独挪同样的距离
+## `TopHudLayer` 是 CanvasLayer，不受 `Board` 那个 Control 的平移影响，得单独挪同样的距离
 ## （层内坐标仍是原版 800x600，与 `Board` 下的兄弟节点是同一套值）。
 func place_at(origin: Vector2) -> void:
 	_board.position = origin
-	_banner_layer.offset = origin
+	_top_hud_layer.offset = origin
 #endregion
 
 
@@ -509,7 +516,7 @@ static func format_money(coins: int) -> String:
 
 
 #region 大字提示
-## 两张图都在 `BannerLayer`（CanvasLayer 9），比世界层的草坪高一层，不会被植物 / 僵尸挡住。
+## 两张图都在 `TopHudLayer`（CanvasLayer 9），比世界层的草坪高一层，不会被植物 / 僵尸挡住。
 ##
 ## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
 ## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
