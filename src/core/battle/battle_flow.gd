@@ -114,6 +114,8 @@ var use_health_skip: bool = true
 var wave_interval_seconds: float = WAVE_INTERVAL_SECONDS
 ## 普通波间隔的随机浮动（秒；0 = 每波定时）
 var wave_interval_range_seconds: float = WAVE_INTERVAL_RANGE_SECONDS
+## 是否由流程自己发波（砸罐子关关掉：僵尸只从罐子里出来，`advance()` 不再数倒计时）
+var spawn_waves: bool = true
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
 var elapsed: float = 0.0
 ## 最后一波是否已经发完
@@ -186,6 +188,9 @@ func start_battle() -> void:
 func advance(delta: float) -> void:
 	if delta <= 0.0 or phase != Phase.BATTLE:
 		return
+	if not spawn_waves:
+		## 没有波次的模式（砸罐子）：流程只当「在战斗中」的牌子，不推进倒计时
+		return
 	elapsed += delta
 	_step(minf(delta, MAX_STEP_SECONDS))
 
@@ -196,6 +201,15 @@ func notify_battle_cleared() -> void:
 		return
 	if not all_waves_are_spawned:
 		return
+	_set_phase(Phase.WIN)
+	finished.emit(true)
+
+
+## 没有波次的模式（砸罐子）整关打完：直接切 WIN（原版 `PuzzlePhaseComplete()` 最后一批那一下）
+func finish_battle() -> void:
+	if phase != Phase.BATTLE:
+		return
+	all_waves_are_spawned = true
 	_set_phase(Phase.WIN)
 	finished.emit(true)
 

@@ -187,6 +187,17 @@ var is_whack_a_zombie: bool = false
 ## 最后一波之后，剩下的墓碑是否各爬一只僵尸（原版夜晚关 `mRiseFromGraveCounter`）；
 ## 打僵尸自己排最后一波，要关掉
 var rise_zombies_from_graves: bool = true
+
+## 砸罐子关（原版 `LawnApp::IsScaryPotterLevel()`：冒险 4-5 / 解谜砸罐子）：
+## 夜前院、没有波次、僵尸只从罐子里出来；首批罐子在戴夫开场前就摆好
+var is_pot_mode: bool = false
+## 每批罐子配置（见 `ScaryPotDirector`），**列号从 0 起算**：
+##   {"columns": [6, 7, 8], "hint_pots": 0,
+##    "plants": {"pvz:peashooter": 5, "pvz:squash": 5},
+##    "zombies": {"pvz:normal": 4, "pvz:bucket": 1}}
+var pot_batches: Array[Dictionary] = []
+## 批间戴夫台词：第 i 项 = 第 i 批清完后、第 i+1 批摆出前的那段（每项是 `dave_dialog()` 的数组）
+var pot_batch_dialogs: Array = []
 #endregion
 
 ## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
@@ -670,6 +681,28 @@ func bowling_stripe(visible: bool = true) -> void:
 	await _run_event(event, "保龄球红线")
 
 
+## 砸罐子：先把第 [param index] 批罐子摆上（原版进关就摆第一批，戴夫开场时看得见）
+##
+## [param batches] 留空 = 用 [member pot_batches]。
+func spawn_pots(index: int = 0, batches: Array = []) -> void:
+	var event := BattleEventPotBattle.new()
+	event.spawn_index = index
+	event.batches = batches if not batches.is_empty() else pot_batches
+	await _run_event(event, "摆罐子")
+
+
+## 砸罐子：开打 → 每批等到「罐空 + 无活僵尸」→ 批间清场 / 台词 / 下一批 → 判胜
+##
+## 原版每批之间走 `PuzzleNextStageClear()`（植物 / 残余僵尸一起清掉），
+## 第二批罐子在戴夫念台词时补上；本作收成「台词念完再摆」。
+## [param batches] / [param dialogs] 留空 = 用关卡字段。
+func pot_battle(batches: Array = [], dialogs: Array = []) -> void:
+	var event := BattleEventPotBattle.new()
+	event.batches = batches if not batches.is_empty() else pot_batches
+	event.dialogs = dialogs if not dialogs.is_empty() else pot_batch_dialogs
+	await _run_event(event, "砸罐子")
+
+
 ## 箭头指向卡槽里的某张植物卡
 func arrow_card(plant_id: StringName) -> void:
 	var event := BattleEventArrow.new()
@@ -836,6 +869,11 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 	flow.setup(scene, adventure_level, round_index,
 		convert_wave_count(base, round_index), get_first_wave_delay(round_index))
 	flow.use_flag_wave_gap = flag_wave_gap
+	## 砸罐子关没有波次：僵尸全从罐子里出来，胜负由罐子层按「罐空 + 无活僵尸」判
+	## （`BattleFlow.finish_battle()`），别让流程自己发波 / 插旗
+	if is_pot_mode:
+		flow.spawn_waves = false
+		flow.use_flag_waves = false
 
 
 #region 流程钩子（子类按需覆写；默认什么都不做）

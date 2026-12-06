@@ -124,6 +124,11 @@ const READY_SET_SOUND := "res://pak/sounds/readysetplant.ogg"
 const LOOT_SCENE := "res://src/battle/loot/loot_drop.tscn"
 ## 卡面场景：种子包类战利品直接掉整张卡（原版 `DrawSeedPacket()`，不套礼盒）
 const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
+## 砸罐子：罐子里崩出的可用种子包，落点相对罐子底边中点（卡面 50×70，左上角坐标）
+const POT_PACKET_START_OFFSET := Vector2(-25.0, -215.0)
+const POT_PACKET_REST_OFFSET := Vector2(-25.0, -178.0)
+## 压在植物 / 罐子 / 僵尸之上、HUD 之下（草坪层的道具，跟地图走）
+const POT_PACKET_Z_INDEX := 3000
 ## 战利品掉在棋盘上的位置兜底（最后一只僵尸的位置取不到时 = 草坪中央）
 const LOOT_FALLBACK_CELL := Vector2(400.0, 300.0)
 ## 战利品在棋盘上的可落范围（点在屏幕外就点不到了）
@@ -279,6 +284,10 @@ var _bowling_stripe: TextureRect = null
 var _whack: WhackAZombieDirector = null
 ## 打僵尸：锤子光标（UILayer，屏幕坐标）
 var _hammer: HammerCursor = null
+## 砸罐子：罐子层（批次 / 砸罐 / 内容放出；挂在本场景下，不占战斗管理器）
+var _pots: ScaryPotDirector = null
+## 砸罐子：草坪上还没捡的可用种子包（换批 / 退出时一起清）
+var _pot_packets: Array[SeedPacketWidget] = []
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 ## 教程等待条件用的计数：捡起的卡 / 收走的阳光
@@ -346,6 +355,7 @@ func _ready() -> void:
 	_connect_sun_requests()
 	_create_hand()
 	_create_whack_system()
+	_create_pot_system()
 	_create_placement_preview()
 	_create_operation_hints()
 	_create_debug_overlay()
@@ -866,6 +876,76 @@ func _create_whack_system() -> void:
 	_whack.cursor = _hammer
 
 
+## 建砸罐子的罐子层（原版 `Challenge` 的 `ScaryPotterPopulate` / 开罐那套）
+##
+## 挂在本场景下（不是 `UILayer`）：罐子是棋盘坐标的东西，跟着地图走。
+## 真正摆罐要等流程的 `spawn_pots()`；这里只装好、接上信号。
+func _create_pot_system() -> void:
+	if _manager == null or _level_def == null or not _level_def.is_pot_mode:
+		return
+	_pots = ScaryPotDirector.new()
+	_pots.name = "ScaryPotDirector"
+	add_child(_pots)
+	if not _pots.setup(_manager, self, _level_def.pot_batches):
+		_pots.queue_free()
+		_pots = null
+		return
+	_pots.seed_packet_dropped.connect(_on_pot_seed_packet_dropped)
+
+
+## 摆第 [param index] 批罐子（流程 `spawn_pots()` 调；第一批在戴夫开场前就摆）
+func spawn_pot_batch(index: int, _batches: Array = []) -> void:
+	if _pots == null:
+		Log.warn("战斗场景：不是砸罐子关，摆罐被跳过")
+		return
+	_pots.spawn_batch(index)
+
+
+## 砸罐子整关：开打 → 一批批清 → 批间清场 / 戴夫台词 / 摆下一批 → 判胜
+##
+## 原版时序（`Challenge::Update()` 2700 / 2800 那两段）：
+##   第 1 批清完 → 戴夫进场念「更多花瓶」→ 念到某句时摆第 2 批；
+##   第 2 批清完 → 戴夫念「最后一批」→ 摆第 3 批；
+##   第 3 批清完 → `SpawnLevelAward()`（4-5 的玉米卷已在 4-4 拿过，这里是分裂豌豆）。
+## 本作把「摆下一批」放在台词念完之后（延时差一次对话，其余一致）。
+func run_pot_battle(_batches: Array = [], dialogs: Array = []) -> void:
+	if _pots == null:
+		Log.warn("战斗场景：不是砸罐子关，砸罐子流程被跳过")
+		return
+	var configs: Array = _level_def.pot_batches
+	if _flow != null and _flow.phase == BattleFlow.Phase.IDLE:
+		_flow.start_battle()
+	for index in configs.size():
+		if index > 0:
+			_pots.clear_field()
+			_clear_pot_packets()
+			var dialog_index := index - 1
+			if dialog_index < dialogs.size():
+				await play_dave_dialog(dialogs[dialog_index])
+				if _leaving or not is_instance_valid(self):
+					return
+			_pots.spawn_batch(index)
+		await _wait_pot_batch_cleared()
+		if _leaving or not is_instance_valid(self):
+			return
+	if _flow != null:
+		_flow.finish_battle()
+
+
+## 等这一批清完；失败 / 退出时也立刻返回，别把流程挂死
+func _wait_pot_batch_cleared() -> void:
+	while true:
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if _pots == null:
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
+			return
+		if _pots.is_batch_cleared():
+			return
+		await get_tree().process_frame
+
+
 ## 锤子光标现在该不该露：操作已放开、空手、没被选卡 / 暂停 / 图鉴 / 设置挡着
 func _can_show_hammer() -> bool:
 	if not _operation_allowed or _leaving or _level_finished:
@@ -876,11 +956,16 @@ func _can_show_hammer() -> bool:
 		and not SettingsPanel.is_open()
 
 
-## 打僵尸：空手点草坪 = 挥锤（原版 `Board::MouseDown()` 的 `CURSOR_TYPE_HAMMER` 分支）
+## 空手点草坪：
+##   · 打僵尸 → 挥锤砸僵尸（原版 `CURSOR_TYPE_HAMMER` 分支）；
+##   · 砸罐子 → 抡锤砸罐子（原版 `Board::MouseDown()` 的 `GRIDITEM_SCARY_POT` 分支）；
+##   · 其它关 → 不接（种植物 / 铲子走手持物的回调）。
 ##
-## 用 `_unhandled_input`：卡槽 / 阳光 / 面板先吃掉的点击不落到草坪上，不会再补一锤。
+## 用 `_unhandled_input`：卡槽 / 阳光 / 面板 / 草坪上的种子包先吃掉的点击不会落到这里。
 func _unhandled_input(event: InputEvent) -> void:
-	if _whack == null or not _operation_allowed or _leaving or _level_finished:
+	if _pots == null and _whack == null:
+		return
+	if not _operation_allowed or _leaving or _level_finished:
 		return
 	var button := event as InputEventMouseButton
 	if button == null or button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
@@ -895,9 +980,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	var point := get_viewport().get_mouse_position()
 	if not map.get_board_rect().has_point(point):
 		return
+	var board_point := point - map.get_battle_origin()
+	if _pots != null:
+		## 罐子关：点到罐子才出手；空地点草坪没有别的动作（原版砸罐子关也点不出东西）
+		if _pots.try_break_at(board_point):
+			accept_event()
+		return
 	if _hammer != null:
 		_hammer.play_swing()
-	_whack.whack_at(point - map.get_battle_origin())
+	_whack.whack_at(board_point)
 	accept_event()
 
 
@@ -1968,6 +2059,117 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 	return _manager.place_plant(index, cell.y, cell.x) != null
 
 
+## 罐子里开出一株植物：在罐口上方崩一张**可用种子包**（原版 `COIN_USABLE_SEED_PACKET`）
+##
+## 原版这是一枚 `COIN_MOTION_FROM_PLANT` 的钱币，点开变成手持的种子包、随便找格子种；
+## 本作直接用卡面控件（传送带模式：不画价格、不看阳光），点一下就拿在手上。
+func _on_pot_seed_packet_dropped(plant_id: StringName, board_position: Vector2) -> void:
+	if _leaving or _level_finished or _manager == null:
+		return
+	var battlefield := _manager.get_battlefield()
+	if battlefield == null:
+		return
+	var card := CardRegistry.find(ModLoader.registries, plant_id)
+	if card == null:
+		Log.error("砸罐子：植物 %s 没有登记卡片，种子包没有崩出来" % String(plant_id))
+		return
+	var scene := load(PACKET_SCENE) as PackedScene
+	var packet := scene.instantiate() as SeedPacketWidget if scene != null else null
+	if packet == null:
+		Log.error("砸罐子：卡面场景取不到，种子包没有崩出来")
+		return
+	packet.name = "PotSeedPacket_%s" % String(plant_id)
+	packet.z_index = POT_PACKET_Z_INDEX
+	packet.position = board_position + POT_PACKET_START_OFFSET
+	battlefield.add_child(packet)
+	if not packet.setup(0, card):
+		packet.queue_free()
+		return
+	## 传送带卡面口径：不画价格（这是免费卡），也没有「刚能点」的白闪
+	packet.set_conveyor_mode()
+	packet.clicked.connect(_on_pot_packet_clicked.bind(packet))
+	_pot_packets.append(packet)
+	## 从罐口弹上来一点：原版钱币先往上抛 30~50 px 再停住
+	var tween := create_tween()
+	tween.tween_property(packet, "position", board_position + POT_PACKET_REST_OFFSET, 0.32) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## 点草坪上的可用种子包：拿在手上（原版 `Board::MouseDown()` 的 `COIN_USABLE_SEED_PACKET` 分支）
+func _on_pot_packet_clicked(_index: int, packet: SeedPacketWidget) -> void:
+	if not _operation_allowed or _leaving or _level_finished:
+		return
+	if packet == null or not is_instance_valid(packet) or _hand == null:
+		return
+	var card := packet.card
+	if card == null or _hand.has_item():
+		return
+	var item := HeldItem.new()
+	item.setup(card.id, card.display_name, _on_hand_place_pot_plant)
+	## 字典标记「这是罐子里崩出来的」：换批清场时要把它收回（原版 `RefreshSeedPacketFromCursor()`）
+	item.payload = {"plant_id": card.plant_id, "pot_packet": true}
+	item.preview_node = _make_plant_preview(card)
+	item.cursor_offset = HAND_PREVIEW_OFFSET
+	item.hint_filter = _can_pot_plant_hint
+	if not _hand.take(item):
+		if item.preview_node != null and is_instance_valid(item.preview_node):
+			item.preview_node.free()
+		return
+	if item.preview_node is PlantAnimator:
+		(item.preview_node as PlantAnimator).play_static(card.thumbnail_animation)
+	_pot_packets.erase(packet)
+	packet.queue_free()
+
+
+## 手持「可用种子包」点草坪：空格就能种，不扣阳光、不进冷却（原版 `Plant::PlantInitialize` 直接种）
+func _on_hand_place_pot_plant(item: HeldItem, at: Vector2) -> bool:
+	if _manager == null or item == null or not _operation_allowed:
+		return false
+	if not (item.payload is Dictionary):
+		return false
+	var payload: Dictionary = item.payload
+	var plant_id := StringName(payload.get("plant_id", &""))
+	var map := _manager.get_map()
+	if map == null:
+		return false
+	var cell := map.get_cell_at(at)
+	if cell.x < 0:
+		return false
+	if _pots != null and _pots.pot_at_cell(cell.y, cell.x) != null:
+		return false
+	var plant := _manager.spawn_plant_at(plant_id, cell.y, cell.x)
+	if plant == null:
+		return false
+	PlantingEffect.spawn(_manager.get_battlefield(), plant.position, plant_id,
+		map.is_pool_cell(cell.x, cell.y), map.needs_flower_pot())
+	return true
+
+
+## 操作提示：手里这张可用种子包能种在哪（空格、没罐子、行已铺草皮）
+func _can_pot_plant_hint(cell: Vector2i) -> bool:
+	if _manager == null or not _operation_allowed or cell.x < 0:
+		return false
+	if _pots != null and _pots.pot_at_cell(cell.y, cell.x) != null:
+		return false
+	var map := _manager.get_map()
+	if map == null or not map.can_use_row(cell.y):
+		return false
+	return _manager.get_plant_at(cell.y, cell.x) == null
+
+
+## 换批 / 退出时清掉草坪上还没捡的种子包，手里拿的那张也一起收回
+func _clear_pot_packets() -> void:
+	for packet: SeedPacketWidget in _pot_packets:
+		if packet != null and is_instance_valid(packet):
+			packet.queue_free()
+	_pot_packets.clear()
+	if _hand != null and _hand.has_item():
+		var item := _hand.get_item()
+		if item != null and item.payload is Dictionary \
+				and bool((item.payload as Dictionary).get("pot_packet", false)):
+			_hand.clear()
+
+
 ## 手持铲子点草坪：这一格有植物就拔掉（铲子一次一株，用完自动放下）
 func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
 	if _manager == null:
@@ -1978,6 +2180,9 @@ func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
 	var cell := map.get_cell_at(at)
 	if cell.x < 0:
 		return false
+	## 砸罐子关：铲子也能砸罐子（原版 `ADVICE_USE_SHOVEL_ON_POTS`）
+	if _pots != null and _pots.break_at_cell(cell.y, cell.x):
+		return true
 	var plant := _manager.get_plant_at(cell.y, cell.x)
 	if plant == null:
 		return false
@@ -2001,6 +2206,9 @@ func _can_plant_hint(cell: Vector2i, card_index: int) -> bool:
 func _can_dig_hint(cell: Vector2i) -> bool:
 	if _manager == null or not _operation_allowed or cell.x < 0:
 		return false
+	## 砸罐子关：罐子也能铲（原版 `ADVICE_USE_SHOVEL_ON_POTS`）
+	if _pots != null and _pots.pot_at_cell(cell.y, cell.x) != null:
+		return true
 	return _manager.get_plant_at(cell.y, cell.x) != null
 
 
