@@ -10,18 +10,23 @@ extends Control
 ## 在条内垂直居中再上移 4px（原版 `aTextOffsetY = -4`）；几何全在 tscn 里，本类不摆位。
 ## 文字按原版 `AnimateCurve(75, 0, counter % 75, 192, 255, BOUNCE_SLOW_MIDDLE)` 呼吸。
 ##
-## 箭头照原版 `PARTICLE_SEED_PACKET_PICK`（`pak/particles/SeedPacketPick.xml`）的两个发射器：
-##   · `Arrow`：`DownArrow.png` 32x26、粒子色 `(1, .9, .4)`，落在「系统原点 + (25, 80)」；
-##     粒子场 `Position` 是 `0 EaseInOutWeak 10 EaseInOutWeak 0`、寿命 40 tick，
+## 箭头照原版 `PARTICLE_SEED_PACKET_PICK`（`pak/particles/SeedPacketPick.xml`）**唯一**那个发射器：
+##   · `DownArrow.png` 32x26、粒子色 `(1, .9, .4)`，落在「系统原点 + (25, 80)」；
+##   · 粒子场 `Position` 是 `0 EaseInOutWeak 10 EaseInOutWeak 0`、寿命 40 tick，
 ##     也就是每 0.4 秒向下漂 10px 再回位（`SystemLoops` / `ParticleLoops` → 一直循环）；
-##   · `SeedPacketGlow`：`SeedPacketGlow.png` 120x145、落在「系统原点 + (0, 62)」，常亮不闪。
-## 系统原点 = 种子包左上角（原版 `TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`）。
-## 两个发射器都走 `RENDER_LAYER_TOP`，所以这里就是 Overlay 上的两个 `Sprite2D`：
-## 原版那套粒子只是「静态图 + 一个位移场」，循环发射等价于摆两个精灵 + 本类的浮动驱动，
-## 不必为两颗粒子起一整套 `TodParticle`（那套也没有 `SpawnMinActive` 补员）。
+##   · **`ParticleStretch = -1`**：`RenderParticle()` 把它当 Y 轴缩放传进变换矩阵
+##     （`TodScaleRotateTransformMatrix(..., scaleX, stretch * scale)`），负值 = 上下翻过来，
+##     于是这枚画着朝下的箭头**尖朝上**，从卡槽栏下面顶指种子包 —— 别按贴图方向想当然。
+## 系统原点 = 种子包左上角（原版 `TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`），
+## 走 `RENDER_LAYER_TOP`，所以这里就是 Overlay 上的一个 `Sprite2D`：
+## 原版那套粒子只是「静态图 + 一个位移场」，循环发射等价于摆一个精灵 + 本类的浮动驱动，
+## 不必为一颗粒子起一整套 `TodParticle`（那套也没有 `SpawnMinActive` 补员）。
+##
+## 原版这一步**没有**光晕：`SeedPacketGlow` 只属于 `SeedPacket.xml`（`PARTICLE_SEED_PACKET`），
+## 不是 `SeedPacketPick.xml`，别混进来。
 ##
 ## 与原版的差异：原版**没有**「指阳光」的箭头（1-1 的太阳只弹提示条），本作的
-## `arrow_sun()` 是自加的一步，沿用同一枚箭头悬在阳光上方（见 `docs/模块/关卡1-1.md` §5）。
+## `arrow_sun()` 是自加的一步，沿用同一枚箭头悬在阳光上方、尖朝下（见 `docs/模块/关卡1-1.md` §5）。
 
 ## 提示文字变化（空串 = 收起）
 signal advice_changed(text: String)
@@ -37,7 +42,6 @@ const ALPHA_MAX := 255.0
 const TICK_RATE := 100.0
 ## `SeedPacketPick.xml` 的发射器偏移（系统原点 = 种子包左上角）
 const CARD_ARROW_OFFSET := Vector2(25.0, 80.0)
-const CARD_GLOW_OFFSET := Vector2(0.0, 62.0)
 ## `Arrow` 发射器的粒子色（`ParticleRed 1` / `ParticleGreen .9` / `ParticleBlue .4`）
 const ARROW_TINT := Color(1.0, 0.9, 0.4, 1.0)
 ## `Position` 场一轮的 tick 数（= `ParticleDuration` 40）与最大下漂距离
@@ -49,7 +53,6 @@ const SUN_ARROW_LIFT := 46.0
 @onready var _panel: PanelContainer = $HintPanel
 @onready var _label: Label = $HintPanel/HintLabel
 @onready var _arrow: Control = $Arrow
-@onready var _glow: Sprite2D = $Arrow/Glow
 @onready var _tip: Sprite2D = $Arrow/Tip
 
 var _pulse: Tween = null
@@ -124,7 +127,6 @@ func _apply_pulse(t: float) -> void:
 func point_at_seed_packet(packet_top_left: Vector2) -> void:
 	_enter_mode(Mode.CARD)
 	_anchor = packet_top_left
-	_glow.position = CARD_GLOW_OFFSET
 	_apply_pointer()
 
 
@@ -154,12 +156,13 @@ func _enter_mode(mode: Mode) -> void:
 	_bob_elapsed = 0.0
 	_arrow.position = _anchor
 	_arrow.show()
-	## 光晕只属于「指种子包」那一步（`SeedPacketGlow` 那个发射器），指阳光时不画
-	_glow.visible = mode == Mode.CARD
+	## 原版贴图朝下 + `ParticleStretch = -1` 上下翻转 → 指种子包时箭尖朝上（顶指卡片）；
+	## 自加的指阳光那一步不翻，箭尖朝下对着阳光
+	_tip.flip_v = mode == Mode.CARD
 	set_process(true)
 
 
-## 按当前目标摆好箭头与光晕（浮动相位由 `_process` 推进）
+## 按当前目标摆好箭头（浮动相位由 `_process` 推进）
 func _apply_pointer() -> void:
 	if _mode == Mode.NONE:
 		return

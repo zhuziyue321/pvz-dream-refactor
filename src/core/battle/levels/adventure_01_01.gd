@@ -86,22 +86,25 @@ func run_flow(host: Node) -> void:
 ##
 ## 两处「闪烁」照 `Board::DrawBackdrop()` / `SeedPacket::Draw()`：
 ##   · 箭头指着种子包时那张卡按 `GetFlashingColor(mMainCounter, 75)` 刷灰度（箭头事件带起 / 带停）；
-##   · 拿上卡、等到种下这一段草皮整条闪（原版 `TUTORIAL_LEVEL_1_PLANT_PEASHOOTER` 状态）。
+##   · 草皮闪 = 原版 `TUTORIAL_LEVEL_1_PLANT_PEASHOOTER` 状态：**拿起卡那一刻进、种下 / 放回出**。
+##     所以这里只把这段状态「开 / 关」一次（`sod_flash(true/false)`），
+##     真正判「手里是不是拿着教程这张卡」由宿主每帧判 —— 第一株、第二株、4 秒窗口里提前拿卡
+##     都是同一个判据，不用在流程里一处一处补。
 func _tutorial_flow() -> void:
+	## 种草闪烁期从教程开头就开着（手里没卡时草皮不闪）
+	await sod_flash(true)
 	await arrow_card(PEASHOOTER)
 	await hint("点击种子包，把它捡起来！")
 	## 捡起种子包 / 已经种下去了，谁先到都算过（防止手快连点把教程卡死）
 	await wait_take_card(PEASHOOTER)
 	if _is_cancelled():
 		return
-	## 收箭头 = 停卡面闪烁；从这里到种下之前，草皮一直闪
+	## 收箭头 = 停卡面闪烁；手上拿着卡，草皮这一段就开始闪
 	await hide_arrow()
-	await sod_flash(true)
 	await hint("点击草地种下你的种子！")
 	await wait_plant(1, PEASHOOTER)
 	if _is_cancelled():
 		return
-	await sod_flash(false)
 	await hint("干得漂亮！")
 	await wait_seconds(4.0)
 	if _is_cancelled():
@@ -130,6 +133,8 @@ func _tutorial_flow() -> void:
 		await wait_plant(1, PEASHOOTER)
 	if _is_cancelled():
 		return
+	## 两株都种下 = 原版 `TUTORIAL_LEVEL_1_COMPLETED`：离开种草状态，草皮不再闪
+	await sod_flash(false)
 	await hint("别让僵尸靠近你的房子！")
 	await wait_seconds(4.0)
 	await hint("")

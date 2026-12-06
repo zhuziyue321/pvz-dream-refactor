@@ -172,6 +172,10 @@ var _last_sun_value := -1
 var _arrow_target := 0
 var _arrow_plant_id: StringName = &""
 var _arrow_sun: Sun = null
+## 教程「种草」闪烁期是否已开（见 `set_tutorial_sod_flash()`）
+var _sod_flash_phase := false
+## 教程教的是哪张卡：草皮闪烁判「手里拿的是不是它」（= 原版 `mTutorialState` 里那一步的对象）
+var _tutorial_packet_plant_id: StringName = &""
 
 
 func _ready() -> void:
@@ -225,6 +229,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_update_tutorial_arrow()
+	_update_tutorial_sod_flash()
 	if _flow == null or _leaving:
 		return
 	_hud_accum += delta
@@ -1222,6 +1227,9 @@ func point_tutorial_arrow(target: int, plant_id: StringName) -> void:
 		_arrow_sun = null
 		if _tutorial_advice != null:
 			_tutorial_advice.hide_pointer()
+	if target == 1:
+		## 记住教程教的是哪张卡：草皮闪烁判「手里拿的是不是它」
+		_tutorial_packet_plant_id = plant_id
 	if _hud != null:
 		_hud.set_tutorial_flash(plant_id if target == 1 else &"")
 	if target != 0:
@@ -1235,10 +1243,30 @@ func spawn_tutorial_sun(position: Vector2, value: int) -> void:
 	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
 
 
-## 教程「点草地种下种子」那一步：草皮按原版刷灰度（见 `BattleMap.set_sod_flash()`）
+## 教程「种草」闪烁期开 / 关：这一段里**只要手里拿着教程那张卡**，草皮就一明一暗
+##
+## 对应原版 `SeedPacket::MouseDown` → `SetTutorialState(TUTORIAL_LEVEL_1_PLANT_PEASHOOTER)`
+## 进这个状态（`Board::DrawBackdrop()` 开始把草皮按 `GetFlashingColor()` 再画一遍），
+## 种下 / 把卡放回 / 教程结束离开这个状态就停。所以是「跟着手里那张卡」，不是「跟着流程走了几步」——
+## 玩家拿起第二株豌豆射手、或者 4 秒窗口里提前拿卡，草皮照样要闪。
 func set_tutorial_sod_flash(active: bool) -> void:
-	if _map != null and is_instance_valid(_map):
-		_map.set_sod_flash(active)
+	_sod_flash_phase = active
+	_update_tutorial_sod_flash()
+
+
+## 每帧（`_process`）与开关时都调一次：手里拿着教程那张卡 → 草皮闪
+func _update_tutorial_sod_flash() -> void:
+	if _map == null or not is_instance_valid(_map):
+		return
+	_map.set_sod_flash(_sod_flash_phase and _is_holding_tutorial_card())
+
+
+## 手里拿着的卡是不是教程教的那张
+func _is_holding_tutorial_card() -> bool:
+	if _tutorial_packet_plant_id == &"" or _seed_bank == null:
+		return false
+	var card := _seed_bank.get_card(_seed_bank.selected_index)
+	return card != null and card.plant_id == _tutorial_packet_plant_id
 
 
 ## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
