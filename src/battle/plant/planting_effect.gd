@@ -10,7 +10,8 @@ extends Node2D
 ## **一次调用 = 一个临时节点**：`spawn()` 建好、撒完、自己 `queue_free()`，调用方不用管回收。
 ##
 ## 参数逐项照原版粒子表（**原版 tick 100 次/秒**，速度 / 自转 / 加速度一律是「每 tick」口径）：
-##   · `LaunchSpeed` / `ParticleSpinSpeed` / `Acceleration` 运行时 ×0.01；
+##   · `LaunchSpeed` / `ParticleSpinSpeed` 运行时 ×0.01 → 折成每秒数值不变（px/秒、度/秒）；
+##   · `Acceleration` 运行时 ×0.01（px/tick 每 tick）→ 折成 px/秒² 要 **×100**，漏了泥点不落地；
 ##   · `LaunchAngle` 单位是度，**0 = 正下方**（原版按 `sin` 取 x、`cos` 取 y），110~250 即向上撒开；
 ##   · `Friction` 每 tick 直接把速度乘 `1 - f`，先摩擦后加速度（顺序照 `UpdateParticleField()`）；
 ##   · `SystemAlpha "1,85 0"`：生命前 85% 全不透明，最后 15% 线性淡到 0；
@@ -275,14 +276,15 @@ func _process(delta: float) -> void:
 func _advance(particle: Particle, delta: float) -> bool:
 	if particle.age >= particle.duration:
 		return false
-	## 粒子场：先摩擦（速度 ×(1-f)，折成秒就是 `(1-f)^(delta*100)`），后加速度（每秒 + a）
+	## 粒子场：先摩擦（速度 ×(1-f)，折成秒就是 `(1-f)^(delta*100)`），后加速度
+	## （原版每 tick `mVelocity += 0.01a`，折成 px/秒² 要 ×100，见文件头）
 	var tick_step := delta * TICKS_PER_SECOND
 	particle.velocity = Vector2(
 		particle.velocity.x * pow(1.0 - float(_definition.get("friction_x", 0.0)), tick_step),
 		particle.velocity.y * pow(1.0 - float(_definition.get("friction_y", 0.0)), tick_step))
 	particle.velocity += Vector2(
 		float(_definition.get("accel_x", 0.0)),
-		float(_definition.get("accel_y", 0.0))) * delta
+		float(_definition.get("accel_y", 0.0))) * TICKS_PER_SECOND * delta
 	particle.offset += particle.velocity * delta
 	particle.spin += particle.spin_speed * delta
 	particle.age += delta

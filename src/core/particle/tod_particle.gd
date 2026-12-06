@@ -3,8 +3,12 @@ extends Node2D
 ## 一次性原版粒子系统（`Sexy.TodLib::TodParticleSystem` 的简化版）：播完自己 `queue_free()`。
 ##
 ## 与 `PlantingEffect`（`src/battle/plant/planting_effect.gd`）同一套口径 —— 参数逐项照原版
-## `.xml`，**原版 tick 100 次/秒**：
-##   · `LaunchSpeed` / `ParticleSpinSpeed` / `Acceleration` 都是「每 tick」量，运行时 ×0.01；
+## `.xml`，**原版 tick 100 次/秒**。`.xml` 里的量都是「每 tick」口径（原版 `SpawnParticle()` 拿到
+## 后统一 ×0.01 写进 `mVelocity` / `mSpinPosition`），折成本作的「每秒」单位是：
+##   · `LaunchSpeed` → px/秒（数值不变：0.01 px/tick × 100 tick/秒）；
+##   · `ParticleSpinSpeed` → 度/秒（同前，数值不变）；
+##   · `Acceleration` → px/秒²，**×100**（每 tick 加 0.01a px/tick = 每 tick 加 a px/秒 = a × 100 px/秒²）。
+##     漏掉这个 ×100 重力会小两个数量级，掉头 / 掉胳膊 / 掉头盔的粒子会一路往上飘出屏幕；
 ##   · `LaunchAngle` 单位是度，`0` = 正下方（方向 = `(sin θ, cos θ)`，180° 即正上方）；
 ##   · `Friction` 每 tick 先把速度乘 `1 - f`，再加速度；
 ##   · `SystemAlpha "1,95 0,100"` → 前 95% 全不透明，最后 5% 线性淡到 0；
@@ -90,8 +94,8 @@ class Particle:
 	var age: float = 0.0
 	## 总共能活多少秒（`ParticleDuration` 折成秒）
 	var duration: float = 0.01
-	## 是否已经碰过地面（`GroundConstraint` 只弹一次）
-	var grounded := false
+	## 落地自转系数（原版 `CollisionSpin` 轨道的每颗粒子插值）：整条命里不变，落地时乘上速度 y
+	var collision_spin := 0.0
 
 ## 参数表（调用方给的 `.xml` 翻译结果）
 var _definition: Dictionary = {}
@@ -239,6 +243,11 @@ func _make_particle() -> Particle:
 		particle.spin = deg_to_rad(float(_definition.get("spin_start", 0.0)))
 	particle.spin_speed = _random_spin_speed(
 		float(_definition.get("spin_min", 0.0)), float(_definition.get("spin_max", 0.0)))
+	## 原版 `CollisionSpin` 轨道按 `mParticleInterp` 每颗粒子取一个固定随机值，
+	## 落地那一下才用；这里同样整条命只抽一次
+	particle.collision_spin = randf_range(
+		float(_definition.get("collision_spin_min", 0.0)),
+		float(_definition.get("collision_spin_max", 0.0)))
 	## 原版 `SpawnParticle()` 末尾也调一次更新，这里按一个 tick 的量先走一步
 	_advance(particle, 1.0 / TICKS_PER_SECOND)
 	return particle
@@ -316,7 +325,7 @@ func _advance(particle: Particle, delta: float) -> bool:
 	particle.time_value = clampf(
 		particle.age / maxf(particle.duration - 1.0 / TICKS_PER_SECOND, 1.0 / TICKS_PER_SECOND),
 		0.0, 1.0)
-	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（每秒 + a）
+	## 粒子场：先摩擦（速度 ×(1-f)），后加速度（原版每 tick `mVelocity += 0.01a`）
 	## 摩擦是「每 tick 乘一次」，折成秒就是 `(1-f)^(delta*100)`
 	var friction_x := clampf(float(_definition.get("friction_x", 0.0)), 0.0, 1.0)
 	var friction_y := clampf(float(_definition.get("friction_y", 0.0)), 0.0, 1.0)
@@ -324,9 +333,11 @@ func _advance(particle: Particle, delta: float) -> bool:
 	particle.velocity = Vector2(
 		particle.velocity.x * pow(1.0 - friction_x, tick_step),
 		particle.velocity.y * pow(1.0 - friction_y, tick_step))
+	## 加速度的「每 tick」口径折成 px/秒² 要 ×100（见文件头）：
+	## 少了它重力小 100 倍，掉头喷出来的头会一直往上飞、飞出屏幕
 	particle.velocity += Vector2(
 		float(_definition.get("accel_x", 0.0)),
-		float(_definition.get("accel_y", 0.0))) * delta
+		float(_definition.get("accel_y", 0.0))) * TICKS_PER_SECOND * delta
 	particle.offset += particle.velocity * delta
 	particle.spin += particle.spin_speed * delta
 	particle.age += delta
@@ -339,22 +350,21 @@ func _advance(particle: Particle, delta: float) -> bool:
 	return true
 
 
-## 原版 `GroundConstraint` + `CollisionReflect`：掉到地面就夹住，按系数反弹并换成落地自转
+## 原版 `GroundConstraint` + `CollisionReflect` / `CollisionSpin`：掉到地面就夹住，
+## 按系数反弹并把自转换成「落地自转」。原版这个场**每个 tick 都判一次**（`mPosition.y`
+## 一旦又低于地面就再弹），所以头会在地面上越弹越低，而不是贴住不动、也不会再飞回去。
 func _apply_ground_constraint(particle: Particle) -> void:
 	if not _definition.has("ground_y"):
 		return
 	var ground_y := float(_definition.get("ground_y", 0.0))
-	if particle.offset.y < ground_y:
+	if particle.offset.y <= ground_y:
 		return
 	particle.offset.y = ground_y
-	if particle.grounded:
-		return
-	particle.grounded = true
 	var bounce := clampf(float(_definition.get("bounce", 0.0)), 0.0, 1.0)
+	## 原版 `mSpinVelocity = mVelocity.y * (CollisionSpin / 1000)`（px/tick × 弧度/tick）；
+	## 本作速度是 px/秒、自转是弧度/秒，两边各差 100 倍正好抵消，公式数值不变
+	particle.spin_speed = particle.velocity.y * particle.collision_spin / 1000.0
 	particle.velocity = Vector2(particle.velocity.x * bounce, -particle.velocity.y * bounce)
-	particle.spin_speed = _random_spin_speed(
-		float(_definition.get("collision_spin_min", 0.0)),
-		float(_definition.get("collision_spin_max", 0.0)))
 
 
 ## 原版 `SystemAlpha` 轨道：`alpha_fade_from`（0.95）之前恒 1，之后线性淡到 0
