@@ -216,17 +216,26 @@ func setup(bank: SeedBank) -> bool:
 			func(index: int, reason: String) -> void: packet_rejected.emit(index, reason))
 	else:
 		Log.warn("战斗 HUD：本关没有可用卡片，卡槽栏只占位")
-	_sync_shovel_visible()
 	_shovel_button.position.x = SHOVEL_BANK_X + SeedBankWidget.get_extra_width(count)
+	## 卡槽栏重建后是新节点，选卡界面还占着屏时要按当前状态重贴一次
+	_apply_chooser_state()
 	return true
 
 
-## 选卡界面打开 / 关闭：卡片由选卡界面画在卡槽位置上，HUD 这边先藏卡片与铲子
-## （原版过场里 `mShowShovel = false`；底板与阳光数仍留在屏幕上）
+## 选卡界面打开 / 关闭：卡片 / 铲子 / 菜单木牌都由选卡界面自己画在同一批位置上，
+## HUD 这边先藏起来（原版过场 `CutScene::StartLevelIntro()`：`mShowShovel = false`、
+## Board 的 `mMenuButton->mBtnNoDraw = true`；底板与阳光数仍留在屏幕上）
 func set_chooser_mode(active: bool) -> void:
 	_chooser_mode = active
+	_apply_chooser_state()
+
+
+## 把「选卡界面占屏」这一状态贴到卡槽卡片 / 铲子 / 菜单木牌上
+func _apply_chooser_state() -> void:
 	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
-		_seed_bank_ui.set_packets_visible(not active)
+		_seed_bank_ui.set_packets_visible(not _chooser_mode)
+	if _menu_button != null:
+		_menu_button.visible = not _chooser_mode
 	_sync_shovel_visible()
 
 
