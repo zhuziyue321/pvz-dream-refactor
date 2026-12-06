@@ -36,7 +36,7 @@ func _wake() -> void:
 	var under := get_plant_under()
 	if under != null and under.is_asleep():
 		under.wake_up()
-	if not play_action(&"crumble", false, 1.0):
+	if not play_action(&"crumble", false, 1.0, Plant.TRANSITION_BLEND_SECONDS):
 		_fallback = 0.0
 
 
@@ -54,11 +54,13 @@ func _finish() -> void:
 	plant.die()
 
 
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+## [param blend_seconds] 换动作的姿势混合（原版 `PlayBodyReanim()` 的 `theBlendTime`）
+func play_action(role: StringName, loop: bool, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
-	return plant.play_animation(anim_name, loop, speed)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 #endregion

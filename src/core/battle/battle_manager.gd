@@ -891,6 +891,7 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0,
 		return null
 	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
 	zombie.set_shadow_night(is_night_stage())
+	_apply_level_zombie_scale(zombie)
 	zombie.from_wave = maxi(wave_number, 0)
 	zombie.set_cell(lane)
 	var offset := _spawn_offset_x(zombie_id) + extra_offset_x
@@ -920,6 +921,7 @@ func spawn_summoned_zombie(zombie_id: StringName, lane: int, at: Vector2,
 	if zombie == null:
 		return null
 	zombie.set_shadow_night(is_night_stage())
+	_apply_level_zombie_scale(zombie)
 	zombie.from_wave = maxi(wave_number, 0)
 	zombie.set_cell(lane)
 	var y := at.y
@@ -969,6 +971,13 @@ func _spawn_offset_x(zombie_id: StringName) -> float:
 		return POLE_VAULTER_SPAWN_EXTRA \
 			+ _spawn_rng.randf_range(0.0, POLE_VAULTER_SPAWN_RANDOM)
 	return _spawn_rng.randf_range(0.0, ZOMBIE_SPAWN_RANDOM_OFFSET)
+
+
+## 关卡整只缩放（原版 `mScaleZombie`）：小小大僵尸全关 0.5，其余关不动
+func _apply_level_zombie_scale(zombie: Zombie) -> void:
+	if level == null or is_equal_approx(level.zombie_scale, 1.0):
+		return
+	zombie.set_body_scale(level.zombie_scale)
 
 
 ## 让本场小推车从屏幕外依次滚进来（按行从下到上发车，间隔 0.05 秒）

@@ -55,6 +55,10 @@ const CRACK_PARTICLE_Z_OFFSET := 4
 var _stage := 0
 var _face: Sprite2D = null
 var _textures: Array[Texture2D] = []
+## 覆盖哪条轨道 / 碎屑落点：坚果墙是 `Anim_face` + (40, 10)，高坚果是 `Anim_idle` + 同一点
+var _crack_track := FACE_TRACK
+var _particle_offset := CRACK_PARTICLE_OFFSET
+var _particle_definition: Dictionary = CRACK_PARTICLES
 
 
 func _ready() -> void:
@@ -62,11 +66,19 @@ func _ready() -> void:
 	process_priority = 20
 	if plant == null or plant.animator == null:
 		return
-	for path: String in NUT_TEXTURES:
-		_textures.append(AssetRegistry.get_texture(path))
-	_face = plant.animator.get_sprite(FACE_TRACK)
+	_crack_track = StringName(param(&"crack_track", FACE_TRACK))
+	var paths: Array = param(&"crack_textures", NUT_TEXTURES)
+	for path: Variant in paths:
+		_textures.append(AssetRegistry.get_texture(String(path)))
+	var offset: Variant = param(&"particle_offset", CRACK_PARTICLE_OFFSET)
+	if offset is Vector2:
+		_particle_offset = offset
+	var particle: Variant = param(&"particles", null)
+	if particle is Dictionary:
+		_particle_definition = particle
+	_face = plant.animator.get_sprite(_crack_track)
 	if _face == null:
-		Log.warn("坚果：场景里没有 %s 轨道，裂纹不生效" % FACE_TRACK)
+		Log.warn("坚果：场景里没有 %s 轨道，裂纹不生效" % _crack_track)
 		return
 	_stage = _crack_stage()
 	_apply_texture(_stage)
@@ -117,6 +129,6 @@ func _spawn_crack_particles() -> void:
 	var parent := plant.get_parent()
 	if parent == null:
 		return
-	var definition: Dictionary = CRACK_PARTICLES.duplicate()
+	var definition: Dictionary = _particle_definition.duplicate()
 	definition["z_index"] = plant.z_index + CRACK_PARTICLE_Z_OFFSET
-	TodParticle.spawn(parent, plant.position + CRACK_PARTICLE_OFFSET, definition)
+	TodParticle.spawn(parent, plant.position + _particle_offset, definition)

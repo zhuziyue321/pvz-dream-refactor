@@ -31,6 +31,8 @@ func _init() -> void:
 ## 首通奖励走 `LootAwards`：第 18 关是毁灭菇种子包。
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	## 戴夫的卡槽推销排在开场预览之前（原版 `CutScene` 的开场段）
+	await dave_sell_card_slot()
 	await preview_zombie()
 	await spawn_graves()
 	await choose_card()

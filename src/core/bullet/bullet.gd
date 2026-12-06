@@ -16,7 +16,8 @@ extends Entity
 ##
 ## 效果：`chills` 这类**数据标记**不在这里结算 —— 它们随伤害字典（`DamageKeys`）交给受伤实体
 ## （僵尸的 `_on_damaged()` 认 `chill`），模组因此能在 `entity.damage` 里增删效果。
-## 溅射 / 眩晕等还没接的效果、命中演出（`_after_hit()`）与收场（`_play_default_death()`）留给子类覆盖。
+## 溅射（`is_splash()`）在 `_after_hit()` 里按原版 `DoSplashDamage()` 结算（同行 1/3 伤害、火球上限 40）；
+## 眩晕等还没接的效果、命中演出（`_after_hit()`）与收场（`_play_default_death()`）留给子类覆盖。
 ## **本类不认识任何具体子弹**。
 ##
 ## 建法：
@@ -33,6 +34,10 @@ signal hit_target(target: Entity)
 
 ## 原版逻辑帧率（100 tick/s）：数据表里的速度 / 自转 / 抛物线加速度都是每 tick 口径
 const TICKS_PER_SECOND := 100.0
+## 溅射框在原弹体框基础上向右加宽的量（原版 `DoSplashDamage()`：`aDamageRect.mWidth += 100`）
+const SPLASH_EXTRA_WIDTH := 100.0
+## 火球单目标溅射伤害上限（原版 `if (fireball && aSplashDamage > 40) aSplashDamage = 40`）
+const FIREBALL_SPLASH_CAP := 40
 
 ## 定义（`setup()` 成功后才有）
 var definition: BulletDef = null
@@ -61,6 +66,8 @@ var _accel_y: float = 0.0
 var _target: Node2D = null
 ## 本次飞行已结算过的目标（实例 id；带穿透的子弹不能对同一个目标打两次）
 var _hit_targets: Array[int] = []
+## 单发弹道覆盖（三重射手的上下两颗是 `MOTION_THREEPEATER`，中间那颗照豌豆直线）
+var _motion_override: StringName = &""
 
 
 #region 装配
@@ -152,6 +159,18 @@ func _z_index_offset() -> int:
 
 
 #region 发射 / 运动
+## 单发覆盖弹道（三重射手）：在 `launch()` 之前设，空 = 照定义
+func set_motion_override(motion: StringName) -> void:
+	_motion_override = motion
+
+
+## 本颗子弹实际用的弹道
+func get_motion() -> StringName:
+	if _motion_override != &"":
+		return _motion_override
+	return definition.motion if definition != null else &""
+
+
 ## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用
 func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> void:
 	if definition == null:
@@ -166,7 +185,7 @@ func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> v
 	_spin_deg = definition.rotation_deg
 	_spin_rate_deg = definition.spin_per_tick() * TICKS_PER_SECOND
 	var backwards := false
-	match definition.motion:
+	match get_motion():
 		BulletDef.MOTION_STRAIGHT, BulletDef.MOTION_PUFF:
 			velocity = Vector2(speed, 0.0)
 		BulletDef.MOTION_BACKWARDS:
@@ -209,7 +228,7 @@ func advance(delta: float) -> void:
 ## 弹道：默认按 `BulletDef.motion` 推进；新运动类型覆盖它
 func _drive(delta: float) -> void:
 	var ticks := delta * TICKS_PER_SECOND
-	match definition.motion:
+	match get_motion():
 		BulletDef.MOTION_LOBBED:
 			velocity.y += _accel_y * delta
 			position += velocity * delta
@@ -381,6 +400,44 @@ func _after_hit(target: Entity) -> void:
 	var zombie := target as Zombie
 	if zombie != null:
 		ZombieParticles.hit(zombie, self)
+	if definition != null and definition.is_splash():
+		_apply_splash(target)
+
+
+## 溅射（原版 `Projectile::DoSplashDamage()`）：主目标之外、同一行的僵尸再吃 1/3 伤害
+##
+## 判定口径：弹体框向**右**加宽 100（原版 `aDamageRect.mWidth += 100`），只算横轴；
+## 火球 / 西瓜 / 冰西瓜只溅本行（`IsZombieHitBySplash()` 的行偏差为 0），
+## 火球的单目标溅射上限 40（`mDamage / 3`，40 已到顶）。
+func _apply_splash(primary: Entity) -> void:
+	var parent := get_parent()
+	if parent == null or definition == null:
+		return
+	var rect := get_collision_rect()
+	rect.size.x += SPLASH_EXTRA_WIDTH
+	var splash_damage := damage / 3
+	if definition.burns() and splash_damage > FIREBALL_SPLASH_CAP:
+		splash_damage = FIREBALL_SPLASH_CAP
+	if splash_damage <= 0:
+		return
+	var damage_type := DamageKeys.TYPE_FIRE if definition.burns() else DamageKeys.TYPE_EXPLOSION
+	for child: Node in parent.get_children():
+		var zombie := child as Zombie
+		if zombie == null or zombie == primary or not zombie.is_alive():
+			continue
+		if not zombie.is_boss() and zombie.lane != lane:
+			continue
+		if not zombie.effected_by_damage(definition.damage_flags):
+			continue
+		if rect_overlap_x(rect, zombie.get_zombie_rect()) < 0.0:
+			continue
+		zombie.take_damage(DamageKeys.create(splash_damage, self, 0, damage_type))
+
+
+## 只算横轴的重叠量（溅射沿用原版 `GetRectOverlap()` 的口径）
+static func rect_overlap_x(a: Rect2, b: Rect2) -> float:
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+			- maxf(a.position.x, b.position.x)
 #endregion
 
 

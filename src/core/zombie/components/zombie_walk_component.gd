@@ -56,14 +56,21 @@ func roll_default_speed() -> void:
 	speed = randf_range(ZombieDef.DEFAULT_WALK_SPEED_MIN, ZombieDef.DEFAULT_WALK_SPEED_MAX)
 
 
+## 直接写速度（原版 `UpdateZombieSnorkel()` 进水后固定 `mVelX = 0.2`）
+func set_speed(value: float) -> void:
+	speed = maxf(value, 0.01)
+
+
 ## 平均每 tick 位移（px/tick；实际推进逐帧读动画，这里只给量级 / 回归用）
 ##
-## 有 `_ground` 轨道：一个循环走完整段位移的距离除以循环时长（= `0.47 × mVelX × 帧数/(帧数-1)`）；
-## 没有：原版就是每 tick 走满 `mVelX`。
+## 有 `_ground` 轨道：一个循环走完整段位移的距离除以循环时长（= `0.47 × mVelX × 帧数/(帧数-1)`），
+## 再乘 `mScaleZombie`（原版 `aSpeed = GetTrackVelocity("_ground") * mScaleZombie`）；
+## 没有：原版就是每 tick 走满 `mVelX`（这一支不乘缩放）。
 func get_speed_per_tick() -> float:
 	var frames := float(_ground_metrics().get("frames", 0))
 	if frames > 1.0:
-		return speed * GROUND_RATE_CONSTANT * SECONDS_PER_TICK * frames / (frames - 1.0)
+		return speed * GROUND_RATE_CONSTANT * SECONDS_PER_TICK * frames / (frames - 1.0) \
+			* _body_scale()
 	return speed
 
 
@@ -74,7 +81,8 @@ func get_speed_per_second() -> float:
 
 ## 原版 `Zombie::UpdateAnimSpeed()` 给这只僵尸算出的动画帧率（fps，12 = reanim 原帧率）
 ##
-## `rate = mVelX * 帧数 / 整段位移 * 47`，正常走路时约等于 `mVelX * 0.94 * 47`。
+## `rate = mVelX * 帧数 / 整段位移 * 47 / mScaleZombie`，正常走路时约等于 `mVelX * 0.94 * 47`。
+## 缩到 0.5 的僵尸帧率翻倍（小腿倒得快），位移那一端再乘回 0.5，世界速度不变。
 ## 返回 0 = 走路动画里没有 `_ground` 轨道，调用方按 `mAnimTicksPerFrame` 自行折算。
 func get_anim_rate() -> float:
 	var metrics := _ground_metrics()
@@ -82,7 +90,7 @@ func get_anim_rate() -> float:
 	var distance := absf(float(metrics.get("distance", 0.0)))
 	if frames <= 0.0 or distance < 0.001:
 		return 0.0
-	return speed * frames / distance * GROUND_RATE_CONSTANT
+	return speed * frames / distance * GROUND_RATE_CONSTANT / _body_scale()
 
 
 ## 冰冻倍率（宿主还在才读，避免已释放对象）
@@ -138,8 +146,13 @@ func _take_step(delta: float) -> float:
 	## 太空步的 `_ground` 是往负方向走的（角色相对地面向后），循环回卷那一下是正跳；
 	## 普通走路反过来：正走、回卷是负跳。两种都取「真正迈出去的那一段」。
 	if _zombie.get_walk_role() == ZombieDef.ROLE_MOONWALK:
-		return -step if step < 0.0 else 0.0
-	return step if step > 0.0 else 0.0
+		return -step * _body_scale() if step < 0.0 else 0.0
+	return step * _body_scale() if step > 0.0 else 0.0
+
+
+## 宿主当前缩放倍率（没有宿主按 1.0）
+func _body_scale() -> float:
+	return _zombie.get_body_scale() if _zombie != null else 1.0
 
 
 ## 正前方在世界上是 +x 还是 -x：僵尸原画朝左（不镜像时前进方向是 -x），掉头后 Body 翻过来变 +x

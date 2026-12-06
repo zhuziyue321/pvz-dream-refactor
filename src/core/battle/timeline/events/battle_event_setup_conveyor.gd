@@ -14,13 +14,15 @@ var cards: Array[StringName] = []
 var weights: Array[Dictionary] = []
 ## 开局已有的卡；空 = 关卡字段
 var initial_cards: Array[StringName] = []
+## 开转后第一张卡的间隔（秒）；-1 = 关卡字段（`conveyor_initial_delay`）
+var initial_delay: float = -1.0
 
 
 func run(host: Node) -> void:
 	if host == null:
 		return
 	if host.has_method(HOST_METHOD):
-		host.call(HOST_METHOD, cards, weights, initial_cards)
+		host.call(HOST_METHOD, cards, weights, initial_cards, initial_delay)
 	else:
 		Log.warn("装配传送带：宿主没有 %s()，这一步被跳过" % HOST_METHOD)
 	await wait_seconds(host, 0.0)

@@ -80,8 +80,22 @@ const CHILL_SECONDS := 10.0
 const ICE_TINT := Color(0.5882353, 0.5882353, 2.0)
 ## 原版 `ApplyChill()` 首次命中播 `FoleyType::FOLEY_FROZEN`
 const FROZEN_FOLEY := "res://pak/sounds/frozen.ogg"
+## 进水那一拍的水花声（原版 `PoolSplash(true)` 的 `FoleyType::FOLEY_ZOMBIESPLASH`）
+const POOL_SPLASH_SOUND := "res://pak/sounds/zombiesplash.ogg"
+## 潜水僵尸跳水入水声（原版 `UpdateZombieSnorkel()` 的 `FOLEY_ZOMBIE_ENTERING_WATER`）
+const WATER_ENTER_SOUND := "res://pak/sounds/zombie_entering_water.ogg"
+## 出水那一拍（原版 `PoolSplash(false)` 的 `FoleyType::FOLEY_PLANT_WATER`）
+const WATER_EXIT_SOUND := "res://pak/sounds/plant_water.ogg"
+## 原版 `Zombie::DragUnder()`：`mZombieHeight = HEIGHT_DRAGGED_UNDER`，绘制时整体往下沉
+const DRAG_UNDER_SINK := 22.0
 ## 原版 `Zombie::GetZombieRect()` 的默认框（相对僵尸原点；其余僵尸类型共用这一份）
 const ZOMBIE_RECT := Rect2(36.0, 0.0, 42.0, 115.0)
+## 潜水僵尸泳姿的啃食框（原版 `PHASE_SNORKEL_WALKING_IN_POOL` 的 `Rect(-5, 0, 55, 115)`）
+const SNORKEL_POOL_ATTACK_RECT := Rect2(-5.0, 0.0, 55.0, 115.0)
+## 原版 `mWidth`：走回头（`IsWalkingBackwards()`）时受击框按 `mWidth - x - w` 水平镜像
+const ZOMBIE_BODY_WIDTH := 120.0
+## 棋盘宽（原版 `WIDE_BOARD_WIDTH` = 800）：场外僵尸不吃伤害
+const BOARD_WIDTH := 800.0
 ## 伤害数字的层级偏移：压在本行僵尸之上、下一行实体之下（行步长 50）
 const DAMAGE_NUMBER_Z_OFFSET := 2
 ## 掉胳膊：原版 `SetupReanimForLostArm()` 按类型分支 —— 只藏**下臂和手**，
@@ -162,6 +176,8 @@ const VAULT_POLE_TRACKS: Array[StringName] = [
 const MAD_HEAD_TEXTURE := "res://pak/reanim/Zombie_paper_madhead.png"
 ## 撑杆跳起跳动画倍率（原版 `ApplyAnimRate(24.0)` → 24 / 12 fps）
 const JUMP_ANIM_SPEED := 2.0
+## 潜水僵尸上浮动画倍率（原版 `PlayZombieReanim("anim_uptoeat", ..., 24.0f)`）
+const SURFACE_ANIM_SPEED := 24.0 / REANIM_FPS
 ## 从墓碑里爬出来的时长（原版 `mPhaseCounter = 150`，1.5 秒）
 const RISE_SECONDS := 1.5
 ## 爬出时的起始下沉量（原版 `mAltitude` 从 -200 线性抬到 0）
@@ -223,6 +239,12 @@ const ANIM_VAULT := &"vault"
 const ANIM_DIE := &"die"
 ## 读报：看傻（once-and-hold）与暴走后的两套动作
 const ANIM_GASP := &"gasp"
+## 潜水僵尸上浮啃食（`uptoeat` 播完接 `eat`，见 `play_eat()`）
+const ANIM_SURFACE := &"surface"
+## 潜水僵尸跳水（`jumpinpool`，播一次停住；跳完由 `ZombiePoolComponent` 接泳姿）
+const ANIM_JUMP_IN := &"jumpinpool"
+## 在水里淹死：普通系播 `waterdeath`（只往下沉，不做倒地那一套）
+const ANIM_DIE_WATER := &"die_water"
 ## 舞王 / 伴舞：太空步入场、指天定格、举手循环
 const ANIM_MOONWALK := &"moonwalk"
 const ANIM_POINT := &"point"
@@ -252,6 +274,8 @@ var newspaper: ZombieNewspaperComponent = null
 ## 舞王 / 伴舞的循环（按类型建各自的组件）
 var dancer: ZombieDancerComponent = null
 var backup_dancer: ZombieBackupDancerComponent = null
+## 泳池进出（原版 `CheckForPool()`）：挂鸭子圈 / 潜水僵尸入水，只有水道行会动
+var pool: ZombiePoolComponent = null
 
 ## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
 var summon_service: Callable = Callable()
@@ -270,8 +294,18 @@ var _chill_left := 0.0
 var _rise_left := 0.0
 ## 从墓碑升起的总时长（算高度曲线用）
 var _rise_total := 0.0
+## 出土时画面下沉量（原版 `mAltitude` 的负值，即 `GetDrawPos().mBodyY`）：碰撞框跟着走
+var _body_offset_y := 0.0
 ## 冰封剩余秒数（原版 `mIceTrapCounter`）：大于 0 时完全不动
 var _freeze_left := 0.0
+
+## 整只缩小倍率（原版 `mScaleZombie`）：1.0 = 原尺寸；小小大僵尸 = 0.5
+##
+## 只影响画面 / 血量 / 走路节奏，**不改碰撞框**（原版 `GetZombieRect()` 也不乘它），
+## 所以子弹照样打得中、撑杆跳的宽框也不用另算。用 `set_body_scale()` 设。
+var body_scale := 1.0
+## 缩小时画面的额外偏移（原版 `GetDrawPos()`：橄榄球 `anOffsetY += 20 - 20 * s`）
+var _scale_offset := Vector2.ZERO
 
 ## 是否已经进屋（信号只发一次）
 var _house_reached := false
@@ -286,8 +320,16 @@ var _motion_hold := false
 var _newspaper_mad := false
 ## 行走时读哪一支 `_ground`：太空步 / 舞蹈走步会临时覆盖（默认 `walk`）
 var _walk_role_override := &""
+## 是否已进入水道水面（原版 `mInPool`）：鸭子圈 / 水面波纹只在进水后显示，
+## 潜水僵尸进水后改播 `swim`。进出判定在 `ZombiePoolComponent`
+var _in_pool := false
+## 潜水僵尸当前是不是「泳姿」（原版 `mInPool` 且不在出水那一段）：
+## 出水 / 呆在岸上时仍是 `_in_pool`，但走路要换回 `walk`
+var _swimming := false
 ## 是否已被推车碾到（状态单独存一份，避免同一帧多次 `mow_down()`）
 var _mowed := false
+## 是否已被缠绕水草抓住 / 正在被拖下水（原版 `HEIGHT_DRAGGED_UNDER`）
+var _dragged_under := false
 ## 是否已经被烧过（原版 `mZombieBurnt`：同一只只烧一次，活下来的也不再变炭黑）
 var _burned := false
 ## 倒地动画播完后的尸体淡出（原版 `mZombieFade`）：剩余 tick 数
@@ -320,6 +362,46 @@ func setup(def: ZombieDef) -> bool:
 		set_faction(Entity.Faction.ZOMBIE)
 		_setup_behavior()
 	return ok
+
+
+## 整只缩小（原版 `ZombieInitialize()` 的 `mScaleZombie = 0.5f` 一条龙）
+##
+##   · 画面：reanim 绕脚底 `(30,120)` 缩到 `s`（原版 `GetDrawPos()` 的 `30 - 30s` / `120 - 120s`），
+##     橄榄球僵尸再让 `20 - 20s`；影子缩到 `s`、左让 `20 - 20s`；
+##   · 血量：本体 / 头盔 / 护盾一起乘 `s*s`（原版三处 `/= 4`，正好是 `s = 0.5`）；
+##   · 走路：位移按 `s` 缩、动画帧率按 `1/s` 放（`UpdateZombieWalking()` / `UpdateAnimSpeed()`），
+##     世界速度不变、小腿倒得更快 —— 行走组件读 [member body_scale]。
+##
+## 必须在 `setup()` 之后、入树之前调；碰撞框 / 啃食框照原版**不缩**。
+func set_body_scale(value: float) -> void:
+	if value <= 0.0 or is_equal_approx(value, body_scale):
+		return
+	body_scale = value
+	var factor := value * value
+	if health != null and definition != null:
+		health.setup(maxi(floori(float(definition.body_health) * factor), 1))
+	if helmet_max_health > 0:
+		helmet_max_health = maxi(floori(float(helmet_max_health) * factor), 1)
+		helmet_health = helmet_max_health
+	if shield_max_health > 0:
+		shield_max_health = maxi(floori(float(shield_max_health) * factor), 1)
+		shield_health = shield_max_health
+	if animator != null:
+		animator.set_draw_scale(value)
+	## 原版 `GetDrawPos()`：橄榄球的大头小身要往上收一点，脚才踩在原位
+	_scale_offset = Vector2.ZERO
+	if definition != null and definition.id == &"pvz:football":
+		_scale_offset.y = 20.0 * (1.0 - value)
+	_apply_rise_offset(_body_offset_y)
+	var profile := _shadow_profile()
+	if shadow != null and profile != null:
+		shadow.set_scale_factor(profile.scale_factor * value)
+		shadow.set_shadow_offset(profile.offset + Vector2(20.0 * value - 20.0, 0.0))
+
+
+## 当前缩放倍率（行走组件算位移 / 动画帧率用）
+func get_body_scale() -> float:
+	return body_scale
 
 
 ## 建行为组件（行走 / 啃食）：只创建、不入树由 `setup()` 的 `add_child()` 完成
@@ -360,6 +442,13 @@ func _setup_behavior() -> void:
 		add_child(backup_dancer)
 		backup_dancer.setup(self)
 
+	## 泳池进出：每只都挂，组件自己判「本场是不是泳池 / 这一行是不是水道」后直接退场，
+	## 这样前院 / 屋顶关没有额外分支，模组换地图也不用再改这里
+	pool = ZombiePoolComponent.new()
+	pool.name = "PoolComponent"
+	add_child(pool)
+	pool.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -385,7 +474,7 @@ func _setup_animation_states() -> void:
 	## 原版 `GetDrawPos()` 的按类型绘制偏移（撑杆跳 -6/-11）：只挪画面，不动逻辑坐标，
 	## 影子是按 `mPos` 另算的，所以挪 Animator 这一个节点就够
 	if animator != null:
-		animator.position = ZombieDef.get_draw_offset(id)
+		animator.position = ZombieDef.get_draw_offset(id) + _scale_offset
 	anim_state.register(ANIM_WALK, Callable(self, "_state_walk_role"), true,
 			Callable(self, "_walk_anim_speed"))
 	anim_state.register(ANIM_EAT, Callable(self, "_state_eat_role"), true,
@@ -400,6 +489,19 @@ func _setup_animation_states() -> void:
 	anim_state.register(ANIM_MOONWALK, ZombieDef.ROLE_MOONWALK, true, 24.0 / 24.0)
 	anim_state.register(ANIM_POINT, ZombieDef.ROLE_POINT, false, 24.0 / 24.0)
 	anim_state.register(ANIM_ARMRAISE, ZombieDef.ROLE_ARMRAISE, true, 18.0 / 24.0)
+	## 潜水僵尸出水面啃食（原版 `PHASE_SNORKEL_UP_TO_EAT` 的 `anim_uptoeat`，rate 24）：
+	## 播完在 `_on_animation_state_finished()` 里切 `eat`，所以这里不给 fallback
+	if definition != null and definition.is_snorkel():
+		anim_state.register(ANIM_SURFACE, ZombieDef.ROLE_SURFACE, false, SURFACE_ANIM_SPEED)
+		## 跳水：原版 `PlayZombieReanim("anim_jumpinpool", PLAY_ONCE_AND_HOLD, 20, 16.0f)`
+		anim_state.register(ANIM_JUMP_IN, ZombieDef.ROLE_JUMP_IN_POOL, false, 16.0 / REANIM_FPS)
+		if not anim_state.state_finished.is_connected(_on_animation_state_finished):
+			anim_state.state_finished.connect(_on_animation_state_finished)
+	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
+	if definition != null and not definition.is_snorkel() \
+			and definition.has_animation(ZombieDef.ROLE_WATER_DEATH):
+		anim_state.register(ANIM_DIE_WATER, ZombieDef.ROLE_WATER_DEATH, false,
+				Callable(self, "_die_anim_speed"), &"", true)
 
 
 ## 状态机要的走路角色（撑杆跳过之前 `run`）
@@ -507,6 +609,9 @@ func play_walk(blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
 func get_walk_role() -> StringName:
 	if _walk_role_override != &"":
 		return _walk_role_override
+	## 潜水僵尸在水里只露呼吸管（原版 `PHASE_SNORKEL_WALKING_IN_POOL` 播 `anim_swim`）
+	if is_swimming():
+		return ZombieDef.ROLE_SWIM
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
 		return ZombieDef.ROLE_RUN
 	if _newspaper_mad:
@@ -532,10 +637,18 @@ func get_ground_metrics(role: StringName) -> Dictionary:
 ## 啃食（循环）：啃植物时切过去；伤害结算由 `ZombieEatComponent` 每 4 tick 结一次
 ##
 ## 走路姿势 → 吃第 0 帧同样混 `TRANSITION_BLEND_SECONDS`（原版 `StartEating()` 的 20）。
+## 潜水僵尸在水里要先上浮：先播一次 `uptoeat`（混 0.2 秒），播完由
+## `_on_animation_state_finished()` 接 `eat`（原版 `PHASE_SNORKEL_UP_TO_EAT` → `EATING_IN_POOL`）。
 func play_eat() -> bool:
 	if state == State.DIE:
 		return false
+	var entering := state != State.EAT
 	state = State.EAT
+	if entering and is_swimming():
+		if play_state(ANIM_SURFACE, false, false, AnimationStateMachine.NO_SPEED,
+				TRANSITION_BLEND_SECONDS):
+			return true
+		## 没有 `uptoeat` 的品种（模组）直接出水啃：宁可少一段过渡也别站着不动
 	return play_state(ANIM_EAT, false, false, AnimationStateMachine.NO_SPEED,
 			TRANSITION_BLEND_SECONDS)
 
@@ -546,6 +659,21 @@ func start_eating() -> void:
 		play_eat()
 
 
+## 潜水僵尸跳水（原版 `PHASE_SNORKEL_INTO_POOL` 的 `anim_jumpinpool`，16fps、播一次停住）
+##
+## 返回这段动画按倍率算的秒数；没有这条动画（模组品种）返回 0，调用方直接接泳姿
+func play_pool_jump() -> float:
+	if state == State.DIE:
+		return 0.0
+	if not play_state(ANIM_JUMP_IN, false, false, AnimationStateMachine.NO_SPEED, 0.0):
+		return 0.0
+	if animator == null or definition == null:
+		return 0.0
+	var anim_name := definition.get_animation_name(ZombieDef.ROLE_JUMP_IN_POOL)
+	var length := animator.get_animation_length(anim_name)
+	return length / (16.0 / REANIM_FPS)
+
+
 ## 目标没了 / 走开：切回走路（已在走或已死时忽略）
 func stop_eating() -> void:
 	if state == State.EAT:
@@ -554,6 +682,56 @@ func stop_eating() -> void:
 
 func is_eating() -> bool:
 	return state == State.EAT
+
+
+#region 水域：被缠绕水草抓住
+## 被缠绕水草缠住（原版 `Zombie::DragUnder()` 之前的「定住」段）：不再走、不再啃
+##
+## 原版到 `mStateCountdown == 50` 才 `DragUnder()`；在那之前僵尸还会被拽着挪，
+## 本作的藤蔓画在植物身上、不跟僵尸走，所以抓到的当下就把它钉住（差异记 `docs/模块/植物.md`）。
+func begin_pool_grab() -> void:
+	if not is_alive() or _dragged_under:
+		return
+	_dragged_under = true
+	if state == State.EAT:
+		state = State.WALK
+		play_walk(0.0)
+	state = State.STUN
+	_motion_hold = true
+	if walk != null:
+		walk.passive = true
+	if eat != null:
+		eat.target = null
+	if vault != null:
+		vault.set_process(false)
+
+
+## 往水里沉（原版 `Zombie::DragUnder()`）：整只往下挪一截、收影子、溅水
+func drag_under() -> void:
+	if not is_alive():
+		return
+	begin_pool_grab()
+	if animator != null:
+		animator.position.y += DRAG_UNDER_SINK
+	if shadow != null:
+		shadow.visible = false
+	pool_splash()
+
+
+## 正在被水草拖着（植物侧据此不重复抓同一只）
+func is_being_dragged() -> bool:
+	return _dragged_under
+
+
+## 脚下炸开一朵水花（原版 `Zombie::PoolSplash()`）
+func pool_splash() -> void:
+	if not is_inside_tree():
+		return
+	var parent := get_parent()
+	if parent == null:
+		return
+	OneShotEffect.spawn_splash(parent, position + Vector2(0.0, 10.0), z_index + 1)
+#endregion
 
 
 ## 现在能不能被行走组件推进：活着、不啃、不在撑杆跳腾空、不在定格（原版 `ZombieNotWalking()`）
@@ -613,11 +791,19 @@ func _advance_rise(delta: float) -> void:
 		_apply_rise_offset(0.0)
 
 
-## 只挪画面（原版 `mAltitude` 影响 `GetDrawPos()`，不动逻辑坐标 / 影子）
+## 只挪画面（原版 `mAltitude` 影响 `GetDrawPos()`，不动逻辑坐标 / 影子）；
+## 同一份下沉量写进 `_body_offset_y`，让碰撞框和画面一起走（原版 `mBodyY`）
 func _apply_rise_offset(offset: float) -> void:
+	_body_offset_y = offset
 	if animator == null:
 		return
-	animator.position = ZombieDef.get_draw_offset(id) + Vector2(0.0, offset)
+	animator.position = ZombieDef.get_draw_offset(id) + _scale_offset + Vector2(0.0, offset)
+
+
+## 泳池的沉浮量（原版 `mAltitude` 取负 = 画面往下沉多少）：
+## `ZombiePoolComponent` 每帧把 0 / 40 / 90 这类值传进来，碰撞框跟着走
+func set_visual_offset(offset: float) -> void:
+	_apply_rise_offset(offset)
 #endregion
 
 
@@ -712,12 +898,25 @@ func play_dance_raise() -> bool:
 
 
 ## 撑杆跳起跳前用宽框 `Rect(-29, 0, 70, 115)`，落地后与普通僵尸一样
+##
+## 照 `Zombie::GetZombieAttackRect()`：走回头时按 `mWidth` 镜像、再叠 `mBodyY`（出土时框跟着沉下去）。
+## 返回的是**相对僵尸原点**的框，调用方自己加 `position`。
 func get_attack_rect() -> Rect2:
+	var rect: Rect2
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
-		return definition.vault_rect
-	if definition != null and definition.attack_rect.size != Vector2.ZERO:
-		return definition.attack_rect
-	return ZombieEatComponent.ATTACK_RECT
+		rect = definition.vault_rect
+	elif pool != null and pool.is_swimming_phase():
+		## 原版 `PHASE_SNORKEL_WALKING_IN_POOL`：`mZombieAttackRect = Rect(-5, 0, 55, 115)`
+		## （整只往前趴，嘴比站姿更靠左）
+		rect = SNORKEL_POOL_ATTACK_RECT
+	elif definition != null and definition.attack_rect.size != Vector2.ZERO:
+		rect = definition.attack_rect
+	else:
+		rect = ZombieEatComponent.ATTACK_RECT
+	if is_mind_controlled():
+		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
+	rect.position.y += _body_offset_y
+	return rect
 
 
 ## 走路动画倍率：原版 `Zombie::UpdateAnimSpeed()`
@@ -994,12 +1193,9 @@ func take_hammer_hit() -> bool:
 	return true
 
 
-## 锤子判定用的框：出土期间画面整体抬高了，框跟着抬（原版 `GetZombieRect()` 含 `mAltitude`）
+## 锤子判定用的框：就是 `GetZombieRect()`（出土期间 `mBodyY` 已经把框压到地下）
 func get_hit_rect() -> Rect2:
-	var rect := get_zombie_rect()
-	if animator != null:
-		rect.position.y += animator.position.y - ZombieDef.get_draw_offset(id).y
-	return rect
+	return get_zombie_rect()
 
 
 ## 锤僵尸里按波次改走路速度（原版 `mVelX = RandRangeFloat(0.5, maxSpeed)`；
@@ -1041,11 +1237,18 @@ func _set_ice_tint(on: bool) -> void:
 
 
 ## 碰撞用的僵尸矩形（原版 `mZombieRect`）：圆心 / 矩形判定都问这里，别在组件里各写一份
+##
+## 照 `Zombie::GetZombieRect()` 的三处修正（本作只到前两处）：
+##   · `IsWalkingBackwards()`（魅惑 / 掉头走）时 `x = mWidth - x - w` 水平镜像；
+##   · 叠上 `mBodyY`（出土 / 腾空都是负海拔，框跟着画面一起走）；
+##   · 原版还有 `mClipHeight > CLIP_HEIGHT_LIMIT` 削高度 —— 墓碑遮挡裁剪没做，先不削。
 func get_zombie_rect() -> Rect2:
 	var rect := ZOMBIE_RECT
 	if definition != null and definition.zombie_rect.size != Vector2.ZERO:
 		rect = definition.zombie_rect
-	return Rect2(position + rect.position, rect.size)
+	if is_mind_controlled():
+		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
+	return Rect2(position + rect.position + Vector2(0.0, _body_offset_y), rect.size)
 #endregion
 
 
@@ -1165,6 +1368,88 @@ func is_aquatic() -> bool:
 	return definition != null and definition.is_aquatic()
 
 
+## 这一只在不在水里（原版 `mInPool`）
+func is_in_pool() -> bool:
+	return _in_pool
+
+
+## 潜水僵尸在水里：走路播 `swim`（只露呼吸管），啃食先 `uptoeat` 再 `eat`
+func is_swimming() -> bool:
+	return _swimming and definition != null and definition.is_snorkel()
+
+
+## 是不是潜在水里（原版 `EffectedByDamage()` 的 `submerged`）：
+## 只有潜水僵尸在泳姿、没在啃（啃食要上浮）时才成立
+func is_submerged() -> bool:
+	return pool != null and pool.is_submerged()
+
+
+## 潜水僵尸的泳姿开关（进出水那一段由 `ZombiePoolComponent` 切）
+func set_swimming(value: bool) -> void:
+	_swimming = value
+
+
+## 进水（原版 `Zombie::CheckForPool()` 的 `mInPool = true` 分支）
+##
+## 非水生僵尸换上鸭子救生圈 + 水面波纹（原版 `ReanimShowPrefix("zombie_duckytube")` /
+## `SetupWaterTrack()`，本作按部件前缀显示）；影子按原版 `HasShadow()` 藏掉。
+## [param with_sound] 潜水僵尸跳水那一下有自己的定时水花，不走这里
+func enter_pool(with_sound: bool = true) -> void:
+	if _in_pool:
+		return
+	_in_pool = true
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.add_shown_prefix(&"Zombie_whitewater")
+		zombie_animator.add_shown_prefix(&"Zombie_whitewater2")
+		if not is_aquatic():
+			zombie_animator.add_shown_prefix(&"Zombie_duckytube")
+	if shadow != null:
+		shadow.visible = false
+	if with_sound:
+		_play_pool_splash(POOL_SPLASH_SOUND)
+
+
+## 在水道行出生就套上鸭子圈（原版 `LoadPlainZombieReanim()` 的 pool row 分支）
+##
+## 原版不等 `CheckForPool()`：僵尸一落在水道行，读动画时就把 `zombie_duckytube` 亮出来，
+## 所以它从右侧走进来时已经套着救生圈；水波纹仍等真正入水再显示。
+func show_pool_tube() -> void:
+	if is_aquatic():
+		return
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.add_shown_prefix(&"Zombie_duckytube")
+
+
+## 出水（原版 `CheckForPool()` 的 `mInPool = false` 分支）：摘掉鸭子圈 / 波纹，换回走路
+func exit_pool(with_sound: bool = true) -> void:
+	if not _in_pool:
+		return
+	_in_pool = false
+	_swimming = false
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator != null:
+		zombie_animator.remove_shown_prefix(&"Zombie_whitewater")
+		zombie_animator.remove_shown_prefix(&"Zombie_whitewater2")
+		zombie_animator.remove_shown_prefix(&"Zombie_duckytube")
+	if shadow != null and is_alive():
+		shadow.visible = true
+	if with_sound:
+		_play_pool_splash(WATER_EXIT_SOUND)
+	if state == State.WALK:
+		play_walk(0.0)
+
+
+## 进出水那一拍的水花声：进水 `zombiesplash`、出水 `plant_water`（潜水跳水另有入水声）
+func _play_pool_splash(stream_path: String) -> void:
+	if not is_inside_tree():
+		return
+	var stream := AssetRegistry.get_audio(stream_path)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
+
+
 ## 定点叫一只僵尸（舞王召唤伴舞）：由 `BattleManager` 注入的 `summon_service` 建，
 ## 这样召唤出来的伴舞也会进战斗管理器的存活表、参与清场判定
 func request_summon(zombie_id: StringName, lane: int, at: Vector2) -> Zombie:
@@ -1193,16 +1478,33 @@ func has_head() -> bool:
 
 ## 这一发伤害能不能落到它身上（原版 `Zombie::EffectedByDamage()`）
 ##
-## 只判本项目已经存在的状态：已死 / 正在倒地、腾空中的撑杆跳（要求 `OFF_GROUND` 位）。
-## 魅惑、蹦极、冰车、巨人这些分支等对应僵尸接进来再补；`ONLY_MINDCONTROLLED` 现在一律不中。
+## 已对齐的判定：已死 / 正在倒地、魅惑（`ONLY_MINDCONTROLLED` 位）、撑杆腾空与墓碑升起（要求
+## `OFF_GROUND` 位）、潜水僵尸跳水中（要求 `OFF_GROUND` 位）、潜水潜在水里（要求 `SUBMERGED` 位）、
+## 场外（受击框左沿 > `WIDE_BOARD_WIDTH` 不吃伤害）。
+## 蹦极、冰车、气球、钻地等还没移植的相位，等对应僵尸接进来再补。
 ## 位表见 `DamageRangeFlags`，调用方传数据表里的 `damage_flags`。
 func effected_by_damage(damage_flags: int) -> bool:
 	if not (damage_flags & DamageRangeFlags.DYING) and not is_alive():
 		return false
+	## 原版：带 `ONLY_MINDCONTROLLED` 的伤害只打被策反的，**打中了还要继续走后面的相位判定**
 	if damage_flags & DamageRangeFlags.ONLY_MINDCONTROLLED:
-		return mind_controlled
-	## 原版：`PHASE_POLEVAULTER_IN_VAULT` 要 `DAMAGES_OFF_GROUND` 才吃伤害
-	if state == State.VAULT and not (damage_flags & DamageRangeFlags.OFF_GROUND):
+		if not mind_controlled:
+			return false
+	elif mind_controlled:
+		return false
+	## 原版：`PHASE_POLEVAULTER_IN_VAULT` / `PHASE_RISING_FROM_GRAVE` 要 `DAMAGES_OFF_GROUND` 才吃伤害
+	if (state == State.VAULT or state == State.RISE) \
+			and not (damage_flags & DamageRangeFlags.OFF_GROUND):
+		return false
+	## 原版：潜水僵尸跳水中（`PHASE_SNORKEL_INTO_POOL`）只吃 `DAMAGES_OFF_GROUND`
+	if pool != null and pool.is_jump_phase() and not (damage_flags & DamageRangeFlags.OFF_GROUND):
+		return false
+	## 原版：潜水僵尸潜在水里（`submerged = mInPool && !mIsEating`）只吃 `DAMAGES_SUBMERGED`
+	## 的伤害 —— 直飞豌豆从头顶飞过，投掷 / 地雷 / 爆炸才打得中
+	if is_submerged() and not (damage_flags & DamageRangeFlags.SUBMERGED):
+		return false
+	## 原版：`mZombieType != ZOMBIE_BOBSLED && GetZombieRect().mX > WIDE_BOARD_WIDTH` → 场外不挨打
+	if get_zombie_rect().position.x > BOARD_WIDTH:
 		return false
 	return true
 
@@ -1470,7 +1772,9 @@ func _drop_arm() -> void:
 	## 大臂不藏，只把贴图换成断口（原版同函数的 `SetImageOverride`；舞王没有断口贴图）
 	if StringName(parts["upper"]) != &"":
 		_apply_gear_texture(StringName(parts["upper"]), String(parts["upper_broken"]))
-	ZombieParticles.drop_arm(self, StringName(parts["particle"]))
+	## 原版 `DropArm()`：水里不喷手臂粒子（`!mInPool`），只把胳膊从画面上摘掉
+	if not is_in_pool():
+		ZombieParticles.drop_arm(self, StringName(parts["particle"]))
 
 
 ## 本类型的掉胳膊部件表：原版 `SetupReanimForLostArm()` 的 switch；
@@ -1544,17 +1848,26 @@ func _play_default_death() -> void:
 	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
 	if shadow != null:
 		shadow.visible = false
+	## 在水里淹死：原版 `PlayDeathAnim()` 改播 `anim_waterdeath`（只有普通系有这条），
+	## 沉下去后不留尸体（`mZombieFade = 10` → 0.1 秒就淡完）
+	_swimming = false
+	var drown := _in_pool and anim_state != null and anim_state.has_state(ANIM_DIE_WATER)
+	var die_state := ANIM_DIE_WATER if drown else ANIM_DIE
 	## 倒地是动画状态机的终态（`locked`）：播完停在末帧，普通切换打不动
 	var rate := get_death_anim_rate()
 	var speed := rate / REANIM_FPS
 	var blend := 0.0 if pole_dropped else TRANSITION_BLEND_SECONDS
-	if not play_state(ANIM_DIE, false, false, speed, blend):
+	if not play_state(die_state, false, false, speed, blend):
 		_dispose()
 		return
 	var zombie_animator := animator as ZombieAnimator
 	if zombie_animator != null:
 		zombie_animator.set_attachments_visible(false)
-	if anim_state != null:
+		## 水面波纹不跟着尸体走（原版倒地不再画 water tracks）
+		if _in_pool:
+			zombie_animator.remove_shown_prefix(&"Zombie_whitewater")
+			zombie_animator.remove_shown_prefix(&"Zombie_whitewater2")
+	if anim_state != null and not anim_state.state_finished.is_connected(_on_animation_state_finished):
 		anim_state.state_finished.connect(_on_animation_state_finished)
 	## 动画信号兜底：播放器停着 / 场景里没有 death 时不会来信号，到点直接清
 	if is_inside_tree():
@@ -1566,13 +1879,21 @@ func _death_sequence_seconds(speed: float) -> float:
 	var length := 0.0
 	if animator is ZombieAnimator:
 		length = (animator as ZombieAnimator).get_current_animation_length()
-	return length / maxf(speed, 0.01) + DEATH_FADE_SECONDS + DIE_FALLBACK_MARGIN
+	return length / maxf(speed, 0.01) + _death_fade_seconds() + DIE_FALLBACK_MARGIN
 
 
-## 状态机报「一次性状态播完」：只有倒地该收场（跳跃由 `ZombieVaultComponent` 接力）
+## 尸体停留 + 淡出的总时长：陆地 0.9 秒停留 + 0.1 秒淡出；
+## 水里原版 `mZombieFade = 10`，整只 0.1 秒就化掉，只剩一圈水花
+func _death_fade_seconds() -> float:
+	return DEATH_FADE_ALPHA_SECONDS if _in_pool else DEATH_FADE_SECONDS
+
+
+## 状态机报「一次性状态播完」：倒地收场；潜水僵尸上浮播完接啃食
 func _on_animation_state_finished(finished_state: StringName) -> void:
-	if finished_state == ANIM_DIE:
+	if finished_state == ANIM_DIE or finished_state == ANIM_DIE_WATER:
 		_start_death_fade()
+	elif finished_state == ANIM_SURFACE and state == State.EAT and is_alive():
+		play_state(ANIM_EAT, false, false, AnimationStateMachine.NO_SPEED, 0.0)
 
 
 ## 原版 `UpdateDeath()` 的 `mZombieFade = 100`：尸体按倒地末帧停住，最后一小段才淡出
@@ -1580,7 +1901,7 @@ func _start_death_fade() -> void:
 	if _death_fade_started:
 		return
 	_death_fade_started = true
-	_death_fade_left = DEATH_FADE_SECONDS
+	_death_fade_left = _death_fade_seconds()
 	_apply_death_fade()
 
 

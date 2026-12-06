@@ -26,6 +26,12 @@ const ROLE_JUMP := &"jump"
 const ROLE_WALK_NOPAPER := &"walk_nopaper"
 const ROLE_EAT_NOPAPER := &"eat_nopaper"
 const ROLE_GASP := &"gasp"
+## 泳池：潜水僵尸在水里游（`swim`，只露呼吸管）、上浮啃食（`uptoeat` 播完接 `eat`）、
+## 跳水（`jumpinpool`）；普通系在水里被淹死时改播 `waterdeath`（只沉不倒地）
+const ROLE_SWIM := &"swim"
+const ROLE_SURFACE := &"uptoeat"
+const ROLE_JUMP_IN_POOL := &"jumpinpool"
+const ROLE_WATER_DEATH := &"waterdeath"
 ## 舞王 / 伴舞：入场太空步、召唤定格、举手的循环
 const ROLE_MOONWALK := &"moonwalk"
 const ROLE_POINT := &"point"
@@ -251,6 +257,11 @@ func is_flying() -> bool:
 
 func is_pole_vaulter() -> bool:
 	return bool(flags.get(&"is_pole_vaulter", false))
+
+
+## 潜水僵尸（原版 `ZOMBIE_SNORKEL`）：泳池行走到水边跳水，之后只露呼吸管
+func is_snorkel() -> bool:
+	return bool(flags.get(&"is_snorkel", false))
 
 
 ## 夜晚三种：读报 / 橄榄球 / 舞王（伴舞由舞王召唤，不单独出怪）

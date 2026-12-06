@@ -8,13 +8,14 @@ extends Node
 ## 里找同行 `Plant`，不扫全场景、也不认识 `BattleManager`（业务层不反向依赖战斗管理器）。
 ## 将来出怪 / 种植换了挂载结构，只需改 `_find_prey()` 一处。
 ##
-## 原版判定：僵尸攻击矩形 `mZombieAttackRect = Rect(50, 0, 20, 115)`（相对僵尸原点）
-## 与植物矩形（`mWidth/mHeight = 80x80`，格子左上为原点）重叠 ≥ 20 即咬；
-## 攻击框只有 20 宽，等价于「攻击框整块落在植物水平范围内」。
+## 原版判定：僵尸攻击矩形（普通系在数据表里是 `Rect(20, 0, 50, 115)`，见
+## `ZombieData` / 原版 `LoadPlainZombieReanim()`）与植物矩形（原版 `GetPlantRect()` =
+## `Rect(mX+10, mY, 60, 80)`，格子左上为原点）**横向**重叠 ≥ 20 即咬；
+## 重叠只看 X（原版 `GetRectOverlap()` 不看 Y），所以这里比的是横轴交集。
 ##
 ## 冰冻已接：`Zombie.get_chill_speed_factor()` 把两口间隔拉长一倍。
 ## 咬合演出（音效 / 坚果碎屑 / 被啃闪白）照原版跟着**啃食动画**走，见 `ZombieChewEffect`。
-## 未接：魅惑僵尸啃同类（`mMindControlled` 的软啃分支）。
+## 魅惑僵尸啃同类已接（`_find_zombie_prey()`）。
 
 ## 原版逻辑帧率（100 tick/s）
 const TICKS_PER_SECOND := 100.0
@@ -24,7 +25,8 @@ const TICKS_BETWEEN_EATS := 4
 const DAMAGE_PER_EAT := TICKS_BETWEEN_EATS
 ## 两口之间的秒数
 const EAT_INTERVAL := float(TICKS_BETWEEN_EATS) / TICKS_PER_SECOND
-## 原版普通僵尸的 `mZombieAttackRect`（相对僵尸原点；其它类型等各自行为移植时再进数据表）
+## 原版初始化器的 `mZombieAttackRect`（相对僵尸原点）；
+## 普通系僵尸在 `LoadPlainZombieReanim()` 里改成 `(20,0,50,115)`，走数据表 `attack_rect`
 const ATTACK_RECT := Rect2(50.0, 0.0, 20.0, 115.0)
 ## 原版 `GetRectOverlap(...) >= 20` 才算咬到
 const MIN_OVERLAP := 20.0
@@ -56,7 +58,8 @@ var _last_chew_phase := -1.0
 ## 绑定宿主。首帧就会判定一次（原版 `mZombieAge % 4 == 0` 在 age 0 即成立）
 func setup(host: Zombie) -> void:
 	_zombie = host
-	_countdown = 0.0
+	## 预存一个间隔：第一帧就落到一次判定，对齐原版「age 0 先咬一口」
+	_countdown = EAT_INTERVAL
 
 
 ## 冰封时完全不动（`get_chill_speed_factor()` 为 0）；被策反后改啃僵尸
@@ -131,6 +134,11 @@ func _advance_chew_events() -> void:
 	if not _zombie.is_eating():
 		_reset_chew_phase()
 		return
+	## 行为上已经在啃、画面还在过渡（潜水僵尸 `uptoeat` 上浮）：这一段不响咬合音
+	var state_machine := _zombie.anim_state
+	if state_machine != null and not state_machine.is_in_state(Zombie.ANIM_EAT):
+		_reset_chew_phase()
+		return
 	var animator := _zombie.animator
 	if animator == null:
 		return
@@ -177,6 +185,9 @@ func _find_prey() -> Plant:
 	for child: Node in parent.get_children():
 		var plant := child as Plant
 		if plant == null or not plant.is_alive():
+			continue
+		## 地刺 / 缠绕水草不在原版 `FindPlantTarget()` 的目标里（僵尸直接踩过去 / 踩进来）
+		if not plant.can_be_eaten():
 			continue
 		if plant.lane != _zombie.lane:
 			continue
@@ -245,11 +256,8 @@ func forget_target() -> void:
 	_reset_chew_phase()
 
 
-## 原版 `GetRectOverlap()`：两个矩形的重叠量（水平 / 垂直取小，越界按 0 处理）
+## 原版 `Board::GetRectOverlap()`：只算横轴的交集（可为负，Y 不参与）
 func _rect_overlap(a: Rect2, b: Rect2) -> float:
-	var overlap_x := minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
 			- maxf(a.position.x, b.position.x)
-	var overlap_y := minf(a.position.y + a.size.y, b.position.y + b.size.y) \
-			- maxf(a.position.y, b.position.y)
-	return minf(overlap_x, overlap_y)
 #endregion

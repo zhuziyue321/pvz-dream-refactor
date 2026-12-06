@@ -197,17 +197,18 @@ func _find_target() -> Plant:
 		var plant := child as Plant
 		if plant == null or not plant.is_alive() or plant.lane != _zombie.lane:
 			continue
+		## 地刺 / 缠绕水草不挡路（原版 `Zombie::CanTargetPlant()` 直接排除，撑杆跳直接跑过去）
+		if not plant.can_be_eaten():
+			continue
 		if _rect_overlap(rect, plant.get_collision_rect()) >= MIN_OVERLAP:
 			return plant
 	return null
 
 
+## 原版 `Board::GetRectOverlap()`：只算横轴的交集（可为负，Y 不参与）
 func _rect_overlap(a: Rect2, b: Rect2) -> float:
-	var overlap_x := minf(a.position.x + a.size.x, b.position.x + b.size.x) \
-		- maxf(a.position.x, b.position.x)
-	var overlap_y := minf(a.position.y + a.size.y, b.position.y + b.size.y) \
-		- maxf(a.position.y, b.position.y)
-	return minf(overlap_x, overlap_y)
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+			- maxf(a.position.x, b.position.x)
 
 
 func _play_foley(path: String) -> void:

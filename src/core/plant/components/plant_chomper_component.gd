@@ -146,15 +146,15 @@ func find_target(extra_range: float = 0.0) -> Zombie:
 		rect.size.x += extra_range
 	var best: Zombie = null
 	for zombie in get_zombies():
-		if zombie.lane != plant.lane:
+		if zombie.lane != plant.lane and not zombie.is_boss():
 			continue
 		if not zombie.has_head():
 			continue
 		if not zombie.effected_by_damage(BITE_DAMAGE_FLAGS):
 			continue
-		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
+		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
 			continue
-		if best == null or zombie.position.x < best.position.x:
+		if best == null or zombie.get_zombie_rect().position.x < best.get_zombie_rect().position.x:
 			best = zombie
 	return best
 

@@ -1,8 +1,18 @@
 extends BattleLevel
-## 冒险 3-3：后院·泳池，20 波。
+## 冒险 3-3：后院·泳池，20 波（原版第 23 关，**潜水僵尸首登场**）。
 ##
-## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
-## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 潜水僵尸（`pvz:snorkel`）是纯水生：只落水道两行，在岸边走到 `x <= 720` 起跳入水，
+## 之后只露呼吸管（`ZombiePoolComponent` → `Zombie.enter_pool()` 播 `swim`），
+## 潜在水里只吃带 `SUBMERGED` 位的伤害（投掷 / 地雷 / 爆炸），
+## 咬到莲叶上的植物时先上浮（`uptoeat`）再啃（`eat`）。开局前 5 波水面只有它，
+## 第 6 波起普通 / 路障也能下水（原版 `RowCanHaveZombieType()`）。
+##
+## 首通奖励是缠绕水草种子包（`LootAwards` 按第 23 关算）；缠绕水草走
+## `PlantTangleKelpComponent`（抓一只、拖下水、沉底），口径见 `docs/模块/植物.md` §5.1。
+##
+## 一关一个脚本：改这一关的节奏只动本文件；二周目的波数换算在
+## `BattleLevel.get_wave_count()`，不要在这里展开。泳池规则见 `docs/模块/关卡3-1~3-4.md`。
+
 
 func _init() -> void:
 	adventure_level = 23
@@ -13,10 +23,11 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:snorkel"]
 
 
-## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
-## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+## 流程：戴夫推销卡槽 → 预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	## 戴夫的卡槽推销排在开场预览之前（原版 `CutScene` 的开场段）
+	await dave_sell_card_slot()
 	await preview_zombie()
 	await choose_card()
 	await init_lawn_mover()

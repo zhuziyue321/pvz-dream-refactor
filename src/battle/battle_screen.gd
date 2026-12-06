@@ -44,6 +44,8 @@ const HUD_SCENE := "res://src/battle/hud/battle_hud.tscn"
 const ALMANAC_SCENE := "res://src/menus/almanac_screen/almanac_screen.tscn"
 ## 选卡界面场景（原版 `SeedChooserScreen`，流程走到 `choose_card()` 时叠在 Overlay 上）
 const CHOOSER_SCENE := "res://src/battle/card/seed_chooser_screen.tscn"
+## 戴夫推销卡槽的「是 / 否」框（原版 `DIALOG_STORE_PURCHASE`，见 `play_dave_sell()`）
+const DAVE_SELL_DIALOG_SCENE := "res://src/battle/dave/dave_sell_dialog.tscn"
 ## 选卡确认 → 面板滑出 / 镜头左移开始之间的静止段（原版 `CutScene::EndSeedChooser()` 把过场时间
 ## 设到 `TimeSeedChoserSlideOnEnd + 10` = 4260 tick，而滑出（`TimeSeedChoserSlideOffStart` = 4500）
 ## 与左移（`TimePanLeftStart` = 4500）都要等到 4500 才起，差 240 tick = 0.24 秒）
@@ -543,7 +545,8 @@ func _create_seed_bank() -> void:
 	if _level_def.conveyor_mode:
 		var pool := _level_def.get_conveyor_cards(ModLoader.registries)
 		var initial := _level_def.get_conveyor_initial_cards(ModLoader.registries)
-		if not _seed_bank.setup_conveyor(pool, _level_def.conveyor_weights, initial):
+		if not _seed_bank.setup_conveyor(pool, _level_def.conveyor_weights, initial,
+				_level_def.conveyor_initial_delay):
 			_seed_bank = null
 			return
 		Log.info("战斗场景：传送带卡槽就绪（卡池 %d 张 / 开局 %d 张）"
@@ -1068,7 +1071,7 @@ func _run_seed_chooser() -> Array:
 	## 排到 Overlay 最底层：暂停菜单 / 图鉴 / 结算是后加的兄弟节点，要盖在选卡界面之上
 	_overlay.move_child(_chooser, 0)
 	_position_chooser()
-	var slots := mini(maxi(_level_def.card_slot_count, 1), candidates.size())
+	var slots := mini(maxi(_level_def.get_card_slot_count(), 1), candidates.size())
 	if not _chooser.setup(candidates, slots,
 			_level_def.get_preselected_cards(ModLoader.registries)):
 		_chooser.queue_free()
@@ -1463,7 +1466,7 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 	if not _can_drop_loot():
 		return
 	var level := int(_entry.get("level", 0))
-	if not _entry.has("challenge_index") and level == LITTLE_TROUBLE_LEVEL and randi() % 4 != 0:
+	if _is_little_trouble_level() and randi() % 4 != 0:
 		return
 	if _manager != null and _manager.is_bowling_level():
 		return
@@ -1586,6 +1589,14 @@ func _can_drop_loot() -> bool:
 	if profile != null and profile.finished_adventure > 0:
 		return true
 	return int(_entry.get("level", 0)) >= MOWER_COIN_MIN_LEVEL
+
+
+## 是不是「小烦恼」关（原版 `IsLittleTroubleLevel()`）：冒险 3-5 / 迷你游戏「小小大僵尸」。
+## 关卡脚本写了 `is_little_trouble` 就算；冒险 3-5 还没接这个标记，按关卡号兜底。
+func _is_little_trouble_level() -> bool:
+	if _level_def != null and _level_def.is_little_trouble:
+		return true
+	return not _entry.has("challenge_index") and int(_entry.get("level", 0)) == LITTLE_TROUBLE_LEVEL
 
 
 ## 全屏白场（点开后棋盘被它盖住，颁奖屏再盖上来）
@@ -2416,10 +2427,10 @@ func _bank_has_cards(cards: Array[CardDef]) -> bool:
 
 ## 流程 `setup_conveyor()` 的入口：装配 / 重配传送带卡槽
 ##
-## 三个参数留空 = 用关卡 `_init()` 的 `conveyor_*`（与进关时 `_create_seed_bank()` 同一口径）。
+## 各参数留空（延迟传 -1）= 用关卡 `_init()` 的 `conveyor_*`（与进关时 `_create_seed_bank()` 同一口径）。
 ## 重配后皮带仍是停着的，由流程的 `start_conveyor()` 放行。
 func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = [],
-		initial_cards: Array[StringName] = []) -> void:
+		initial_cards: Array[StringName] = [], initial_delay: float = -1.0) -> void:
 	if _seed_bank == null or _level_def == null:
 		Log.warn("战斗场景：没有卡槽，装配传送带被跳过")
 		return
@@ -2428,7 +2439,8 @@ func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = 
 	var initial := _resolve_cards(initial_cards) if not initial_cards.is_empty() \
 		else _level_def.get_conveyor_initial_cards(ModLoader.registries)
 	var use_weights := weights if not weights.is_empty() else _level_def.conveyor_weights
-	if not _seed_bank.setup_conveyor(pool, use_weights, initial):
+	var delay := initial_delay if initial_delay >= 0.0 else _level_def.conveyor_initial_delay
+	if not _seed_bank.setup_conveyor(pool, use_weights, initial, delay):
 		Log.error("战斗场景：传送带装配失败（卡池为空）")
 		return
 	## 卡槽栏按新内容重建（`BattleHud.setup()` 会先摘掉旧的那一份）
@@ -2528,6 +2540,14 @@ func play_ready_set_plant() -> void:
 func play_dave_dialog(lines: Array) -> void:
 	if _leaving or _ui_layer == null:
 		return
+	var dave := _spawn_dave(lines)
+	await dave.finished
+	if is_instance_valid(dave):
+		dave.queue_free()
+
+
+## 把戴夫摆到 UI 层（棋盘原点）并开始念 [param lines]；调用方负责 await / 释放
+func _spawn_dave(lines: Array) -> BattleCrazyDave:
 	var dave := BattleCrazyDave.new()
 	dave.name = "CrazyDave"
 	## 戴夫的身子和气泡都用原版 800x600 棋盘坐标，挂到棋盘原点去（宽屏居中后左右有黑边）
@@ -2538,9 +2558,151 @@ func play_dave_dialog(lines: Array) -> void:
 	_ui_layer.add_child(dave)
 	dave.talk_event.connect(_on_dave_talk_event)
 	dave.start(lines)
+	return dave
+
+
+## 戴夫推销卡槽（原版 `CutScene` 1501~1570 + `DIALOG_PURCHASE_PACKET_SLOT`）
+##
+## 钱够：报价两句 → 停下弹「是 / 否」（`hold`）→ 按选择扣钱扩容 / 记一次拒绝 → 念结果。
+## 钱不够：只有 2-2（[param money_hint_level]）念「攒到 $750 我就卖你点实用的」；
+## 其余关静默跳过，原版同口径。
+func play_dave_sell(money_hint_level: bool) -> void:
+	if _leaving or _ui_layer == null:
+		return
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return
+	var price := profile.get_card_slot_upgrade_price()
+	if price <= 0:
+		return
+	var coins := _wallet_coins()
+	if coins < price:
+		if not money_hint_level:
+			return
+		await play_dave_dialog(_dave_money_lines(price, coins))
+		return
+	var dave := _spawn_dave(_dave_offer_lines(profile, price))
+	if _hud != null:
+		## 原版报价那一拍会亮钱库（`Board::ShowCoinBank(100)`），这里亮到买家作完答
+		_hud.set_coins(coins + _level_coins)
+	## `hold_reached` 与 `finished` 谁先来听谁：角色资源缺失时戴夫会直接 `finished`，
+	## 只 await hold 会把整段流程挂死
+	var state := {"hold": false, "finished": false}
+	dave.hold_reached.connect(func(_index: int) -> void: state["hold"] = true)
+	dave.finished.connect(func() -> void: state["finished"] = true)
+	while not state["hold"] and not state["finished"] and not _leaving:
+		await get_tree().process_frame
+	if not state["hold"]:
+		if is_instance_valid(dave):
+			dave.queue_free()
+		return
+	var accepted := await _ask_card_slot_purchase(profile, price)
+	if _leaving or not is_instance_valid(dave):
+		if is_instance_valid(dave):
+			dave.queue_free()
+		return
+	var bought := false
+	if accepted:
+		bought = _buy_card_slot_upgrade(price)
+	else:
+		## 原版 `mDidntPurchasePacketUpgrade++`：拒绝两次后戴夫不再提
+		profile.card_slot_declines += 1
+		UserManager.save_users()
+	dave.resume_after_hold(_dave_result_lines(bought))
 	await dave.finished
 	if is_instance_valid(dave):
 		dave.queue_free()
+
+
+## 报价台词：第一档照 `CRAZY_DAVE_1501`，第二档照 `1551`（只有这两档归戴夫卖）
+func _dave_offer_lines(profile: PlayerProfile, price: int) -> Array:
+	var slots := profile.get_card_slot_num()
+	var cost := BattleHud.format_money(price)
+	var first := profile.card_slot_upgrades == 0
+	var intro := "嘿！想再增加一个卡片槽吗？" if first else "嘿！想多加一个卡片槽吗？"
+	## 原版 1502 在「你」和价格之间有个空格，1552 没有；两句分开搬
+	var cost_text := "这将花费你%s，之后你每关能选%d种植物而不是%d种！"
+	if first:
+		cost_text = "这将花费你 %s，之后你每关能选%d种植物而不是%d种！"
+	return [
+		{"text": intro},
+		{"text": cost_text % [cost, slots + 1, slots]},
+		## `{NO_CLICK}` + `hold`：这一句不画「点击继续」，等报价框答完再往下
+		{"text": "{NO_CLICK}听起来怎么样？", "hold": true},
+	]
+
+
+## 钱不够的提示（原版 `CRAZY_DAVE_1401` / `1402`；0 块钱不念第一条）
+func _dave_money_lines(price: int, coins: int) -> Array:
+	var lines: Array = []
+	if coins > 0:
+		lines.append({"text": "嘿，你目前已经收集了 %s 枚金币！"
+			% BattleHud.format_money(coins)})
+	lines.append({"text": "当你收集到%s时， 我会卖给你一些实用的东西！"
+		% BattleHud.format_money(price)})
+	return lines
+
+
+## 买完 / 不买之后的结果台词（原版 `1510/1511`、`1560`、`1520/1570`）
+func _dave_result_lines(bought: bool) -> Array:
+	if not bought:
+		return [{"text": "真扫兴啊!"}]
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return [{"text": "好的！"}]
+	var price := profile.get_card_slot_upgrade_price()
+	## 第一档买完还会预告第二档（原版 1510），第二档买完只剩一句 1560
+	if profile.card_slot_upgrades < BattleLevel.DAVE_SELL_MAX_UPGRADES and price > 0:
+		return [
+			{"text": "太好了！然后当你攒到%s，我将给你升级到%d个卡片槽！"
+				% [BattleHud.format_money(price), profile.get_card_slot_num() + 1]},
+			{"text": "回见！"},
+		]
+	return [{"text": "好的！"}]
+
+
+## 弹「升级到 N 个卡片槽？」的是 / 否框；返回玩家选择（界面起不来按不买处理）
+func _ask_card_slot_purchase(profile: PlayerProfile, price: int) -> bool:
+	if _overlay == null:
+		return false
+	var instance := AssetRegistry.instantiate(DAVE_SELL_DIALOG_SCENE)
+	var dialog := instance as DaveSellDialog
+	if dialog == null:
+		Log.error("战斗场景：戴夫报价框实例化失败（%s）" % DAVE_SELL_DIALOG_SCENE)
+		if instance != null:
+			instance.free()
+		return false
+	_overlay.add_child(dialog)
+	_set_modal(true)
+	dialog.open(profile.get_card_slot_num() + 1, BattleHud.format_money(price))
+	var accepted: bool = await dialog.answered
+	if is_instance_valid(dialog):
+		dialog.queue_free()
+	_set_modal(false)
+	return accepted
+
+
+## 扣钱 + 记一档卡槽扩充 + 落盘；本关立刻按新格数走（选卡界面读 `get_card_slot_count()`）
+func _buy_card_slot_upgrade(price: int) -> bool:
+	var profile := UserManager.get_current_profile()
+	if profile == null or price <= 0:
+		return false
+	if profile.coins < price or profile.is_card_slot_upgrade_max():
+		return false
+	if not profile.add_card_slot_upgrade():
+		return false
+	profile.add_coins(-price)
+	UserManager.save_users()
+	## 本关的卡槽格数跟着涨：选卡面板的槽位、卡槽栏的排布都读这一个数
+	if _level_def != null:
+		_level_def.card_slot_count = profile.get_card_slot_num()
+	if _hud != null:
+		_hud.set_coins(profile.coins + _level_coins)
+	Log.info("战斗场景：买下第 %d 档卡槽扩充（-%s，现 %d 格，余额 %s）" % [
+		profile.card_slot_upgrades, BattleHud.format_money(price),
+		profile.get_card_slot_num(), BattleHud.format_money(profile.coins),
+	])
+	return true
 
 
 ## 戴夫台词里的触发事件（只认 1-5 用到的这一条，别的一律告警）

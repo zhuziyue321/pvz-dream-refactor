@@ -33,8 +33,6 @@ const DEFAULT_FUSE_SECONDS := 1.0
 const DEFAULT_ARM_SECONDS := 15.0
 ## 原版 `UpdatePotato()`：`PlayBodyReanim("anim_rise", ..., 20, 18.0f)`
 const RISE_ANIM_FPS := 18.0
-## 同上：换动作时混 20 个动画帧（`theBlendTime = 20`）
-const RISE_BLEND_FRAMES := 20.0
 ## 原版 `UpdatePotato()` 待发循环：`RandRangeFloat(12.0f, 15.0f)`
 const ARMED_RATE_MIN := 12.0
 const ARMED_RATE_MAX := 15.0
@@ -416,7 +414,7 @@ func _start_rise() -> void:
 	_spawn_particle(MINE_RISE_PARTICLE, Vector2(40.0, 40.0))
 	_play_sound(DIRT_RISE_SOUND)
 	if not play_action(&"rise", false, RISE_ANIM_FPS / REANIM_FPS,
-			RISE_BLEND_FRAMES / RISE_ANIM_FPS):
+			Plant.TRANSITION_BLEND_SECONDS):
 		_arm()
 
 
@@ -490,9 +488,10 @@ func find_mine_target() -> Zombie:
 
 
 ## 原版 `aZombie->mZombieType != ZOMBIE_POLEVAULTER && !aZombie->IsWalkingBackwards()`：
-## 不成立时攻击框右缩 40（本项目还没有「倒退走」，只有撑杆跳会走到这一支）
+## 不成立时攻击框右缩 40（撑杆跳、被策反掉头走的僵尸都走这一支）
 func _uses_narrow_rect(zombie: Zombie) -> bool:
-	return zombie.definition != null and zombie.definition.is_pole_vaulter()
+	return (zombie.definition != null and zombie.definition.is_pole_vaulter()) \
+			or zombie.is_mind_controlled()
 
 
 ## 撑杆跳起跳前 / 腾空中都不踩雷（原版 `PHASE_POLEVAULTER_PRE_VAULT` / `IN_VAULT`）
@@ -694,8 +693,7 @@ func _play_sound(path: String) -> void:
 
 ## 播放一个动作（没有该动作时静默返回 false，不因为动画缺失而不爆炸）
 ##
-## [param blend_seconds] > 0 时走播放器直通的混帧（原版 `theBlendTime`，起身要混 20 帧）；
-## `Entity.play_animation()` 只收 `speed`，所以这里补一次 `mark_external()`。
+## [param blend_seconds] > 0 时走播放器直通的混帧（原版 `theBlendTime`，起身要混 20 tick）
 func play_action(role: StringName, loop: bool, speed: float = 1.0,
 		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null or plant.animator == null:
@@ -705,9 +703,5 @@ func play_action(role: StringName, loop: bool, speed: float = 1.0,
 		return false
 	## 起手动作前收掉眨眼（原版 `EndBlink()`），否则眨眼会被待机兜底拉回去
 	plant.end_blink()
-	if blend_seconds <= 0.0:
-		return plant.play_animation(anim_name, loop, speed)
-	if plant.anim_state != null:
-		plant.anim_state.mark_external()
-	return plant.animator.play(anim_name, loop, speed, 0.0, blend_seconds)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 #endregion

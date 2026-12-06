@@ -31,6 +31,9 @@ const JUMP_HEIGHT := 120.0
 const LAND_Y_OFFSET := 8.0
 ## 伤害（原版 `TakeDamage(1800, ...)`）
 const DAMAGE := 1800
+## 伤害范围位（原版 `GetDamageRangeFlags()` 的窝瓜分支 = GROUND | SUBMERGED | DOG = 13）；
+## 数据表 `params.damage_flags` 优先
+const DAMAGE_FLAGS := 13
 ## 攻击框（原版 `Rect(mX + 20, mY, mWidth - 35, mHeight)`）
 const ATTACK_LEFT := 20.0
 const ATTACK_WIDTH := 45.0
@@ -134,7 +137,7 @@ func _acquire_target() -> void:
 	SoundManager.play_foley(AssetRegistry.get_audio(
 			HMM_SOUNDS[_rng.randi_range(0, HMM_SOUNDS.size() - 1)]))
 	play_action(&"lookleft" if _target_x < plant.position.x else &"lookright",
-			false, LOOK_FPS / REANIM_FPS)
+			false, LOOK_FPS / REANIM_FPS, Plant.SHORT_BLEND_SECONDS)
 
 
 func _find_target() -> Zombie:
@@ -144,9 +147,9 @@ func _find_target() -> Zombie:
 	var best: Zombie = null
 	var best_distance := INF
 	for zombie in get_zombies():
-		if zombie.lane != plant.lane or not zombie.has_head():
+		if (zombie.lane != plant.lane and not zombie.is_boss()) or not zombie.has_head():
 			continue
-		if not zombie.effected_by_damage(PlantShooterComponent.MUSHROOM_DAMAGE_FLAGS):
+		if not zombie.effected_by_damage(_damage_flags()):
 			continue
 		var slack := TARGET_SLACK_EATING if zombie.is_eating() else TARGET_SLACK
 		var distance := -rect_overlap(rect, zombie.get_zombie_rect())
@@ -158,11 +161,17 @@ func _find_target() -> Zombie:
 	return best
 
 
+## 本次伤害的范围位：数据表 `params.damage_flags` 优先，没写用窝瓜原版 13
+func _damage_flags() -> int:
+	return int(param(&"damage_flags", DAMAGE_FLAGS))
+
+
 ## 抬手：`anim_jumpup`，再等 30 tick 重新算落点
 func _start_pre_launch() -> void:
 	_state = SquashState.PRE_LAUNCH
 	_countdown = float(PRE_LAUNCH_TICKS)
-	play_action(&"jumpup", false, JUMP_UP_FPS / REANIM_FPS)
+	play_action(&"jumpup", false, JUMP_UP_FPS / REANIM_FPS,
+			Plant.TRANSITION_BLEND_SECONDS)
 
 
 ## 起跳：目标朝前 30 tick 的落点；y 抬到落点上方 120
@@ -204,7 +213,7 @@ func _squash_damage() -> void:
 	for zombie in get_zombies():
 		if zombie.lane != plant.lane:
 			continue
-		if not zombie.effected_by_damage(PlantShooterComponent.MUSHROOM_DAMAGE_FLAGS):
+		if not zombie.effected_by_damage(_damage_flags()):
 			continue
 		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
 			continue
@@ -242,11 +251,13 @@ func _shake_board() -> void:
 		camera.shake(Vector2(1.0, 4.0))
 
 
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+## [param blend_seconds] 换动作的姿势混合（原版 `PlayBodyReanim()` 的 `theBlendTime`）
+func play_action(role: StringName, loop: bool, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
-	return plant.play_animation(anim_name, loop, speed)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 #endregion

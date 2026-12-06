@@ -24,6 +24,7 @@ const ROLE_BLINK := &"blink"
 ## 不会因为「没行为」报错 —— 数据表是全植物的，行为是分批补的。
 const BEHAVIOR_NONE := &""
 ## 射击：按 `launch_rate` 找同行前方僵尸，开火打 `params.bullet`（豌豆 / 寒冰 / 双发）
+## `params.three_rows = true` 时照原版三重射手：同时打本行 + 上下各一行（`PlantShooterComponent`）
 const BEHAVIOR_SHOOTER := &"shooter"
 ## 产阳光：按 `launch_rate` 在自己的位置冒一颗 `params.sun_value` 的阳光
 const BEHAVIOR_SUN_PRODUCER := &"sun_producer"
@@ -33,7 +34,7 @@ const BEHAVIOR_BOMB := &"bomb"
 const BEHAVIOR_MINE := &"mine"
 ## 吞食：咬死近身僵尸后嚼 `params.chew_time` 秒（大嘴花）
 const BEHAVIOR_CHOMPER := &"chomper"
-## 坚果：只有血量 + 三段裂纹脸 / 大碎屑（坚果墙）
+## 坚果：只有血量 + 三段裂纹脸 / 大碎屑（坚果墙 / 高坚果，裂纹轨与贴图走 `params`）
 const BEHAVIOR_NUT := &"nut"
 ## 跳砸：找身边僵尸 → 抬头看 → 起跳压下来（窝瓜）
 const BEHAVIOR_SQUASH := &"squash"
@@ -49,6 +50,14 @@ const BEHAVIOR_GRAVE_BUSTER := &"grave_buster"
 const BEHAVIOR_HYPNOSIS := &"hypnosis"
 ## 咖啡豆：叫醒同一格下面睡着的蘑菇后消失
 const BEHAVIOR_WAKE := &"wake"
+## 地刺：僵尸踩着走过时每 1 秒扎一次（20 伤害，同一行攻击框里的全部僵尸）
+const BEHAVIOR_SPIKE := &"spike"
+## 火炬树桩：经过自身格的豌豆变火弹、寒冰豌豆变普通豌豆（`PlantTorchwoodComponent`）
+const BEHAVIOR_TORCHWOOD := &"torchwood"
+## 缠绕水草：抓住踩进本格的僵尸，1 秒后把它拖进水里（`PlantTangleKelpComponent`）
+const BEHAVIOR_TANGLE_KELP := &"tangle_kelp"
+## 行火烧尽：引信到点烧掉整行僵尸 + 铺一排火（火爆辣椒）
+const BEHAVIOR_ROW_FIRE := &"row_fire"
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 

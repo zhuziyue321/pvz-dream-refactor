@@ -22,12 +22,24 @@ const GARDEN_UNLOCK_LEVEL := 45
 ## 铲子解锁关口（原版 `CutScene` 里 `mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画铲子）：
 ## 通关 1-4（`level` 变成 5）之后才有这把铲子；1-5 的铲子教学正好接上。
 const SHOVEL_UNLOCK_LEVEL := 4
+## 出战卡槽：初始 6 格，买满 4 档扩充到 10 格（原版 `StoreScreen::GetItemCost` 的 4 档）
+const BASE_CARD_SLOT_NUM := 6
+const MAX_CARD_SLOT_NUM := 10
+## 每一档扩充的价格（原版内部币值 = 1/10 美元；显示走 `BattleHud.format_money()` ×10
+## → $750 / $5,000 / $20,000 / $80,000）
+const CARD_SLOT_UPGRADE_PRICES: Array[int] = [75, 500, 2000, 8000]
+## 玩家连续拒绝戴夫推销的上限（原版 `mDidntPurchasePacketUpgrade < 2` 才继续推销）
+const MAX_CARD_SLOT_DECLINES := 2
 
 var id := 0
 var name := ""
 ## 下一关序号（1 = 1-1，50 = 5-10；通关 5-10 后回到 1 并累加周目）
 var level := 1
 var coins := 0
+## 卡槽扩充买过几档（0~4；6 + 本值 = 出战格数，见 `get_card_slot_num()`）
+var card_slot_upgrades := 0
+## 玩家拒绝戴夫推销的累计次数（原版 `mDidntPurchasePacketUpgrade`；到 2 就不再推销）
+var card_slot_declines := 0
 ## 已通关冒险模式周目数
 var finished_adventure := 0
 ## 三个模式的解锁标记：原版由关卡里的「礼物」掉落设置，不是只看 level
@@ -58,6 +70,8 @@ func to_dict() -> Dictionary:
 		"name": name,
 		"level": level,
 		"coins": coins,
+		"card_slot_upgrades": card_slot_upgrades,
+		"card_slot_declines": card_slot_declines,
 		"finished_adventure": finished_adventure,
 		"has_unlocked_minigames": has_unlocked_minigames,
 		"has_unlocked_puzzle_mode": has_unlocked_puzzle_mode,
@@ -79,6 +93,9 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.name = str(data.get("name", ""))
 	profile.level = clampi(int(data.get("level", 1)), 1, MAX_LEVEL)
 	profile.coins = clampi(int(data.get("coins", 0)), 0, MAX_COINS)
+	profile.card_slot_upgrades = clampi(int(data.get("card_slot_upgrades", 0)), 0,
+		CARD_SLOT_UPGRADE_PRICES.size())
+	profile.card_slot_declines = clampi(int(data.get("card_slot_declines", 0)), 0, 99)
 	profile.finished_adventure = maxi(int(data.get("finished_adventure", 0)), 0)
 	profile.has_unlocked_minigames = bool(data.get("has_unlocked_minigames", false))
 	profile.has_unlocked_puzzle_mode = bool(data.get("has_unlocked_puzzle_mode", false))
@@ -96,6 +113,31 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 ## 加金币（原版 `AddCoins`：夹在 0~99999）
 func add_coins(amount: int) -> void:
 	coins = clampi(coins + amount, 0, MAX_COINS)
+
+
+## 当前出战卡槽格数（原版 `Board::GetNumSeedsInBank()` 的上限那一半）
+func get_card_slot_num() -> int:
+	return mini(BASE_CARD_SLOT_NUM + card_slot_upgrades, MAX_CARD_SLOT_NUM)
+
+
+## 下一档卡槽扩充的价格（内部币值）；已买满返回 -1
+func get_card_slot_upgrade_price() -> int:
+	if is_card_slot_upgrade_max():
+		return -1
+	return CARD_SLOT_UPGRADE_PRICES[card_slot_upgrades]
+
+
+## 卡槽是否已经买满（10 格）
+func is_card_slot_upgrade_max() -> bool:
+	return card_slot_upgrades >= CARD_SLOT_UPGRADE_PRICES.size()
+
+
+## 记一档卡槽扩充（不动钱；扣费由调用方做）。已满返回 false
+func add_card_slot_upgrade() -> bool:
+	if is_card_slot_upgrade_max():
+		return false
+	card_slot_upgrades += 1
+	return true
 
 
 ## 某个选关记录的当前值（没有记录 = 0 = 没通关过）
@@ -187,6 +229,12 @@ func is_almanac_unlocked() -> bool:
 
 func is_shop_unlocked() -> bool:
 	return creator_mode or finished_adventure > 0 or level >= SHOP_UNLOCK_LEVEL
+
+
+## 商店是否已由**真实进度**解锁（不看创造模式）：戴夫只在商店开门前卖卡槽，
+## 创造模式下仍按真实进度判断，方便调试「推销」这一段。
+func is_shop_unlocked_by_progress() -> bool:
+	return finished_adventure > 0 or level >= SHOP_UNLOCK_LEVEL
 
 
 func is_garden_unlocked() -> bool:

@@ -14,6 +14,7 @@ class_name ZombieWaves
 ## `PutInMissingZombies()` / `GetIntroducedZombieType()`）：
 ##   · 每波点数：首周目 `wave / 3 + 1`；二周目（且不是 1-5）`wave * 2 / 5 + 1`；
 ##   · 旗帜波：先补 `min(点数, 8)` 只普僵 + 1 只旗帜僵尸，点数再 ×2.5；
+##   · 关卡点数倍率（保龄球 / 小小大僵尸 ×4）乘在旗帜波之后**剩下的**点子上（原版同序）；
 ##   · 新登场僵尸：中间波与最后一波各一只（矿工 / 气球提前到第 7 波）；
 ##   · 最后一波：本关允许的类型里没出过的各补一只（`PutInMissingZombies()`）；
 ##   · 剩余点数按 `mPickWeight` 抽，抽不起就停（原版不拿普僵补余额）。
@@ -71,8 +72,7 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		generator = RandomNumberGenerator.new()
 		generator.randomize()
 	var wave_index := maxi(wave_number - 1, 0)
-	var points := roundi(float(base_wave_points(wave_index, round_index, adventure_level))
-		* maxf(points_multiplier, 0.0))
+	var points := base_wave_points(wave_index, round_index, adventure_level)
 	var ids: Array[StringName] = []
 
 	## 旗帜波：普僵 + 旗帜僵尸（原版先写死这两批，再让剩余点数随机）
@@ -84,6 +84,10 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 			points -= value_of(registries, &"pvz:normal")
 		ids.append(&"pvz:flag")
 		points -= value_of(registries, &"pvz:flag")
+
+	## 关卡点数额率（原版这一支排在旗帜波之后：`aZombiePoints *= 4`）——
+	## 放前面会把旗帜波的 `min(points, 8)` 和 2.5 倍一起放大，大波会肥得离谱
+	points = roundi(float(points) * maxf(points_multiplier, 0.0))
 
 	## 迷你 boss 关（1-10 / 2-10 / 3-10 / 4-10）：旗帜波补完后再乘 3（原版同序）
 	if is_mini_boss_level(adventure_level):

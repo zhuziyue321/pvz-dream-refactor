@@ -41,6 +41,9 @@ const BLINK_TICKS_MAX := 800
 const BLINK_FPS := 15.0
 ## R2GA 转出的 `.tres` 是 reanim 原始的 12 fps
 const REANIM_FPS := 12.0
+## 原版 `FindTargetAndFire()`：`aHeadReanim->StartBlend(20)` —— 头层起手射击、
+## 射击播完回 `anim_head_idle` 都混 20 tick（0.2 秒），否则头会从待机相位「啪」地跳到第 0 帧
+const SHOOT_BLEND_SECONDS := 0.2
 ## 层节点名（挂在播放器下的三个 `ReanimAnimator`，调试时按名字找）
 const BODY_LAYER_NAME := "BodyLayer"
 const HEAD_LAYER_NAME := "HeadLayer"
@@ -54,10 +57,31 @@ var definition: PlantDef = null
 
 ## 是否分层播放（`setup_layered()` 成功）
 var _layered := false
+## 三头叠播（三重射手）：身体 + 三个头 + 三个眨眼，共 7 层
+##
+## 原版三重射手是「身体 reanim + 三个头 reanim + 任选一个头挂眨眼」：
+## 头挂在身体的 `anim_head1..3` 轨道上，头里的 `anim_face1..3` 再挂眨眼。
+var _multi := false
 ## 三层（各是一个单场景实例；场景里每条动画都会写全部部件，只能一层一个实例）
 var _body_layer: ReanimAnimator = null
 var _head_layer: ReanimAnimator = null
 var _blink_layer: ReanimAnimator = null
+## 三重射手的三个头 / 三个眨眼层
+var _head_layers: Array[ReanimAnimator] = []
+var _blink_layers: Array[ReanimAnimator] = []
+var _head_anims: Array[StringName] = []
+var _shoot_anims: Array[StringName] = []
+var _blink_anims: Array[StringName] = []
+## 头挂在身体哪条轨道（`Anim_head1..3`）、眨眼挂在头哪条轨道（`Anim_face1..3`）
+var _head_tracks: Array[StringName] = [&"Anim_head1", &"Anim_head2", &"Anim_head3"]
+var _face_tracks: Array[StringName] = [&"Anim_face1", &"Anim_face2", &"Anim_face3"]
+## 身体 / 头在基准帧的挂点姿势（逐个头的）
+var _head_bases: Array[Transform2D] = [Transform2D.IDENTITY, Transform2D.IDENTITY, Transform2D.IDENTITY]
+var _head_face_bases: Array[Transform2D] = [Transform2D.IDENTITY, Transform2D.IDENTITY, Transform2D.IDENTITY]
+var _head_face_base_ready: Array[bool] = [false, false, false]
+## 还剩几个头没播完射击 / 正在眨眼的是哪个头
+var _shots_left := 0
+var _blink_head := -1
 ## 三层各播哪一段（完整动画名）
 var _body_anim: StringName = &""
 var _head_anim: StringName = &""
@@ -156,6 +180,8 @@ func setup_layered(def: PlantDef) -> bool:
 	if _layered or _body_layer != null:
 		Log.warn("PlantAnimator：%s 已经装过动画，本次 setup_layered 被忽略" % String(def.id))
 		return true
+	if _is_multi_head(def):
+		return _setup_multi_head(def)
 	if not _can_layer(def):
 		return setup(def)
 	definition = def
@@ -188,6 +214,88 @@ func setup_layered(def: PlantDef) -> bool:
 	return true
 
 
+## 三重射手这种「一个身体 + 三个头」的装法：
+## 身体 `idle`（只画茎叶，静态头由这里按帧藏掉）、三个头 `head_idle1..3`、
+## 三个眨眼 `blink1..3`；三个头各挂在身体的 `Anim_head1..3`，眨眼挂在该头的 `Anim_face1..3`。
+func _is_multi_head(def: PlantDef) -> bool:
+	if not def.animations.has(&"idle"):
+		return false
+	for index in 3:
+		var n := index + 1
+		if not def.animations.has(StringName("head_idle%d" % n)) \
+				or not def.animations.has(StringName("shooting%d" % n)) \
+				or not def.animations.has(StringName("blink%d" % n)):
+			return false
+	return true
+
+
+## 装三头分层；挂点不全时退回单场景（整株静态，至少不会缺件）
+func _setup_multi_head(def: PlantDef) -> bool:
+	definition = def
+	_multi = true
+	_body_anim = StringName(def.reanim_name + "_idle")
+	for index in 3:
+		var n := index + 1
+		_head_anims.append(StringName(def.reanim_name + "_head_idle%d" % n))
+		_shoot_anims.append(StringName(def.reanim_name + "_shooting%d" % n))
+		_blink_anims.append(StringName(def.reanim_name + "_blink%d" % n))
+	_body_layer = _create_layer(BODY_LAYER_NAME)
+	if _body_layer == null:
+		_drop_layers()
+		_multi = false
+		return setup(def)
+	for index in 3:
+		var head := _create_layer("HeadLayer%d" % (index + 1))
+		var blink := _create_layer("BlinkLayer%d" % (index + 1))
+		if head == null or blink == null:
+			Log.warn("PlantAnimator：%s 的头 / 眨眼层建不起来，退回单场景播放" % String(def.id))
+			_drop_layers()
+			_multi = false
+			return setup(def)
+		_head_layers.append(head)
+		_blink_layers.append(blink)
+	for track: StringName in _head_tracks:
+		if _body_layer.get_sprite(track) == null:
+			Log.warn("PlantAnimator：%s 的身体上没有 %s 挂点，退回单场景播放"
+				% [String(def.id), String(track)])
+			_drop_layers()
+			_multi = false
+			return setup(def)
+	_layered = true
+	_rng.randomize()
+	_idle_speed = _rng.randf_range(IDLE_RATE_MIN, IDLE_RATE_MAX) / REANIM_FPS
+	for layer: ReanimAnimator in _all_layers():
+		layer.set_draw_scale(def.draw_scale)
+	process_priority = 10
+	_blink_countdown = _roll_blink_delay()
+	if not _play_idle_layers():
+		Log.error("PlantAnimator：%s 的三头待机播不起来" % String(def.id))
+		return false
+	return true
+
+
+## 全部层（身体 + 三个头 + 三个眨眼），遍历口径统一在这里
+func _all_layers() -> Array[ReanimAnimator]:
+	var layers: Array[ReanimAnimator] = []
+	if _body_layer != null:
+		layers.append(_body_layer)
+	if _multi:
+		layers.append_array(_head_layers)
+		layers.append_array(_blink_layers)
+	else:
+		if _head_layer != null:
+			layers.append(_head_layer)
+		if _blink_layer != null:
+			layers.append(_blink_layer)
+	return layers
+
+
+## 身体基准帧下三条头轨道的姿势（之后每帧用「当前 × 基准⁻¹」贴头）
+func _read_head_bases() -> void:
+	for index in 3:
+		_head_bases[index] = _read_transform(_body_layer, _head_tracks[index])
+
+
 ## 回待机（`idle` 循环）；没有 idle 时返回 false
 func play_idle() -> bool:
 	return play_role(PlantDef.ROLE_IDLE, true)
@@ -209,7 +317,7 @@ func play_role(role: StringName, loop: bool = true, speed: float = 1.0,
 		PlantDef.ROLE_IDLE:
 			return _play_idle_layers()
 		PlantDef.ROLE_SHOOT:
-			return _play_shoot_layers(speed)
+			return _play_shoot_layers(speed, blend_seconds)
 		PlantDef.ROLE_BLINK:
 			return _play_blink_layer()
 		_:
@@ -221,15 +329,14 @@ func play_role(role: StringName, loop: bool = true, speed: float = 1.0,
 				return false
 			return _body_layer.play(anim_name, loop, speed, 0.0, blend_seconds)
 
-
 ## 完整动画名直通：分层实例按「射击 / 眨眼 / 其它」分到对应层
 func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 		start_time: float = 0.0, blend_seconds: float = 0.0) -> bool:
 	if not _layered:
 		return super(anim_name, loop, speed, start_time, blend_seconds)
-	if anim_name == _shoot_anim:
-		return _play_shoot_layers(speed)
-	if anim_name == _blink_anim:
+	if anim_name == _shoot_anim or (_multi and _shoot_anims.has(anim_name)):
+		return _play_shoot_layers(speed, blend_seconds)
+	if anim_name == _blink_anim or (_multi and _blink_anims.has(anim_name)):
 		return _play_blink_layer()
 	if anim_name == &"":
 		return false
@@ -248,17 +355,20 @@ func stop() -> void:
 	if not _layered:
 		super()
 		return
-	for layer in [_body_layer, _head_layer, _blink_layer]:
+	for layer: ReanimAnimator in _all_layers():
 		if layer != null:
 			layer.stop()
 	_current_name = &""
 	_shooting = false
 	_blinking = false
+	_blink_head = -1
 
 
 func is_playing() -> bool:
 	if not _layered:
 		return super()
+	if _multi:
+		return _body_layer.is_playing() or (_head_layers.size() > 0 and _head_layers[0].is_playing())
 	return _body_layer.is_playing() or _head_layer.is_playing()
 
 
@@ -287,7 +397,7 @@ func set_flash(amount: float) -> void:
 	super(amount)
 	if not _layered:
 		return
-	for layer in [_body_layer, _head_layer, _blink_layer]:
+	for layer: ReanimAnimator in _all_layers():
 		if layer != null:
 			layer.set_flash(amount)
 
@@ -299,7 +409,10 @@ func set_frozen(frozen: bool) -> void:
 		return
 	if _body_layer != null:
 		_body_layer.set_frozen(frozen)
-	if _blink_layer != null:
+	if _multi:
+		for layer: ReanimAnimator in _blink_layers:
+			layer.set_frozen(frozen)
+	elif _blink_layer != null:
 		_blink_layer.set_frozen(frozen)
 #endregion
 
@@ -314,52 +427,105 @@ func _play_idle_layers() -> bool:
 		if not _body_layer.play(_body_anim, true, _idle_speed):
 			return false
 		_body_layer.seek_animation(_body_anim, 0.0)
-		_stem_base = _read_transform(_body_layer, STEM_TRACK)
+		if _multi:
+			_read_head_bases()
+		else:
+			_stem_base = _read_transform(_body_layer, STEM_TRACK)
 		body_pos = 0.0
-	if _head_layer.get_playback_position(_head_anim) < 0.0 and not _play_head_idle(body_pos):
+	if _multi:
+		for index in _head_layers.size():
+			if _head_layers[index].get_playback_position(_head_anims[index]) < 0.0 \
+					and not _play_head_idle_at(index, body_pos, SHOOT_BLEND_SECONDS):
+				return false
+		_current_name = _body_anim
+		return true
+	if _head_layer.get_playback_position(_head_anim) < 0.0 \
+			and not _play_head_idle(body_pos, SHOOT_BLEND_SECONDS):
 		return false
 	_current_name = _body_anim
 	return true
 
 
 ## 头层回待机：`at_seconds` 接身体层的相位（原版 `aHeadReanim->mAnimTime = aBodyReanim->mAnimTime`）
-func _play_head_idle(at_seconds: float) -> bool:
+##
+## [param blend_seconds] 射击播完回待机时传 0.2（原版同一处先 `StartBlend(20)`）。
+## 定位相位走 `start_time` 而不是播完再 `seek_animation()`：**seek 会重写一遍姿势，
+## 把混合首帧（停在上一个动作的姿势上）冲掉**，画面就变成「先跳过去、再弹回来」。
+func _play_head_idle(at_seconds: float, blend_seconds: float = 0.0) -> bool:
 	if _head_layer == null:
 		return false
-	if not _head_layer.play(_head_anim, true, _idle_speed):
-		return false
-	_head_layer.seek_animation(_head_anim, 0.0)
 	if not _face_base_ready:
+		## 首次：必须先停在第 0 帧读挂点基准姿势，之后才谈得上切相位（这趟也没有上一段可混）
+		if not _head_layer.play(_head_anim, true, _idle_speed):
+			return false
+		_head_layer.seek_animation(_head_anim, 0.0)
 		_face_base = _read_transform(_head_layer, FACE_TRACK)
 		_face_base_ready = true
-	if at_seconds > 0.0:
-		_head_layer.seek_animation(_head_anim, at_seconds)
-	return true
+		if at_seconds > 0.0:
+			_head_layer.seek_animation(_head_anim, at_seconds)
+		return true
+	return _head_layer.play(_head_anim, true, _idle_speed, at_seconds, blend_seconds)
+
+
+## 三头版本的头待机：每个头各有一层、各接身体相位、各自记 `Anim_faceN` 基准
+func _play_head_idle_at(index: int, at_seconds: float, blend_seconds: float = 0.0) -> bool:
+	var layer := _head_layers[index]
+	if layer == null:
+		return false
+	var anim_name := _head_anims[index]
+	if not _head_face_base_ready[index]:
+		if not layer.play(anim_name, true, _idle_speed):
+			return false
+		layer.seek_animation(anim_name, 0.0)
+		_head_face_bases[index] = _read_transform(layer, _face_tracks[index])
+		_head_face_base_ready[index] = true
+		if at_seconds > 0.0:
+			layer.seek_animation(anim_name, at_seconds)
+		return true
+	return layer.play(anim_name, true, _idle_speed, at_seconds, blend_seconds)
 
 
 ## 头层播射击（原版 `mAnimRate = 35`，一次性）；身体层不动
 ##
 ## 原版 `FindTargetAndFire()` 起手先 `EndBlink()`：正在眨眼的闭眼层要当场收掉，
 ## 否则闭眼会叠在射击动作上（眨眼只 3 帧，但正好卡在开火那一拍很显眼）。
-func _play_shoot_layers(speed: float) -> bool:
+func _play_shoot_layers(speed: float, blend_seconds: float = SHOOT_BLEND_SECONDS) -> bool:
+	if _multi:
+		return _play_shoot_heads(speed, blend_seconds)
 	if _head_layer == null:
 		return false
 	if _blinking:
 		_blinking = false
 		_blink_layer.stop()
 		_blink_layer.hide_sprites()
-	if not _head_layer.play(_shoot_anim, false, speed):
+	if not _head_layer.play(_shoot_anim, false, speed, 0.0, blend_seconds):
 		Log.warn("PlantAnimator：%s 没有射击动画 %s"
 			% [String(definition.id), String(_shoot_anim)])
 		return false
-	_head_layer.seek_animation(_shoot_anim, 0.0)
 	_shooting = true
 	_current_name = _shoot_anim
 	return true
 
 
+## 三个头一起播射击（原版 `mShootingCounter = 35` 时三颗豌豆同一拍出去）
+func _play_shoot_heads(speed: float, blend_seconds: float) -> bool:
+	_end_blink_layers()
+	_shots_left = 0
+	for index in _head_layers.size():
+		if _head_layers[index].play(_shoot_anims[index], false, speed, 0.0, blend_seconds):
+			_shots_left += 1
+	if _shots_left <= 0:
+		Log.warn("PlantAnimator：%s 三个头都没有射击动画" % String(definition.id))
+		return false
+	_shooting = true
+	_current_name = _shoot_anims[0]
+	return true
+
+
 ## 眨眼层播一次（原版 15 fps，3 帧）
 func _play_blink_layer() -> bool:
+	if _multi:
+		return _play_blink_head()
 	if _blink_layer == null:
 		return false
 	if _blinking:
@@ -371,12 +537,45 @@ func _play_blink_layer() -> bool:
 	return true
 
 
+## 三头版本：原版随机挑一个头眨眼（三个 `anim_blink1..3` 是各挂各的）
+func _play_blink_head() -> bool:
+	if _blinking:
+		return true
+	if _blink_layers.is_empty():
+		return false
+	var index := _rng.randi_range(0, _blink_layers.size() - 1)
+	if not _blink_layers[index].play(_blink_anims[index], false, BLINK_FPS / REANIM_FPS):
+		return false
+	_blink_layers[index].seek_animation(_blink_anims[index], 0.0)
+	_blinking = true
+	_blink_head = index
+	return true
+
+
+## 收掉正在眨眼的那一层（开火前先睁眼）
+func _end_blink_layers() -> void:
+	if not _blinking:
+		return
+	_blinking = false
+	if _multi:
+		if _blink_head >= 0 and _blink_head < _blink_layers.size():
+			_blink_layers[_blink_head].stop()
+			_blink_layers[_blink_head].hide_sprites()
+		_blink_head = -1
+	elif _blink_layer != null:
+		_blink_layer.stop()
+		_blink_layer.hide_sprites()
+
+
 ## 某层播完一段动画：射击回待机（并把相位接回身体），眨眼收掉这一层
 func _on_layer_animation_finished(anim_name: StringName) -> void:
+	if _multi:
+		_on_multi_layer_finished(anim_name)
+		return
 	if anim_name == _shoot_anim and _shooting:
 		_shooting = false
 		var body_pos := _body_layer.get_playback_position(_body_anim)
-		if not _play_head_idle(body_pos if body_pos >= 0.0 else 0.0):
+		if not _play_head_idle(body_pos if body_pos >= 0.0 else 0.0, SHOOT_BLEND_SECONDS):
 			Log.warn("PlantAnimator：%s 射击播完回不了头待机" % String(definition.id))
 		_current_name = _body_anim
 		animation_finished.emit(anim_name)
@@ -387,8 +586,35 @@ func _on_layer_animation_finished(anim_name: StringName) -> void:
 		animation_finished.emit(anim_name)
 
 
+## 三头版本：三个射击层都播完才回待机；眨眼只收那一个头
+func _on_multi_layer_finished(anim_name: StringName) -> void:
+	if _shooting and _shoot_anims.has(anim_name):
+		_shots_left -= 1
+		if _shots_left > 0:
+			return
+		_shooting = false
+		var body_pos := _body_layer.get_playback_position(_body_anim)
+		for index in _head_layers.size():
+			if not _play_head_idle_at(index, body_pos if body_pos >= 0.0 else 0.0,
+					SHOOT_BLEND_SECONDS):
+				Log.warn("PlantAnimator：%s 射击播完回不了头待机" % String(definition.id))
+		_current_name = _body_anim
+		animation_finished.emit(_shoot_anims[0])
+		return
+	if _blinking and _blink_head >= 0 and _blink_head < _blink_anims.size() \
+			and anim_name == _blink_anims[_blink_head]:
+		_blink_layers[_blink_head].stop()
+		_blink_layers[_blink_head].hide_sprites()
+		_blinking = false
+		_blink_head = -1
+		animation_finished.emit(anim_name)
+
+
 ## 每帧把头的挂点姿势贴到身体茎上，眨眼再贴到头的脸上（原版 `AttachmentUpdateAndSetMatrix`）
 func _update_layer_attachment() -> void:
+	if _multi:
+		_update_multi_attachment()
+		return
 	var stem := _body_layer.get_sprite(STEM_TRACK)
 	if stem == null:
 		return
@@ -398,6 +624,27 @@ func _update_layer_attachment() -> void:
 	if face == null:
 		return
 	_blink_layer.transform = head_transform * face.transform * _face_base.affine_inverse()
+
+
+## 三头版本：三个头各自贴身体轨道，眨眼贴该头；身体 idle 里的静态头要藏掉
+## （`head_idle` 自己会画头，静态头不藏就会两个头叠在一起）
+func _update_multi_attachment() -> void:
+	if _body_layer == null:
+		return
+	for index in _head_tracks.size():
+		var anchor := _body_layer.get_sprite(_head_tracks[index])
+		if anchor == null:
+			continue
+		## 静态头：`Anim_head1..3` 是身体 idle 画的整颗头
+		anchor.visible = false
+		var head_transform := anchor.transform * _head_bases[index].affine_inverse()
+		var head_layer := _head_layers[index]
+		head_layer.transform = head_transform
+		var face := head_layer.get_sprite(_face_tracks[index])
+		if face == null:
+			continue
+		_blink_layers[index].transform = head_transform * face.transform \
+			* _head_face_bases[index].affine_inverse()
 
 
 ## 下一次眨眼的间隔（原版 400~800 tick）
@@ -432,7 +679,7 @@ func _create_layer(layer_name: String) -> ReanimAnimator:
 
 
 func _drop_layers() -> void:
-	for layer in [_body_layer, _head_layer, _blink_layer]:
+	for layer: ReanimAnimator in _all_layers():
 		if layer == null:
 			continue
 		layer.animation_finished.disconnect(_on_layer_animation_finished)
@@ -441,6 +688,14 @@ func _drop_layers() -> void:
 	_body_layer = null
 	_head_layer = null
 	_blink_layer = null
+	_head_layers.clear()
+	_blink_layers.clear()
+	_head_anims.clear()
+	_shoot_anims.clear()
+	_blink_anims.clear()
+	_head_bases = [Transform2D.IDENTITY, Transform2D.IDENTITY, Transform2D.IDENTITY]
+	_head_face_bases = [Transform2D.IDENTITY, Transform2D.IDENTITY, Transform2D.IDENTITY]
+	_head_face_base_ready = [false, false, false]
 	_face_base_ready = false
 
 
@@ -459,3 +714,5 @@ func _process(delta: float) -> void:
 	_blink_countdown = _roll_blink_delay()
 	_play_blink_layer()
 #endregion
+
+

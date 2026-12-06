@@ -51,6 +51,13 @@ func setup(def: ZombieDef) -> bool:
 		return false
 	if not _setup_scene(def.scene_path, "ZombieAnimator", true):
 		return false
+	## 原版 `Zombie::GetDrawPos()` 绕 reanim 的脚底 `(30,120)` 缩放（`30 - 30s` / `120 - 120s` 的补偿），
+	## 不是植物的格子底边中点。小小大僵尸的 0.5 倍靠这一条脚底不动。
+	set_draw_pivot(Vector2(30.0, 120.0))
+	# 原版 `Zombie::AnimateZombie()`：镜像时 `anOffsetX += 90 * mScaleZombie`。
+	# 受击框 / 啃食框按 `mWidth(120) - x - w` 镜像（轴在 x=60），画面必须同步右移 90 才不脱框
+	mirror_shift_x = 90.0
+	_apply_body_transform()
 	definition = def
 	for sprite: Sprite2D in _sprites:
 		_sprite_cache[String(sprite.name)] = sprite
@@ -78,6 +85,16 @@ func remove_hidden_prefix(prefix: StringName) -> void:
 	if not _hidden_prefixes.has(text):
 		return
 	_hidden_prefixes.remove_at(_hidden_prefixes.find(text))
+	_apply_mask()
+
+
+## 追加强制显示前缀并立即生效：进泳池挂鸭子救生圈 / 水面波纹
+## （原版 `ReanimShowPrefix("zombie_duckytube")` 与 `SetupWaterTrack()` 的同一套遮罩）
+func add_shown_prefix(prefix: StringName) -> void:
+	var text := String(prefix)
+	if _shown_prefixes.has(text):
+		return
+	_shown_prefixes.append(text)
 	_apply_mask()
 
 

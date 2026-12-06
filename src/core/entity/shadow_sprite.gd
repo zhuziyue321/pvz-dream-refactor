@@ -58,6 +58,13 @@ func set_scale_factor(value: float) -> void:
 	_apply_position()
 
 
+## 改影子左上角偏移（原版 `DrawShadow()` 的 `aShadowOffsetX/Y`）：小小大僵尸要左让 `20 - 20s`
+## 名字别叫 `set_offset`：`Sprite2D` 自带同名原生方法，重写会被判「不会被引擎调用」而按错误打包
+func set_shadow_offset(offset: Vector2) -> void:
+	_center = offset + TEXTURE_SIZE * 0.5
+	_apply_position()
+
+
 ## 切换白天 / 夜晚贴图（原版 `StageIsNight()` 选 `IMAGE_PLANTSHADOW2`）
 func set_night(night: bool) -> void:
 	_night = night

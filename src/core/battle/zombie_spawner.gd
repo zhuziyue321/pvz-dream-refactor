@@ -14,10 +14,11 @@ extends Node
 ##
 ## 与原版的差异：
 ##   · 割草机行保护已接（原版 `mWaveRowGotLawnMowered` 的 0.01 / 0.5 权重）；
-##   · 钉耙吸引没接 → 其余可用行均等随机（原版是平滑权重）；
-##   · 泳池行的普通僵尸原版会在同一份 reanim 里显示 `Zombie_duckytube` 轨道，
-##     本作僵尸模块还没接「按行显示部件」，这里直接换成 `pvz:ducky_tube`（同血同速）；
-##     路障 / 铁桶 / 旗帜的鸭子圈轨道同样没接，先保持原类型（画面差异见 docs）。
+##   · 钉耙吸引没接 → 其余可用行均等随机（原版是平滑权重）。
+##
+## 泳池行的僵尸不再换类型：类型照旧（路障 / 铁桶 / 旗帜都保留），走进水道由
+## `ZombiePoolComponent` 按原版 `CheckForPool()` 挂上 `Zombie_duckytube` 部件
+## （`pvz:ducky_tube` 只留给展示僵尸的「鸭子救生圈」那一只）。
 
 ## 原版 `ZOMBIE_START_RANDOM_OFFSET`：一波内每只的入场错开（像素）
 const SPAWN_RANDOM_OFFSET := 40.0
@@ -25,8 +26,6 @@ const SPAWN_RANDOM_OFFSET := 40.0
 const FLAG_WAVE_EXTRA_OFFSET := 40.0
 ## 前几波水面只出纯水生僵尸（原版 `RowCanHaveZombieType()` 的 `aCurrentWave < 5`）
 const FIRST_POOL_SAFE_WAVES := 5
-## 泳池行普通僵尸的替代类型（同 reanim、同血量、同速度，只多鸭子圈）
-const POOL_NORMAL_SUBSTITUTE := &"pvz:ducky_tube"
 
 ## 本场管理器（进程内唯一入口；随战斗场景销毁）
 var manager: BattleManager = null
@@ -109,8 +108,7 @@ func spawn_wave(zombie_ids: Array[StringName], wave_number: int,
 	var extra := FLAG_WAVE_EXTRA_OFFSET if is_flag else 0.0
 	for zombie_id: StringName in zombie_ids:
 		var lane := _pick_lane(zombie_id, wave_number)
-		var actual := _resolve_type(zombie_id, lane)
-		var zombie := manager.spawn_zombie(actual, lane, extra, wave_number)
+		var zombie := manager.spawn_zombie(zombie_id, lane, extra, wave_number)
 		if zombie != null:
 			_wave_zombies.append(zombie)
 	Log.info("出怪系统：第 %d 波放出 %d/%d 只（%s）"
@@ -180,7 +178,7 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 #endregion
 
 
-#region 内部：选行 / 换皮
+#region 内部：选行
 ## 挑一条这一只僵尸能走的行（原版 `Board::PickRowForNewZombie()`）
 ##
 ## 可用行按「丢车保护」加权随机：刚丢车的行权重降到 0.01，下一波 0.5，
@@ -259,14 +257,4 @@ func _row_allows(zombie_id: StringName, row: int, wave_index: int,
 	if zombie_id == &"pvz:dancer" and (map == null or not map.is_pool_stage()):
 		return row > 0 and row < rows - 1
 	return true
-
-
-## 泳池行的普通僵尸换成鸭子救生圈版本（见文件头「与原版的差异」）
-func _resolve_type(zombie_id: StringName, lane: int) -> StringName:
-	var map := manager.get_map()
-	if map == null or not map.is_pool_row(lane) or zombie_id != &"pvz:normal":
-		return zombie_id
-	if ZombieRegistry.find(_registries, POOL_NORMAL_SUBSTITUTE) == null:
-		return zombie_id
-	return POOL_NORMAL_SUBSTITUTE
 #endregion

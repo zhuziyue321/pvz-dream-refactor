@@ -121,7 +121,8 @@ func _start_grow() -> void:
 	_grow_anim_left = 1.0
 	plant.set_flash(0.0)
 	SoundManager.play_foley(AssetRegistry.get_audio(GROW_SOUND))
-	if not play_action(&"grow", false, GROW_ANIM_FPS / REANIM_FPS):
+	if not play_action(&"grow", false, GROW_ANIM_FPS / REANIM_FPS,
+			Plant.SHORT_BLEND_SECONDS):
 		_finish_grow()
 
 
@@ -141,7 +142,8 @@ func _finish_grow() -> void:
 	_sun_value = _big_sun_value
 	## 之后 `play_idle()`（含眨眼回待机）都站大形态
 	plant.idle_role = &"bigidle"
-	play_action(&"bigidle", true, _rng.randf_range(BIG_IDLE_RATE_MIN, BIG_IDLE_RATE_MAX) / REANIM_FPS)
+	play_action(&"bigidle", true, _rng.randf_range(BIG_IDLE_RATE_MIN, BIG_IDLE_RATE_MAX) / REANIM_FPS,
+			Plant.SHORT_BLEND_SECONDS)
 
 
 func _on_animation_finished(anim_name: StringName) -> void:
@@ -152,13 +154,16 @@ func _on_animation_finished(anim_name: StringName) -> void:
 
 
 ## 播一个动作（没有该动作时静默返回 false）
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+##
+## [param blend_seconds] 换动作的姿势混合（原版 `UpdateSunShroom()` 的 `theBlendTime = 10`）
+func play_action(role: StringName, loop: bool, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
-	return plant.play_animation(anim_name, loop, speed)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 
 
 ## 冒一颗：位置是板坐标（阳光层的局部坐标与之一致），生成与入账归战斗场景

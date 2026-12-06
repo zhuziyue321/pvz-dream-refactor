@@ -207,7 +207,7 @@ func _ordered_ids(counts: Dictionary) -> Array[StringName]:
 
 ## 预览容量（原版 `aPreviewCapacity`）
 func _preview_capacity() -> int:
-	if _adventure_level() == LITTLE_TROUBLE_LEVEL:
+	if _is_little_trouble():
 		return CAPACITY_LITTLE_TROUBLE
 	if _is_stormy_night() or ZombieWaves.is_mini_boss_level(_adventure_level()):
 		return CAPACITY_BIG
@@ -290,7 +290,7 @@ func _place(zombie_id: StringName, grid_x: int, grid_y: int) -> void:
 	if zombie_id == ZOMBIE_ZAMBONI:
 		y -= 10.0
 		x -= 30.0
-	elif _adventure_level() == LITTLE_TROUBLE_LEVEL:
+	elif _is_little_trouble():
 		y += float(_rand(50) - 25)
 		x += float(_rand(50) - 25)
 	elif _is_big(zombie_id):
@@ -356,6 +356,8 @@ func _spawn(zombie_id: StringName, at: Vector2, order: int) -> void:
 	root.name = "Preview_%s_%d" % [String(zombie_id).get_slice(":", 1), _roots.size()]
 	root.position = at
 	root.z_index = order
+	## 小小大僵尸：预览里的僵尸也照场上缩到 0.5（原版预览建的是真 `Zombie`，同一个 `mScaleZombie`）
+	var body_scale := _zombie_scale()
 	## 影子先加：同层兄弟按子节点顺序绘制，影子要压在身体下面
 	var profile := ShadowProfile.for_zombie(zombie_id)
 	if profile != null and profile.visible:
@@ -364,8 +366,13 @@ func _spawn(zombie_id: StringName, at: Vector2, order: int) -> void:
 		root.add_child(shadow)
 		shadow.apply(profile)
 		shadow.set_night(_is_night())
+		if not is_equal_approx(body_scale, 1.0):
+			shadow.set_scale_factor(profile.scale_factor * body_scale)
+			shadow.set_shadow_offset(profile.offset + Vector2(20.0 * body_scale - 20.0, 0.0))
 	root.add_child(animator)
 	add_child(root)
+	if not is_equal_approx(body_scale, 1.0):
+		animator.set_draw_scale(body_scale)
 	_play_preview_anim(animator)
 	_roots.append(root)
 
@@ -436,6 +443,20 @@ func _is_fog_stage() -> bool:
 ## 原版 `IsStormyNightLevel()`：冒险 4-10
 func _is_stormy_night() -> bool:
 	return _adventure_level() == STORMY_NIGHT_LEVEL
+
+
+## 原版 `IsLittleTroubleLevel()`：冒险 3-5 / 迷你游戏「小小大僵尸」（关卡脚本写 `is_little_trouble`）
+func _is_little_trouble() -> bool:
+	if _manager != null and _manager.level != null and _manager.level.is_little_trouble:
+		return true
+	return _adventure_level() == LITTLE_TROUBLE_LEVEL
+
+
+## 本关僵尸缩放（`BattleLevel.zombie_scale`）：预览与场上同一份口径
+func _zombie_scale() -> float:
+	if _manager != null and _manager.level != null:
+		return maxf(_manager.level.zombie_scale, 0.01)
+	return 1.0
 
 
 ## 原版 `GAMEMODE_CHALLENGE_BOBSLED_BONANZA`：本作还没接小游戏模式，冒险里一律 false

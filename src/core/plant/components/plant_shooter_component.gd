@@ -143,6 +143,8 @@ var _fume := false
 var _fume_damage := 20
 ## 胆小菇：附近有僵尸就趴下
 var _scaredy := false
+## 三重射手：同一次开火往本行 + 上下各一行各出一颗（原版 `LaunchThreepeater()`）
+var _three_rows := false
 var _scare_state := ScareState.READY
 ## 趴下 / 起身的兜底计时（动画缺失时也能走完）
 var _scare_left := 0.0
@@ -174,6 +176,7 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_fume = bool(param(&"fume", false))
 	_fume_damage = int(param(&"damage", 20))
 	_scaredy = bool(param(&"scaredy", false))
+	_three_rows = bool(param(&"three_rows", false))
 	_rng.randomize()
 
 
@@ -210,34 +213,37 @@ func _advance_scaredy(delta: float) -> void:
 			if near:
 				_scare_state = ScareState.LOWERING
 				_scare_left = 0.6
-				play_action(&"scared", false, 10.0 / REANIM_FPS)
+				play_action(&"scared", false, 10.0 / REANIM_FPS, Plant.SHORT_BLEND_SECONDS)
 		ScareState.LOWERING:
 			_scare_left -= delta
 			if _scare_left <= 0.0:
 				_scare_state = ScareState.SCARED
-				play_action(&"scaredidle", true, 1.0)
+				play_action(&"scaredidle", true, 1.0, Plant.SHORT_BLEND_SECONDS)
 		ScareState.SCARED:
 			if not near:
 				_scare_state = ScareState.RAISING
 				_scare_left = 0.6
-				play_action(&"grow", false, _rng.randf_range(7.0, 12.0) / REANIM_FPS)
+				play_action(&"grow", false, _rng.randf_range(7.0, 12.0) / REANIM_FPS,
+						Plant.SHORT_BLEND_SECONDS)
 		ScareState.RAISING:
 			_scare_left -= delta
 			if _scare_left <= 0.0:
 				_scare_state = ScareState.READY
-				plant.play_idle()
+				plant.play_idle(Plant.TRANSITION_BLEND_SECONDS)
 	if _scare_state != ScareState.READY:
 		var rate := definition.launch_rate if definition != null else 150
 		_reload = maxf(_reload, ticks_to_seconds(float(rate)))
 
 
-## 80x120 的椭圆范围（用内接矩形近似）里有没有僵尸；上下各容一行
+## 80x120 的椭圆范围（用内接矩形近似）里有没有僵尸；上下各容一行（僵王不限行）
+##
+## 原版 `GetOvalRectOverlap()` 是二维椭圆 × 矩形，不能套 `rect_overlap()`（那只算横轴）。
 func _has_zombie_nearby() -> bool:
 	var oval := Rect2(plant.position + SCAREDY_CENTER - SCAREDY_OVAL * 0.5, SCAREDY_OVAL)
 	for zombie in get_zombies():
-		if absi(zombie.lane - plant.lane) > 1:
+		if absi(zombie.lane - plant.lane) > 1 and not zombie.is_boss():
 			continue
-		if rect_overlap(oval, zombie.get_zombie_rect()) > 0.0:
+		if oval.intersects(zombie.get_zombie_rect()):
 			return true
 	return false
 #endregion
@@ -250,9 +256,16 @@ func _fire_beat() -> void:
 	_reload = ticks_to_seconds(float(rate - _rng.randi_range(0, 15)))
 	if _scaredy and _scare_state != ScareState.READY:
 		return
-	if find_zombie_in_rect(get_attack_rect(), _damage_flags) == null:
-		return
-	plant.play_shoot(_shoot_fps / REANIM_FPS)
+	if _three_rows:
+		## 原版 `LaunchThreepeater()`：本行看得到僵尸就三颗一起打（上下两行同行有僵尸才打，
+		## 但**动画**是三个头一起播 —— 这里同样一次播三个头的射击）
+		if not _has_row_target():
+			return
+	else:
+		if find_zombie_in_rect(get_attack_rect(), _damage_flags) == null:
+			return
+	## 原版 `FindTargetAndFire()` 起手 `StartBlend(20)`（分层是头层、单场景是整株）
+	plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
 	for index in _burst:
 		var delay := ticks_to_seconds(float(_first_shot_ticks))
 		if _burst > 1:
@@ -279,6 +292,9 @@ func _advance_pending(delta: float) -> void:
 func _spawn_bullet() -> void:
 	if not is_active():
 		return
+	if _three_rows:
+		_spawn_three_rows()
+		return
 	var parent := plant.get_parent()
 	if parent == null:
 		return
@@ -300,10 +316,68 @@ func _spawn_bullet() -> void:
 	## 原版双发在第 26 tick 出第一颗、第 25 tick **重起**一次头层 `anim_shooting`
 	## （`mShootingCounter` 走到 25 时又设一遍），所以有第二个前冲；单发不重播。
 	if _burst > 1 and not _pending.is_empty():
-		plant.play_shoot(_shoot_fps / REANIM_FPS)
+		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
 
 
-## 大喷菇：开火那一拍把攻击框里所有僵尸各打 20（原版 `DoRowAreaDamage(20, 2U)`）
+## 三重射手：本行 / 上一行 / 下一行里任一有目标就打（原版 `LaunchThreepeater()`）
+func _has_row_target() -> bool:
+	var rect := get_attack_rect()
+	for offset in [0, -1, 1]:
+		var lane: int = int(plant.lane) + offset
+		if not plant.can_shoot_lane(lane):
+			continue
+		if _find_zombie_in_lane(rect, lane) != null:
+			return true
+	return false
+
+
+## 指定行里最靠前的僵尸（不能直接用 `find_zombie_in_rect()`：它写死只找本行）
+func _find_zombie_in_lane(rect: Rect2, lane: int) -> Zombie:
+	var best: Zombie = null
+	for zombie in get_zombies():
+		if zombie.lane != lane and not zombie.is_boss():
+			continue
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
+			continue
+		if best == null or zombie.get_zombie_rect().position.x < best.get_zombie_rect().position.x:
+			best = zombie
+	return best
+
+
+## 三颗豌豆：同一出膛点，分别飞本行 / 下一行 / 上一行
+##
+## 照原版 `Plant::Fire()`：三颗都从 `(mX + 45, mY + 10)` 出发，上下两行是
+## `MOTION_THREEPEATER`（初速 ±3 px/tick、每帧 ×0.97 衰减），**y 从出膛点弧过去**，
+## 所以位置不按目标格对齐，只把 `lane` 设成目标行（判定 / 绘制层级用行）。
+func _spawn_three_rows() -> void:
+	var parent := plant.get_parent()
+	if parent == null:
+		return
+	var muzzle := plant.position + (_muzzle if _muzzle_absolute
+			else plant.get_attachment_offset(_muzzle))
+	_play_throw_sound()
+	## 下、中、上三颗（原版 head1 = 下一行、head2 = 本行、head3 = 上一行）
+	for offset in [1, 0, -1]:
+		var lane: int = int(plant.lane) + offset
+		if not plant.can_shoot_lane(lane):
+			continue
+		var bullet := BulletRegistry.create(ModLoader.registries, _bullet_id,
+			Entity.Faction.PLANT, plant)
+		if bullet == null:
+			Log.warn("三重射手：子弹 %s 建不出来（%s）"
+				% [String(_bullet_id), String(plant.id)])
+			return
+		bullet.set_cell(lane)
+		parent.add_child(bullet)
+		var direction := 0
+		if offset != 0:
+			## 侧向弹道：上 = 0（velY 取负）、下 = 1（velY 取正）
+			bullet.set_motion_override(&"threepeater")
+			direction = 0 if offset < 0 else 1
+		bullet.launch(muzzle, direction)
+
 ##
 ## 2U = `HITS_SHIELD_AND_BODY`：铁网门和本体各吃满额，所以气泡能穿门。
 func _fire_fume(_muzzle: Vector2) -> void:
@@ -349,32 +423,37 @@ func _on_animation_finished(anim_name: StringName) -> void:
 	if _scaredy:
 		if anim_name == definition.get_animation_name(&"scared"):
 			_scare_state = ScareState.SCARED
-			play_action(&"scaredidle", true, 1.0)
+			play_action(&"scaredidle", true, 1.0, Plant.SHORT_BLEND_SECONDS)
 			return
 		if anim_name == definition.get_animation_name(&"grow") \
 				and _scare_state == ScareState.RAISING:
 			_scare_state = ScareState.READY
-			plant.play_idle()
+			plant.play_idle(Plant.TRANSITION_BLEND_SECONDS)
 			return
 	if not is_active():
 		return
+	## 原版 `Plant::Animate()` 射击计数归零走 `PlayIdleAnim()`，也是 20 tick 混合
 	if anim_name == definition.get_animation_name(PlantDef.ROLE_SHOOT) and _pending.is_empty():
-		plant.play_idle()
+		plant.play_idle(Plant.TRANSITION_BLEND_SECONDS)
 
 
-## 攻击框：从植物右侧 [param _attack_left] 处起，宽 [param _attack_width]（<=0 到棋盘右沿）
+## 攻击框：从植物右侧 [param _attack_left] 处起，宽 [param _attack_width]
+## （<=0 时照原版 `GetPlantAttackRect()` 默认分支给满 `BOARD_WIDTH`=800，会越过棋盘右沿到 `mX+860`）
 func get_attack_rect() -> Rect2:
-	var width := _attack_width if _attack_width > 0.0 else BOARD_WIDTH - _attack_left
+	var width := _attack_width if _attack_width > 0.0 else BOARD_WIDTH
 	return Rect2(plant.position + Vector2(_attack_left, 0.0),
 		Vector2(width, CELL_HEIGHT))
 
 
 ## 播一个动作（没有该动作时静默返回 false）
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+##
+## [param blend_seconds] 换动作的姿势混合（原版 `PlayBodyReanim()` 的 `theBlendTime`）
+func play_action(role: StringName, loop: bool, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
-	return plant.play_animation(anim_name, loop, speed)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 #endregion

@@ -35,6 +35,9 @@ extends Node2D
 signal finished
 ## 念到带 `event` 的那一句时发（宿主自己解释事件名）
 signal talk_event(event_name: StringName)
+## 念到带 `hold` 的那一句时发：这一句不等点击，宿主处理完（弹是 / 否框之类）
+## 再调 [method resume_after_hold] 接着往下念
+signal hold_reached(index: int)
 
 const REANIM_SCENE := "res://assets/reanim/dave/CrazyDave.tscn"
 const BUBBLE_TEXTURE := "res://pak/images/Store_SpeechBubble2.png"
@@ -105,6 +108,8 @@ var _wallnut: ReanimAnimator = null
 
 var _lines: Array = []
 var _index := -1
+## 当前停在「等宿主处理」的那一句（`-1` = 没有）；这期间点击 / 空格不推进
+var _hold_index := -1
 ## 当前这一句是否在等玩家推进（离场 / 出场动画期间为 false）
 var _waiting_press := false
 ## 是否已经 `start()` 过（防止 `_ready` 与调用方抢时序）
@@ -255,6 +260,7 @@ func _show_line(index: int) -> void:
 		return
 	_index = index
 	var raw: Dictionary = _lines[index]
+	var hold := bool(raw.get("hold", false))
 	_line = _parse_line(String(raw.get("text", "")))
 	_mouth_texture = null
 	var mouth_tag := String(_line.get("mouth", ""))
@@ -262,14 +268,17 @@ func _show_line(index: int) -> void:
 		_mouth_texture = AssetRegistry.get_texture(MOUTH_TEXTURES[mouth_tag])
 	if _label != null:
 		_label.text = String(_line["text"])
-	## `{NO_CLICK}`：原版不画「点击继续」（1-5 用不到，留给后面的关卡）
+	## `{NO_CLICK}`：原版不画「点击继续」（1-5 用不到，留给后面的关卡）；
+	## `hold` 那几句由宿主接管（报价框），同样不画
 	if _click_label != null:
-		_click_label.visible = not _line.get("no_click", false)
+		_click_label.visible = not _line.get("no_click", false) and not hold
 	if _bubble != null:
 		_bubble.show()
 	if _press_panel != null:
 		_press_panel.show()
-	_waiting_press = true
+	## `hold` 不加 `_waiting_press`：点击 / 空格都推不动，等宿主调 `resume_after_hold()`
+	_waiting_press = not hold
+	_hold_index = index if hold else -1
 	## `{SHOW_WALLNUT}`：这一句才把坚果举到手里，下一句收掉（原版 `CrazyDaveDoneHanding()`）
 	if _line.get("wallnut", false):
 		_show_wallnut()
@@ -280,6 +289,22 @@ func _show_line(index: int) -> void:
 	var event_name := StringName(raw.get("event", &""))
 	if event_name != &"":
 		talk_event.emit(event_name)
+	if hold:
+		hold_reached.emit(index)
+
+
+## 宿主处理完 `hold` 那一句后调用：把 [param extra_lines] 插到当前句之后，接着往下念。
+## 决定「同意 / 拒绝」的分支台词由宿主拼好传进来，本类不关心语义。
+func resume_after_hold(extra_lines: Array = []) -> void:
+	if _hold_index < 0 or _hold_index != _index:
+		return
+	_hold_index = -1
+	if not extra_lines.is_empty():
+		var merged: Array = _lines.slice(0, _index + 1)
+		merged.append_array(extra_lines)
+		merged.append_array(_lines.slice(_index + 1))
+		_lines = merged
+	_show_line(_index + 1)
 
 
 ## 把一句原文拆成「显示文本 + 控制含义」
@@ -442,6 +467,10 @@ func _input(event: InputEvent) -> void:
 	if key == null or not key.pressed or key.echo:
 		return
 	if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER:
+		## 停在 `hold` 那句（宿主弹框）时不要把回车 / 空格吃掉，否则框上的
+		## 「回车 = 是」收不到按键
+		if not _waiting_press:
+			return
 		_advance()
 		get_viewport().set_input_as_handled()
 
@@ -458,6 +487,7 @@ func _finish_dialog() -> void:
 		return
 	_leaving = true
 	_waiting_press = false
+	_hold_index = -1
 	_hide_wallnut()
 	if _bubble != null:
 		_bubble.hide()

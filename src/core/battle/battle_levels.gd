@@ -38,6 +38,11 @@ const MINIGAME_LEVELS: Dictionary = {
 		"adventure_level": 0,
 		"display_name": "打僵尸",
 	},
+	&"pvz:minigame_10_little_trouble": {
+		"script": "res://src/core/battle/levels/minigame_10_little_trouble.gd",
+		"adventure_level": 0,
+		"display_name": "小小大僵尸",
+	},
 }
 
 

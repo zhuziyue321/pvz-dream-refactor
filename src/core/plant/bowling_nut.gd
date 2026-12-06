@@ -243,13 +243,10 @@ func _play_sound(path: String) -> void:
 		SoundManager.play_sfx_with_pool(stream)
 
 
-## 矩形重叠量（原版 `GetRectOverlap()`）
+## 矩形重叠量（原版 `Board::GetRectOverlap()`：只算横轴，可为负，Y 不参与）
 static func _rect_overlap(a: Rect2, b: Rect2) -> float:
-	var overlap_x := minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
 		- maxf(a.position.x, b.position.x)
-	var overlap_y := minf(a.position.y + a.size.y, b.position.y + b.size.y) \
-		- maxf(a.position.y, b.position.y)
-	return minf(overlap_x, overlap_y)
 
 
 ## 圆 × 矩形（原版 `GetCircleRectOverlap()`）

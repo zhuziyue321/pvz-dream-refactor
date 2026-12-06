@@ -85,18 +85,18 @@ func get_plant_under() -> Plant:
 
 ## 在 [param rect]（板坐标）里找同行、最靠前（x 最小）的僵尸；没有返回 null
 ##
-## 原版 `Plant::FindTargetZombie()` 取攻击框里 `mX` 最小的那只（先打到最前面），
-## 并且要过 `EffectedByDamage(damage_flags)`：豌豆只打地面、大嘴花连水下、地雷连钻地。
+## 原版 `Plant::FindTargetZombie()`：取攻击框里 `mZombieRect.mX` 最小的那只（先打到最前面），
+## 僵王不受行限制，重叠量 `>= 0` 即可选中，并且要过 `EffectedByDamage(damage_flags)`。
 func find_zombie_in_rect(rect: Rect2, damage_flags: int = DamageRangeFlags.ALL) -> Zombie:
 	var best: Zombie = null
 	for zombie in get_zombies():
-		if zombie.lane != plant.lane:
+		if zombie.lane != plant.lane and not zombie.is_boss():
 			continue
 		if not zombie.effected_by_damage(damage_flags):
 			continue
-		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
+		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
 			continue
-		if best == null or zombie.position.x < best.position.x:
+		if best == null or zombie.get_zombie_rect().position.x < best.get_zombie_rect().position.x:
 			best = zombie
 	return best
 
@@ -104,15 +104,15 @@ func find_zombie_in_rect(rect: Rect2, damage_flags: int = DamageRangeFlags.ALL) 
 ## 圆形范围内的僵尸（原版 `Board::KillAllZombiesInRadius()`）
 ##
 ## [param row_range] = 0 只打同行，1 = 上下各扩一行；判定用「圆心到僵尸矩形的距离 ≤ 半径」。
-## 行过滤照原版：`row_range == 0` 时僵王不受行限制（原版 `(!IsBoss || rowDist != 0)` 那个条件）。
+## 行过滤照原版 `abs(aRow - row) < aRowRange` 前的僵王口径：僵王的行距恒按 0 算（任何 row_range 都跨行）。
 func get_zombies_in_radius(center: Vector2, radius: float, row_range: int,
 		damage_flags: int = DamageRangeFlags.ALL) -> Array[Zombie]:
 	var out: Array[Zombie] = []
 	for zombie in get_zombies():
 		if not zombie.effected_by_damage(damage_flags):
 			continue
-		if not (zombie.is_boss() and row_range == 0) \
-				and absi(zombie.lane - plant.lane) > row_range:
+		var row_dist := 0 if zombie.is_boss() else absi(zombie.lane - plant.lane)
+		if row_dist > row_range:
 			continue
 		if distance_to_rect(center, zombie.get_zombie_rect()) > radius:
 			continue
@@ -125,13 +125,14 @@ func handles_own_blink() -> bool:
 	return false
 
 
-## 矩形重叠量（原版 `GetRectOverlap()`：水平 / 垂直取小，越界按 0 处理）
+## 矩形重叠量（原版 `Board::GetRectOverlap()`）
+##
+## **只算横轴**：`min(右沿) - max(左沿)`，可为负，Y 完全不参与。
+## 原版所有索敌 / 命中都只看 X —— 抛射类（瓜 / 卷心菜）的 `mY` 含飞行高度，
+## 靠「不看 Y」才打得中同一行的僵尸；改成二维会在接投手后永远不命中。
 static func rect_overlap(a: Rect2, b: Rect2) -> float:
-	var overlap_x := minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
 			- maxf(a.position.x, b.position.x)
-	var overlap_y := minf(a.position.y + a.size.y, b.position.y + b.size.y) \
-			- maxf(a.position.y, b.position.y)
-	return minf(overlap_x, overlap_y)
 
 
 ## 点到矩形的最短距离（点落在矩形里是 0）

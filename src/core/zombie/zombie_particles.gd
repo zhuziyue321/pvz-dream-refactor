@@ -58,6 +58,35 @@ const HEAD := {
 	"alpha_fade_from": 0.95,     ## SystemAlpha 1,95 0,100
 }
 
+## `particles/ZombieHeadPool.xml` 逐字段翻译：泳池里掉头不喷普通头，而是往水面砸一颗
+## 「水花头」—— 没有 `GroundConstraint`、没有反弹，飞起来直接落进水里化掉
+const HEAD_POOL := {
+	"texture": "res://pak/particles/ZombieHead.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,                  ## SpawnMinActive 1
+	"duration": 50,              ## SystemDuration 50（没写 ParticleDuration）
+	"system_duration": 50,
+	"scale_min": 0.8,            ## ParticleScale .8
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 330.0,          ## LaunchSpeed 330
+	"speed_max": 330.0,
+	"angle_min": 150.0,          ## LaunchAngle [150 185]
+	"angle_max": 185.0,
+	"friction_x": 0.0,
+	"friction_y": 0.0,
+	"accel_x": 0.0,              ## Field Acceleration Y 17
+	"accel_y": 17.0,
+	"spin_min": -720.0,          ## ParticleSpinSpeed [-720 720]
+	"spin_max": 720.0,
+	"random_launch_spin": false, ## RandomLaunchSpin 0
+	"alpha_fade_from": 0.8,      ## SystemAlpha 1,80 0,100
+}
+
 ## `particles/ZombieArm.xml` 逐字段翻译（没写 `ParticleDuration`，用 `SystemDuration`）
 const ARM := {
 	"texture": "res://pak/particles/ZombieArm.png",
@@ -278,8 +307,11 @@ static func drop_pole(zombie: Zombie) -> void:
 
 
 ## 掉头：喷一颗头 + `limbs_pop`（原版 `Zombie::DropHead()` 末尾）
+##
+## 泳池里换成 `ZombieHeadPool.xml`（没有落地约束 / 反弹，落水即化）。
 static func drop_head(zombie: Zombie) -> void:
-	_spawn(zombie, HEAD, HEAD_TRACK, HEAD_FALLBACK)
+	var definition: Dictionary = HEAD_POOL if zombie != null and zombie.is_in_pool() else HEAD
+	_spawn(zombie, definition, HEAD_TRACK, HEAD_FALLBACK)
 
 
 ## 撑杆跳跑动时脚下的尘土（原版 `PARTICLE_DUST_FOOT`，`UpdateZombieWalking()` 每圈
@@ -313,7 +345,7 @@ static func tall_nut_block(zombie: Zombie, at: Vector2) -> void:
 
 
 ## 掉胳膊：喷一条手臂 + `limbs_pop`（原版 `SetupReanimForLostArm()` 尾部；
-## 泳池里的僵尸原版不喷，这里按「有没有父节点」统一处理，泳池判定等泳池行为接上再补）。
+## 泳池里的僵尸原版不喷，`Zombie._drop_arm()` 已经按 `is_in_pool()` 挡掉，这里只管陆地那一支）。
 ## `track` 是手臂粒子出生点：default 分支取 `Zombie_outerarm_lower`，撑杆跳取自己的下臂。
 static func drop_arm(zombie: Zombie, track: StringName = ARM_TRACK) -> void:
 	_spawn(zombie, ARM, track, ARM_FALLBACK)

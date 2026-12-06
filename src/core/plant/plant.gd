@@ -35,6 +35,12 @@ const BLINK_TICKS_MIN := 400
 const BLINK_TICKS_MAX := 800
 ## 原版 `Plant::AttachBlinkAnim()`：`aBlinkReanim->mAnimRate = 15.0`
 const BLINK_FPS := 15.0
+## 原版 `PlayBodyReanim()` 的 `theBlendTime = 20`：20 tick（100 tick/s）= 0.2 秒的换动作混合。
+## 原版几乎每个换动作点都传它（射击 20 / 回待机 20 / 睡眠 20 / 土豆雷起身 20），
+## 只有咀嚼、窝瓜下砸、爆炸这类「接缝本来就是同一姿势」的传 0。
+const TRANSITION_BLEND_SECONDS := 0.2
+## 原版少数换动作只混 10 tick（胆小菇趴下 / 起身、窝瓜回头、咬咬碑落地后转啃）
+const SHORT_BLEND_SECONDS := 0.1
 ## R2GA 转出的 `.tres` 默认 12 fps（实际按动画自己的 `step` 折算）
 const REANIM_FPS := 12.0
 ## 原版 `PARTICLE_MINDCONTROL`：20 颗光点向外散开（`MindControl.xml`）
@@ -81,6 +87,8 @@ var _eaten_freeze_left := 0.0
 var _blink_countdown := 0.0
 ## 正在播的眨眼动画名（空 = 没在眨）
 var _blink_anim: StringName = &""
+## 眨眼叠层（单场景植物专用：主层照常播待机，这层只画闭眼 / 表情部件）
+var _blink_layer: ReanimAnimator = null
 ## 眨眼期间按住了「眨眼 + 待机」的可见并集（见 `_play_blink_animation()`）
 var _blink_union_held := false
 
@@ -127,6 +135,14 @@ func _setup_behavior() -> void:
 			component = PlantGraveBusterComponent.new()
 		PlantDef.BEHAVIOR_WAKE:
 			component = PlantWakeComponent.new()
+		PlantDef.BEHAVIOR_SPIKE:
+			component = PlantSpikeComponent.new()
+		PlantDef.BEHAVIOR_TORCHWOOD:
+			component = PlantTorchwoodComponent.new()
+		PlantDef.BEHAVIOR_TANGLE_KELP:
+			component = PlantTangleKelpComponent.new()
+		PlantDef.BEHAVIOR_ROW_FIRE:
+			component = PlantJalapenoComponent.new()
 		PlantDef.BEHAVIOR_HYPNOSIS, PlantDef.BEHAVIOR_LILY_PAD:
 			## 没有每帧行为：迷糊菇等被吃、莲叶等别人叠上来
 			component = PlantBehaviorComponent.new()
@@ -165,6 +181,13 @@ func _z_index_offset() -> int:
 	return 10 + stack_level * 2
 
 
+## 镜像：眨眼叠层是独立实例，`Entity._apply_facing()` 只翻主播放器，这里补上（魅惑朝左）
+func _apply_facing() -> void:
+	super()
+	if _blink_layer != null and is_instance_valid(_blink_layer):
+		_blink_layer.set_facing_left(facing != _native_facing())
+
+
 func _ready() -> void:
 	super()
 	if definition != null:
@@ -178,10 +201,12 @@ func _ready() -> void:
 
 
 #region 动画
-## 登记植物动画状态：待机 / 射击 / 睡眠 / 眨眼（`Entity._setup_entity()` 调）
+## 登记植物动画状态：待机 / 射击 / 睡眠（`Entity._setup_entity()` 调）
 ##
 ## 射击是**一次性**动作，播完自动回待机；「动作 + 待机」的可见并集也登记在这里，
 ## 由状态机在进入 / 退出时整体开关（见 `AnimationStateMachine._enter_state()`）。
+## 眨眼**不走状态机**：它要按「眨眼 + 待机」全帧可见并集播（见 `_play_blink_animation()`），
+## 而状态机的并集只读第 0 帧，闭眼帧会被压掉。入口只有 `play_blink()`。
 func _setup_animation_states() -> void:
 	if anim_state == null:
 		return
@@ -192,9 +217,6 @@ func _setup_animation_states() -> void:
 			PlantDef.ROLE_IDLE, false,
 			[PlantDef.ROLE_SHOOT, PlantDef.ROLE_IDLE])
 	anim_state.register(PlantDef.ROLE_SLEEP, PlantDef.ROLE_SLEEP, true)
-	anim_state.register(PlantDef.ROLE_BLINK, PlantDef.ROLE_BLINK, false, 1.0,
-			PlantDef.ROLE_IDLE, false,
-			[PlantDef.ROLE_BLINK, PlantDef.ROLE_IDLE])
 
 
 ## 直连播动画（组件播 `grow` / `bite` / `explode` …）：先撤掉眨眼按住的那套可见并集
@@ -229,10 +251,12 @@ func play_idle(blend_seconds: float = 0.0) -> bool:
 ## 豌豆系的 `shooting` 只画头（原版是「身体 idle + 头部 shooting」两条 reanim 叠着播），
 ## 状态机把「动作 + 待机」的可见部件并起来，身体不会在开火那一瞬间消失。
 ## [param speed] 原版 `mAnimRate / 12`（豌豆 35 fps → 2.92）。
-func play_shoot(speed: float = 1.0) -> bool:
+## [param blend_seconds] 原版 `FindTargetAndFire()` 起手就是 `StartBlend(20)`：
+## 头从待机任意相位硬切到 `shooting` 第 0 帧会跳一下，必须混 0.2 秒。
+func play_shoot(speed: float = 1.0, blend_seconds: float = 0.0) -> bool:
 	## 原版 `FindTargetAndFire()` 起手先 `EndBlink()`：闭眼层不能叠在开火上
 	end_blink()
-	return play_state(PlantDef.ROLE_SHOOT, false, true, speed)
+	return play_state(PlantDef.ROLE_SHOOT, false, true, speed, blend_seconds)
 
 
 ## 收掉正在播的眨眼（原版 `Plant::EndBlink()`）
@@ -246,8 +270,12 @@ func end_blink() -> void:
 
 
 ## 睡眠（白天蘑菇）：循环
-func play_sleep() -> bool:
-	var ok := play_state(PlantDef.ROLE_SLEEP)
+##
+## 原版 `SetSleeping()` 里 `StartBlend(20)` 后才换 `anim_sleep` —— 待机与睡姿差得远，
+## 硬切会看到蘑菇「啪」地换了个姿势。
+func play_sleep(blend_seconds: float = 0.0) -> bool:
+	var ok := play_state(PlantDef.ROLE_SLEEP, false, false,
+			AnimationStateMachine.NO_SPEED, blend_seconds)
 	_clear_blink_union()
 	return ok
 
@@ -324,10 +352,10 @@ func _advance_blink(delta: float) -> void:
 	if animator == null or not is_alive() or _asleep:
 		return
 	if _blink_anim != &"":
-		## 兜底：动画被别的动作顶掉时信号收不到，这里补一次回待机
-		if animator.get_current_animation() != _blink_anim:
+		## 兜底：眨眼叠层被停掉 / 播不动时补一次收尾（主层不参与眨眼，比对动画名已无意义）
+		if _blink_layer == null or not _blink_layer.is_playing():
 			_blink_anim = &""
-			play_idle()
+			_clear_blink_union()
 		return
 	var plant_animator := animator as PlantAnimator
 	if plant_animator == null or plant_animator.is_layered():
@@ -356,25 +384,44 @@ func _start_blink_animation(anim_name: StringName) -> bool:
 	return false
 
 
-## 播眨眼动画，并把「眨眼 + 待机」的可见并集按住
+## 播眨眼：**不动主层**，另起一个小实例只显示 blink 动画里真正亮着的部件
 ##
-## R2GA 的每条动作都把**全部部件**的 `visible` 写死：`blink` 只开闭眼那一两帧，
-## 叶子 / 茎 / 脸全是 false（向日葵 `SunFlower_blink`、坚果 `Wallnut_blink_*` 都是）。
-## 单播等于把整株藏掉 —— 4~8 秒随机眨一次，看着就是「整株凭空消失一下」。
-## 兜法与射击、土豆雷待发眨眼同一套：可见并集把待机的部件一起亮着
-## （见 `ReanimAnimator.set_visible_union()`）。
+## R2GA 转出的 `blink` 是一条独立动作：身体部件的轨道全是空白帧（坐标 0,0、隐藏），
+## 真正有画面的只有眼睛 / 表情那一两条（向日葵 `Anim_blink`、坚果 `Anim_blink_twice`）。
+## 拿它去替换整株动画 —— 不管加不加可见并集 —— 都会把整株拽到 (0,0)（实测瞬移 80 px），
+## 或者把整株藏掉。所以照原版 `AttachBlinkAnim()` 的做法：眨眼单独一层叠在身体上。
 func _play_blink_animation(anim_name: StringName, speed: float) -> bool:
-	if not play_animation(anim_name, false, speed):
+	var layer := _ensure_blink_layer()
+	if layer == null:
 		return false
-	if animator == null or definition == null:
-		return true
-	var names: Array[StringName] = [anim_name]
-	var idle_name := definition.get_animation_name(idle_role)
-	if idle_name != &"":
-		names.append(idle_name)
-	animator.set_visible_union(names)
+	if not layer.play(anim_name, false, speed):
+		return false
+	## 全帧并集：多数植物的闭眼帧在 blink 中段才亮（`Plantern_blink` / `Cactus_blink` …），
+	## 只按第 0 帧收会把闭眼帧本身压掉，等于不眨眼
+	layer.set_visible_union([anim_name], true)
+	layer.show()
 	_blink_union_held = true
 	return true
+
+
+## 眨眼叠层：同场景的第二个实例，只画 blink 里亮着的部件（懒建，整株共用一份）
+func _ensure_blink_layer() -> ReanimAnimator:
+	if _blink_layer != null and is_instance_valid(_blink_layer):
+		return _blink_layer
+	if animator == null or definition == null or definition.scene_path == "":
+		return null
+	var layer := ReanimAnimator.new()
+	layer.name = "BlinkLayer"
+	if not layer.setup_scene(definition.scene_path, "Plant/BlinkLayer", true):
+		layer.free()
+		return null
+	layer.set_draw_scale(definition.draw_scale)
+	layer.set_facing_left(facing != _native_facing())
+	layer.animation_finished.connect(_on_blink_finished)
+	add_child(layer)
+	layer.hide()
+	_blink_layer = layer
+	return layer
 
 
 ## 撤掉眨眼的可见并集（没按住时什么都不做）
@@ -384,14 +431,17 @@ func _clear_blink_union() -> void:
 	_blink_union_held = false
 	if animator != null:
 		animator.clear_visible_union()
+	if _blink_layer != null:
+		_blink_layer.clear_visible_union()
+		_blink_layer.hide()
 
 
-## 眨眼播完：回待机
+## 眨眼播完：收掉叠层（主层一直在待机，不用重播）
 func _on_blink_finished(anim_name: StringName) -> void:
 	if anim_name != _blink_anim:
 		return
 	_blink_anim = &""
-	play_idle()
+	_clear_blink_union()
 
 
 ## 下一次眨眼的间隔（原版 `400 + Rand(400)` tick）
@@ -407,6 +457,13 @@ func _pick_blink_animation() -> StringName:
 		var hit := randi() % 10
 		if hit < 1:
 			return _animation_name(&"blink_twitch")
+		if hit < 7:
+			return _animation_name(&"blink_twice")
+		return _animation_name(&"blink_thrice")
+	## 高坚果没有 `anim_blink_twitch`（原版 `AttachBlinkAnim()` 的同一套权重，
+	## 只是 twitch 分支在 `TrackExists()` 上就过不去），只剩 twice / thrice 两档
+	if id == &"pvz:tall_nut":
+		var hit := randi() % 10
 		if hit < 7:
 			return _animation_name(&"blink_twice")
 		return _animation_name(&"blink_thrice")
@@ -450,9 +507,20 @@ func _apply_flash() -> void:
 
 
 #region 数据转发
-## 碰撞矩形（原版 `mWidth x mHeight` 铺在种植锚点上的 80x80；坐标 = 草坪层坐标）
+## 碰撞矩形（原版 `Plant::GetPlantRect()`；坐标 = 草坪层坐标）
+##
+## 默认左右各内缩 10（`Rect(mX+10, mY, mWidth-20, mHeight)`），三个特型照原版单独给：
+## 高坚果 `(mX+10, 80 宽)`、南瓜壳 `(mX, 60 宽)`、玉米炮 `(mX, 140x80)`。
+## 僵尸啃食的「重叠 ≥ 20」和撑杆跳的落点判定都吃这个框，别按 80x80 重算。
 func get_collision_rect() -> Rect2:
-	return Rect2(position, COLLISION_SIZE)
+	if id == &"pvz:tall_nut":
+		return Rect2(position + Vector2(10.0, 0.0), COLLISION_SIZE)
+	if id == &"pvz:pumpkin":
+		return Rect2(position, Vector2(COLLISION_SIZE.x - 20.0, COLLISION_SIZE.y))
+	if id == &"pvz:cob_cannon":
+		return Rect2(position, Vector2(140.0, COLLISION_SIZE.y))
+	return Rect2(position + Vector2(10.0, 0.0),
+			Vector2(COLLISION_SIZE.x - 20.0, COLLISION_SIZE.y))
 
 
 ## 种子包阳光消耗（原版 `mSeedCost`）
@@ -475,9 +543,41 @@ func is_aquatic() -> bool:
 	return definition != null and definition.is_aquatic()
 
 
+## 所在战场的棋盘（植物挂在 `BattleMap.get_lawn()` 下，往上找）；不在战场里返回 null
+func find_battle_map() -> BattleMap:
+	var node: Node = get_parent()
+	while node != null:
+		if node is BattleMap:
+			return node as BattleMap
+		node = node.get_parent()
+	return null
+
+
+## 这一行能不能出弹（三重射手的上下两行）：越过棋盘 / 本关没开这一行都不打
+func can_shoot_lane(lane: int) -> bool:
+	var map := find_battle_map()
+	if map == null:
+		return lane >= 0
+	return lane >= 0 and lane < map.rows and map.can_use_row(lane)
+
+
 ## 莲叶这类「可以往上叠」的载体
-func is_carrier() -> bool:
-	return definition != null and definition.behavior == PlantDef.BEHAVIOR_LILY_PAD
+func is_carrier() -> bool:	return definition != null and definition.behavior == PlantDef.BEHAVIOR_LILY_PAD
+
+
+## 地刺类（原版 `Plant::IsSpiky()`）：僵尸不啃、撑杆跳也不跳它
+func is_spiky() -> bool:
+	return definition != null and definition.behavior == PlantDef.BEHAVIOR_SPIKE
+
+
+## 僵尸能不能把这一株当啃食 / 撑杆跳目标（原版 `Zombie::CanTargetPlant()`）
+##
+## 地刺与缠绕水草不在 `mPlants` 的可选目标里（僵尸踩过去 / 踩进来被缠），
+## 其它植物照常。地刺类在 4-1 还会多出「钢地刺」，同样按 `is_spiky()` 收口。
+func can_be_eaten() -> bool:
+	if definition == null:
+		return false
+	return not is_spiky() and definition.behavior != PlantDef.BEHAVIOR_TANGLE_KELP
 
 
 ## 白天睡着的蘑菇不干活（原版 `mIsAsleep`）；行为组件与眨眼都看它
@@ -513,10 +613,10 @@ func set_asleep(value: bool) -> void:
 	if animator != null:
 		animator.set_frozen(false)
 	if _asleep:
-		if not play_sleep():
-			play_idle()
+		if not play_sleep(TRANSITION_BLEND_SECONDS):
+			play_idle(TRANSITION_BLEND_SECONDS)
 	else:
-		play_idle()
+		play_idle(TRANSITION_BLEND_SECONDS)
 
 
 ## 咖啡豆叫醒（原版 `mWakeUpCounter = 100` 渐醒；这里直接换回待机 + 播唤醒音）

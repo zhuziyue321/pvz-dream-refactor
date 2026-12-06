@@ -95,8 +95,10 @@ func setup(cards: Array[CardDef], starting_sun: int) -> bool:
 ## 装配传送带卡槽：卡池 + 权重 + 开局已有的卡（原版坚果保龄球开局一张坚果）
 ##
 ## 传送带的卡不花阳光、不进冷却；`sun` 固定 0（UI 会藏掉阳光数字）。
+## [param initial_delay] 开转后第一张卡的间隔（原版 `mConveyorBeltCounter`：普通 400 tick，
+## 小小大僵尸 200 tick）。
 func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
-		initial: Array[CardDef]) -> bool:
+		initial: Array[CardDef], initial_delay: float = 4.0) -> bool:
 	packets.clear()
 	selected_index = -1
 	sun = 0
@@ -106,7 +108,7 @@ func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
 	conveyor_weights = weights.duplicate(true)
 	conveyor_offsets.clear()
 	_conveyor_rng.randomize()
-	_conveyor_timer = 4.0
+	_conveyor_timer = maxf(initial_delay, 0.0)
 	## 原版传送带在「开战」那一拍才启动：过场 / 1-5 铲子教学期间卡片不滑、不补
 	conveyor_paused = true
 	for card: CardDef in initial:

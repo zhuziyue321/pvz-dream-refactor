@@ -1,8 +1,16 @@
 extends BattleLevel
-## 冒险 3-4：后院·泳池，30 波。
+## 冒险 3-4：后院·泳池，30 波（原版第 24 关，后院最后一关）。
 ##
-## 一关一个脚本：场景 / 波数 / 特殊标记都写在这里，改这一关的节奏只动本文件。
-## 二周目的波数换算在 `BattleLevel.get_wave_count()`，不要在这里展开。
+## 撑杆跳 + 铁桶 + 读报 + 潜水混编：撑杆跳 / 读报只走草地两行（原版
+## `ZombieTypeCanGoInPool()` 不含它们），水池交给铁桶与潜水。
+##
+## 首通奖励是**车钥匙**（`LootAwards` 第 24 关；第 4 / 14 / 24 / 34 / 44 关的道具档），
+## 通关后进度推到第 25 关、商店开门（`PlayerProfile.SHOP_UNLOCK_LEVEL`），
+## 戴夫从此不再推销卡槽（`can_sell_card_slot()` 自己会跳过）。
+##
+## 一关一个脚本：改这一关的节奏只动本文件；二周目的波数换算在
+## `BattleLevel.get_wave_count()`，不要在这里展开。泳池规则见 `docs/模块/关卡3-1~3-4.md`。
+
 
 func _init() -> void:
 	adventure_level = 24
@@ -13,10 +21,11 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket", &"pvz:pole_vaulter", &"pvz:newspaper", &"pvz:snorkel"]
 
 
-## 流程：预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
-## （本关没有专属演出；要加教程 / 演出 / 改节奏，就在这几步中间插）
+## 流程：戴夫推销卡槽 → 预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	## 戴夫的卡槽推销排在开场预览之前（原版 `CutScene` 的开场段）
+	await dave_sell_card_slot()
 	await preview_zombie()
 	await choose_card()
 	await init_lawn_mover()

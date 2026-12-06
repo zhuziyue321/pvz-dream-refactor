@@ -76,6 +76,15 @@ const SECOND_ROUND_EXTRA_WAVES := 10
 const LEVELS_PER_AREA := 10
 ## 首周目「关卡自己定卡槽」的最后一关（原版 `Board::ChooseSeedsOnCurrentLevel()` 的 `mLevel > 7`）
 const FIXED_BANK_LAST_LEVEL := 7
+## 戴夫在进关前推销卡槽扩充的关卡范围（原版 `CutScene::StartLevelIntro()`：12~24 关）
+const DAVE_SELL_FIRST_LEVEL := 12
+const DAVE_SELL_LAST_LEVEL := 24
+## 这几关戴夫另有台词（2-5 打僵尸 / 2-10 迷你 boss / 3-1 泳池开场），原版不插推销
+const DAVE_SELL_SKIP_LEVELS: Array[int] = [15, 20, 21]
+## 戴夫最多卖两档（6→7、7→8）；9 / 10 格留给商店，原版 `CanGetPacketUpgrade()` 只看前两档
+const DAVE_SELL_MAX_UPGRADES := 2
+## 第二档（7→8）从第 16 关（2-6）起才报，原版 `CanGetSecondPacketUpgrade()` 的 `aLevel >= 16`
+const DAVE_SELL_SECOND_FIRST_LEVEL := 16
 
 ## 注册表 key（`pvz:adventure_01_01`；由 `BattleLevels.create()` 填）
 var level_id: StringName = &""
@@ -110,8 +119,9 @@ var complete_loot: String = ""
 var can_choose_cards: bool = true
 ## 开局阳光（原版 `Board::mSunMoney`，多数冒险关 50；特殊关在脚本里覆盖）
 var starting_sun: int = 50
-## 本关卡槽格数（原版初始 6，买过卡槽扩充后 7~10；上限见 `SeedBankWidget`）
-var card_slot_count: int = 6
+## 本关卡槽格数：0 = 跟存档（6 + 戴夫 / 商店买过的扩充，上限 10），
+## 只有像打僵尸那样**与存档无关**的固定卡关才填正数（原版 `mNumPackets` 写死）
+var card_slot_count: int = 0
 ## 本关固定卡组（`card` 表 id）；留空 = 按冒险解锁进度自动取前 N 张
 var starting_cards: Array[StringName] = []
 ## 开局预置植物（原版 `Board::InitLevel()` 里就站在草坪上的那几株）：
@@ -148,8 +158,17 @@ var conveyor_cards: Array[StringName] = []
 var conveyor_weights: Array[Dictionary] = []
 ## 传送带开局已有的卡（原版坚果保龄球开局送一张坚果）
 var conveyor_initial_cards: Array[StringName] = []
+## 传送带从开转到来第一张卡的间隔（秒；原版 `mConveyorBeltCounter`，普通 400 tick，
+## 小小大僵尸 200 tick）
+var conveyor_initial_delay: float = 4.0
 ## 出怪点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球 / 小小大僵尸）
 var zombie_points_multiplier: float = 1.0
+## 出怪整只缩放（原版 `mScaleZombie`）：1.0 = 原尺寸，小小大僵尸 0.5。
+## 血量按平方缩、走路位移按它缩、动画帧率按倒数放，见 `Zombie.set_body_scale()`
+var zombie_scale: float = 1.0
+## 「小烦恼」关（原版 `IsLittleTroubleLevel()`：冒险 3-5 / 迷你游戏「小小大僵尸」）：
+## 僵尸掉钱只有 1/4、预览容量 15（见 `battle_screen._drop_zombie_coin()` / `ZombiePreview`）
+var is_little_trouble: bool = false
 ## 随机抽怪是否受僵尸 `first_wave` 限制
 ## （冒险关要限制；坚果保龄球这类挑战关原版允许列表里直接全开）
 var respect_zombie_first_wave: bool = true
@@ -246,8 +265,19 @@ func get_unlocked_plant_count() -> int:
 	return clampi(count, 1, total)
 
 
+## 本关实际的卡槽格数：写了 [member card_slot_count] 就照它（特殊关写死），
+## 否则读当前存档 —— 戴夫 / 商店买过的扩充会跟着进本关（原版 `Board::mNumPackets`）。
+func get_card_slot_count() -> int:
+	if card_slot_count > 0:
+		return clampi(card_slot_count, 1, PlayerProfile.MAX_CARD_SLOT_NUM)
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return PlayerProfile.BASE_CARD_SLOT_NUM
+	return profile.get_card_slot_num()
+
+
 ## 本关的卡槽卡组（**不经过选卡界面**时的卡组）：`starting_cards` 优先，
-## 否则取解锁进度前 [member card_slot_count] 张。
+## 否则取解锁进度前 `get_card_slot_count()` 张。
 ##
 ## 三处用：进关建卡槽（`battle_screen._create_seed_bank()`）、传送带关、
 ## 以及不弹选卡的关那一步 `set_seed_bank()`（首周目 1-1~1-7 / 预选卡关）。
@@ -265,7 +295,7 @@ func get_starting_cards(registries: ModRegistries) -> Array[CardDef]:
 			cards.append(card)
 		return cards
 	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
-		clampi(card_slot_count, 1, 10))
+		get_card_slot_count())
 
 
 ## 传送带卡池（按 `conveyor_cards` 解析；空时退回 `starting_cards`）
@@ -535,14 +565,16 @@ func show_seed_bank() -> void:
 
 ## 装配 / 重配传送带卡槽：卡池 + 权重 + 开局已有的卡（原版 `SeedBank::mConveyorBelt`）
 ##
-## 三个参数留空 = 用 `_init()` 的 `conveyor_cards` / `conveyor_weights` / `conveyor_initial_cards`。
+## 各参数留空（延迟传 -1）= 用 `_init()` 的 `conveyor_cards` / `conveyor_weights` /
+## `conveyor_initial_cards` / `conveyor_initial_delay`。
 ## 传送带在这一步之后仍是**停着**的，要走得再 `start_conveyor()`。
 func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = [],
-		initial_cards: Array[StringName] = []) -> void:
+		initial_cards: Array[StringName] = [], initial_delay: float = -1.0) -> void:
 	var event := BattleEventSetupConveyor.new()
 	event.cards = cards
 	event.weights = weights
 	event.initial_cards = initial_cards
+	event.initial_delay = initial_delay
 	await _run_event(event, "装配传送带")
 
 
@@ -587,6 +619,48 @@ func dave_dialog(lines: Array) -> void:
 	var event := BattleEventDaveDialog.new()
 	event.lines = lines
 	await _run_event(event, "戴夫对话")
+
+
+## 戴夫推销卡槽扩充（原版 `CutScene` 1501~1570 那段）：够钱 → 报价 + 是 / 否框；
+## 2-2 且钱不够 → 只念「攒到 $750 我就卖你点实用的」。
+##
+## 条件全在 [method can_sell_card_slot]：首周目、12~24 关、能选卡、商店还没开门、
+## 还没被拒绝两次。钱不够的关（除 2-2）直接跳过，不打扰玩家。
+func dave_sell_card_slot() -> void:
+	if not can_sell_card_slot():
+		return
+	var event := BattleEventDaveSell.new()
+	event.money_hint_level = adventure_level == DAVE_SELL_FIRST_LEVEL
+	await _run_event(event, "戴夫推销卡槽")
+
+
+## 本关开场要不要弹戴夫推销（不代表一定报价：钱不够时只有 2-2 会念一句提示）
+func can_sell_card_slot() -> bool:
+	if not can_choose_cards:
+		return false
+	if adventure_level < DAVE_SELL_FIRST_LEVEL or adventure_level > DAVE_SELL_LAST_LEVEL:
+		return false
+	if DAVE_SELL_SKIP_LEVELS.has(adventure_level):
+		return false
+	## 原版 `IsFirstTimeAdventureMode()`：只有首周目才推销
+	if AdventureProgress.get_round() > 1:
+		return false
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return false
+	## 商店（3-4 通关后）接手卖剩下的卡槽（原版只在 12~24 关推销）
+	if profile.is_shop_unlocked_by_progress():
+		return false
+	if profile.card_slot_declines >= PlayerProfile.MAX_CARD_SLOT_DECLINES:
+		return false
+	## 第一档 12~24 关都报；第二档原版从 16 关（2-6）才报，别在 2-2~2-4 就卖 7→8
+	match profile.card_slot_upgrades:
+		0:
+			return true
+		1:
+			return adventure_level >= DAVE_SELL_SECOND_FIRST_LEVEL
+		_:
+			return false
 
 
 ## 显示 / 隐藏坚果保龄球红线（幂等）

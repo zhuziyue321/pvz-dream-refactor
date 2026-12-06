@@ -31,6 +31,8 @@ func _init() -> void:
 ## 首通奖励由 `LootAwards.note_index(19)` 给第二张纸条，这里不写 `complete_loot`。
 func run_flow(host: Node) -> void:
 	bind_host(host)
+	## 戴夫的卡槽推销排在开场预览之前（原版 `CutScene` 的开场段）
+	await dave_sell_card_slot()
 	await preview_zombie()
 	await spawn_graves()
 	await choose_card()

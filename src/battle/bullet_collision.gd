@@ -68,7 +68,7 @@ func _cull(bullet: Bullet) -> void:
 		bullet.die()
 
 
-## 命中判定：同行 + 敌对 + 矩形重叠 > 0 → 打最靠前的那只
+## 命中判定：同行（僵王不限行）+ 敌对 + 矩形重叠 > 0 → 打最靠前的那只
 func _resolve(bullet: Bullet, zombies: Array[Zombie]) -> void:
 	if bullet.definition == null or bullet.definition.hits_plants():
 		## 打植物的子弹（僵尸豌豆）不参与这条链路
@@ -79,24 +79,23 @@ func _resolve(bullet: Bullet, zombies: Array[Zombie]) -> void:
 	for zombie in zombies:
 		if not is_instance_valid(zombie) or not zombie.is_alive():
 			continue
-		if bullet.lane >= 0 and zombie.lane != bullet.lane:
+		## 原版 `aZombie->mZombieType == ZOMBIE_BOSS || aZombie->mRow == mRow`
+		if bullet.lane >= 0 and zombie.lane != bullet.lane and not zombie.is_boss():
 			continue
 		if not bullet.can_hit(zombie):
 			continue
 		if _rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
 			continue
-		if best == null or zombie.position.x < best_x:
+		var zombie_x := zombie.get_zombie_rect().position.x
+		if best == null or zombie_x < best_x:
 			best = zombie
-			best_x = zombie.position.x
+			best_x = zombie_x
 	if best != null:
 		bullet.hit(best)
 
 
-## 矩形重叠量（原版 `GetRectOverlap()`）
+## 矩形重叠量（原版 `Board::GetRectOverlap()`：只算横轴，可为负，Y 不参与）
 static func _rect_overlap(a: Rect2, b: Rect2) -> float:
-	var overlap_x := minf(a.position.x + a.size.x, b.position.x + b.size.x) \
+	return minf(a.position.x + a.size.x, b.position.x + b.size.x) \
 			- maxf(a.position.x, b.position.x)
-	var overlap_y := minf(a.position.y + a.size.y, b.position.y + b.size.y) \
-			- maxf(a.position.y, b.position.y)
-	return minf(overlap_x, overlap_y)
 #endregion

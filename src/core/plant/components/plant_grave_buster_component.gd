@@ -119,7 +119,8 @@ func _start_eating() -> void:
 	_state = GraveState.EATING
 	_countdown = EAT_SECONDS
 	_chomping = true
-	play_action(&"idle", true, IDLE_FPS / REANIM_FPS)
+	## 原版 `PlayBodyReanim("anim_idle", LOOP, 10, 12.0f)`：落地姿势 → 低头啃，混 10 tick
+	play_action(&"idle", true, IDLE_FPS / REANIM_FPS, Plant.SHORT_BLEND_SECONDS)
 	_spawn_particle(GRAVE_BUSTER_PARTICLE)
 
 
@@ -162,11 +163,13 @@ func _spawn_particle(definition: Dictionary) -> void:
 		TodParticle.spawn(parent, plant.position + Vector2(40.0, 40.0), definition)
 
 
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+## [param blend_seconds] 换动作的姿势混合（原版 `PlayBodyReanim()` 的 `theBlendTime`）
+func play_action(role: StringName, loop: bool, speed: float = 1.0,
+		blend_seconds: float = 0.0) -> bool:
 	if definition == null or plant == null:
 		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
-	return plant.play_animation(anim_name, loop, speed)
+	return plant.play_animation(anim_name, loop, speed, blend_seconds)
 #endregion

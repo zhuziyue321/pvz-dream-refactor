@@ -52,6 +52,8 @@ const DRAW_SCALE_PIVOT := Vector2(40.0, 80.0)
 
 ## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
 var _body: Node2D = null
+## 本实例的缩放锚点（默认格子底边中点；僵尸动画器改成 reanim 的 `(30,120)`，见 `set_draw_pivot()`）
+var _draw_pivot := DRAW_SCALE_PIVOT
 ## 场景里全部 `AnimationPlayer`（含 `AnimLib`）
 var _players: Array[AnimationPlayer] = []
 ## 场景里全部 `Sprite2D`（遮罩用；名字 = reanim track 名）
@@ -92,6 +94,13 @@ var _draw_scale := 1.0
 var _body_base_position := Vector2.ZERO
 ## 当前是否镜像（`set_facing_left()`；缩放与镜像都写在场景根 `scale.x` 上，必须一起算）
 var _face_left := false
+## 镜像时整体要不要额外平移（像素）：0 = 就地镜像
+##
+## 原版僵尸镜像走 `Zombie::AnimateZombie()` 的 `anOffsetX += 90 * mScaleZombie`，因为
+## `Zombie::GetZombieRect()` 的镜像公式 `mWidth - x - w`（`mWidth = 120`）把镜像轴当作
+## 身体中点 x = 60，而 reanim 原点在身体左沿 —— 只就地翻 `scale.x` 会把画面挪到
+## `[-120, 0]`，和碰撞框错开 90。僵尸动画器设成 90 复刻原版；植物没有这套口径，保持 0。
+var mirror_shift_x := 0.0
 
 ## 循环口径的本地副本缓存：`{源 Animation: {LOOP_LINEAR / LOOP_NONE: Animation}}`
 ##
@@ -423,7 +432,8 @@ func set_facing_left(face_left: bool) -> void:
 ## 整株绘制倍率（`PlantDef.draw_scale`；1.0 = 原样）
 ##
 ## 缩的是场景根 `Body`（＝整棵 reanim），不碰任何动画轨道 —— 动画每帧写的都是子节点。
-## 位移补偿按 `DRAW_SCALE_PIVOT` 折算，所以缩完**底边位置不变**，落位不用跟着改。
+## 位移补偿按 `_draw_pivot`（默认 `DRAW_SCALE_PIVOT`，僵尸另设 `(30,120)`）折算，
+## 所以缩完**底边位置不变**，落位不用跟着改。
 func set_draw_scale(value: float) -> void:
 	_draw_scale = maxf(value, 0.01)
 	_apply_body_transform()
@@ -434,15 +444,25 @@ func get_draw_scale() -> float:
 	return _draw_scale
 
 
+## 改缩放锚点（reanim 本地坐标）：在 `set_draw_scale()` 之前定一次就够
+##
+## 僵尸要的是 reanim 的脚底 `(30,120)` —— 原版 `Zombie::GetDrawPos()` 把 reanim 放在
+## `(anOffsetX + 30 - 30s, anOffsetY + 120 - 120s)`，等价于绕 `(30,120)` 缩放。
+func set_draw_pivot(value: Vector2) -> void:
+	_draw_pivot = value
+	_apply_body_transform()
+
+
 ## 场景根的镜像 + 整株倍率：两者共用 `scale.x`，必须一处写，否则互相覆盖
 func _apply_body_transform() -> void:
 	if _body == null:
 		return
 	var direction := -1.0 if _face_left else 1.0
 	_body.scale = Vector2(_draw_scale * direction, _draw_scale)
+	var shift := mirror_shift_x * _draw_scale if _face_left else 0.0
 	_body.position = _body_base_position + Vector2(
-			(1.0 - _draw_scale) * DRAW_SCALE_PIVOT.x * direction,
-			(1.0 - _draw_scale) * DRAW_SCALE_PIVOT.y)
+			(1.0 - _draw_scale) * _draw_pivot.x * direction + shift,
+			(1.0 - _draw_scale) * _draw_pivot.y)
 
 
 ## 整只淡出（原版 `Zombie::DrawReanim()` 把 `mZombieFade` 折算成整层 alpha）：
@@ -547,7 +567,9 @@ func _loop_variant(source: Animation, loop: bool) -> Animation:
 ## 没有路径的动画（R2GA 的 `ALL_ANIMS` 这类内嵌子资源）才退回 `duplicate()`，
 ## 拿回来的轨道数对不上就放弃 —— 宁可维持原口径，也不要拿一条空动画把画面播没。
 func _copy_animation(source: Animation) -> Animation:
-	if source.resource_path != "":
+	## 内嵌子资源的 `resource_path` 是 `<场景路径>::<子资源 id>` 这种伪路径，
+	## `ResourceLoader.load()` 取不回来（报 Resource file not found），只能走 `duplicate()`。
+	if source.resource_path != "" and not source.resource_path.contains("::"):
 		var loaded := ResourceLoader.load(source.resource_path, "Animation",
 				ResourceLoader.CACHE_MODE_IGNORE)
 		if loaded is Animation:
