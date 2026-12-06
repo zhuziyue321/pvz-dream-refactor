@@ -73,6 +73,8 @@ var registries: ModRegistries = null
 
 ## 场上的植物（只记本类创建的，移除后摘掉）
 var _plants: Array[Plant] = []
+## 场上的保龄坚果（坚果保龄球模式；飞出棋盘 / 爆炸后自己摘掉）
+var _bowling_nuts: Array[BowlingNut] = []
 ## 场上的僵尸
 var _zombies: Array[Zombie] = []
 ## 格子占用：`lane * PLANT_COLUMNS + col` → Plant
@@ -283,10 +285,101 @@ static func cell_key(lane: int, col: int) -> int:
 func add_sun(amount: int) -> void:
 	if seed_bank != null:
 		seed_bank.add_sun(amount)
+
+
+## 阳光被点走、正在飞向卡槽：先记进「在途」，此刻就能拿卡（原版 `CountSunBeingCollected()`）
+func add_pending_sun(amount: int) -> void:
+	if seed_bank != null:
+		seed_bank.add_pending_sun(amount)
+
+
+## 阳光飞到卡槽：在途转余额，并让刚够买的卡闪一下（原版 `ScoreCoin()` → `FlashIfReady()`）
+func collect_sun(amount: int) -> void:
+	if seed_bank != null:
+		seed_bank.collect_sun(amount)
 #endregion
 
 
 #region 植物
+## 本关是不是坚果保龄球（点击草坪 = 发射坚果，不是种植）
+func is_bowling_level() -> bool:
+	return level != null and level.is_bowling
+
+
+## 坚果保龄球：这一点能不能发射（空串 = 能；否则是给玩家看的原因）
+##
+## 原版 `Board::CanPlantAt()` 在 `IsWallnutBowlingLevel()` 下只判两件事：
+## 行能走、列不超过 `BOWLING_LINE_COL`（第 3 列，红线位置）。
+const BOWLING_MAX_COL := 2
+
+
+func get_bowling_launch_reject_reason(card_index: int, lane: int, col: int) -> String:
+	if _closing:
+		return "战斗已经结束"
+	if not is_bowling_level():
+		return "本关不是坚果保龄球"
+	if seed_bank == null:
+		return "卡槽不可用"
+	var reason := seed_bank.get_reject_reason(card_index)
+	if not reason.is_empty():
+		return reason
+	if lane < 0 or lane >= get_row_count():
+		return "这里不能发射（行号越界）"
+	if map != null and not map.can_use_row(lane):
+		return "这一行还没铺草皮"
+	if col < 0:
+		return "这里不能发射（列号越界）"
+	if col > BOWLING_MAX_COL:
+		return "只能在前三列发射"
+	var card := seed_bank.get_card(card_index)
+	if card == null:
+		return "卡片数据缺失"
+	if PlantRegistry.find(registries, card.plant_id) == null:
+		return "这张卡没有对应的坚果"
+	return ""
+
+
+## 坚果保龄球：在 [param lane] 行、[param col] 列放出一颗保龄坚果
+##
+## 返回场上的坚果实体（已入树、卡已消耗）；发射被拒返回 null。
+func launch_bowling(card_index: int, lane: int, col: int) -> BowlingNut:
+	var reason := get_bowling_launch_reject_reason(card_index, lane, col)
+	if not reason.is_empty():
+		Log.warn("战斗管理器：发射保龄坚果被拒（%d, %d）：%s" % [lane, col, reason])
+		return null
+	var card := seed_bank.get_card(card_index)
+	if card == null or map == null:
+		return null
+	var nut := BowlingNut.new()
+	nut.name = "BowlingNut"
+	nut.position = map.get_plant_anchor(col, lane)
+	nut.z_index = lane * 50 + 35
+	get_battlefield().add_child(nut)
+	if not nut.setup(self, card.plant_id, lane):
+		nut.queue_free()
+		return null
+	if not seed_bank.try_use(card_index):
+		nut.queue_free()
+		return null
+	_bowling_nuts.append(nut)
+	nut.finished.connect(_on_bowling_nut_finished)
+	CoreEvents.emit(CoreEvents.CARD_USED, {
+		"index": card_index,
+		"card_id": card.id,
+		"sun_cost": card.sun_cost,
+	})
+	return nut
+
+
+## 场上的保龄坚果（测试 / 关卡脚本读）
+func get_bowling_nuts() -> Array[BowlingNut]:
+	return _bowling_nuts
+
+
+func _on_bowling_nut_finished(nut: BowlingNut) -> void:
+	_bowling_nuts.erase(nut)
+
+
 ## 这一格现在能不能种这张卡：空串 = 能种，否则是给玩家看的原因
 func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 	if _closing:

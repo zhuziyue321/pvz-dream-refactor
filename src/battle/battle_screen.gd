@@ -72,6 +72,9 @@ const PLACEHOLDER_PLAYER_NAME := "玩家"
 ## 由 R2GA 烤成一条整轴动画，三张字卡的出现 / 弹跳 / 缩放全在轨道里
 ## （转换口径见 `docs/模块/植物.md` §3，产物与其他一次性特效同放 `assets/reanim/effects/`）
 const READY_SET_SCENE := "res://assets/reanim/effects/ready_set_plant/StartReadySetPlant.tscn"
+## 坚果保龄球的红色发射线（原版 `IMAGE_WALLNUT_BOWLINGSTRIPE` 22x502 画在 (268, 77)）
+const BOWLING_STRIPE_TEXTURE := "res://pak/images/Wallnut_bowlingstripe.png"
+const BOWLING_STRIPE_POSITION := Vector2(268.0, 77.0)
 ## R2GA 产物里的动画名：这条 reanim 没有 `anim_*` 分段，整条时间轴就叫 `ALL_ANIMS`
 const READY_SET_ANIMATION := &"ALL_ANIMS"
 ## 原版 `CutScene::Update()`：`AddReanimation(400, 324, RENDER_LAYER_SCREEN_FADE, REANIM_READYSETPLANT)`
@@ -205,6 +208,7 @@ func _ready() -> void:
 		return
 	if not _create_manager():
 		return
+	_create_bowling_markers()
 	_create_spawner()
 	_create_sun_spawner()
 	_create_bullet_collision()
@@ -277,9 +281,10 @@ func _setup_level() -> bool:
 	if _scene_setting == null:
 		_abort("场景没有登记：%s" % String(_entry["scene_id"]))
 		return false
-	_level_def = BattleLevels.create(ModLoader.registries, _entry["level"])
+	_level_def = BattleLevels.create(ModLoader.registries,
+		_entry.get("level_id", _entry.get("level", 0)))
 	if _level_def == null:
-		_abort("第 %d 关的定义取不到" % int(_entry["level"]))
+		_abort("关卡定义取不到（%s）" % str(_entry.get("level_id", _entry.get("level", 0))))
 		return false
 	if not _create_map():
 		return false
@@ -315,6 +320,15 @@ func _create_seed_bank() -> void:
 		Log.error("战斗场景：本关没有可用卡片，卡槽只占位")
 		return
 	_seed_bank = SeedBank.new()
+	if _level_def.conveyor_mode:
+		var pool := _level_def.get_conveyor_cards(ModLoader.registries)
+		var initial := _level_def.get_conveyor_initial_cards(ModLoader.registries)
+		if not _seed_bank.setup_conveyor(pool, _level_def.conveyor_weights, initial):
+			_seed_bank = null
+			return
+		Log.info("战斗场景：传送带卡槽就绪（卡池 %d 张 / 开局 %d 张）"
+			% [pool.size(), initial.size()])
+		return
 	if not _seed_bank.setup(cards, _level_def.starting_sun):
 		_seed_bank = null
 		return
@@ -337,8 +351,8 @@ func _create_hud() -> bool:
 	## （`CutScene::StartLevelIntro()` → `AnimateBoard()`，见 `模块/卡槽.md`）。
 	## 铲子要通关 1-4 才解锁（原版 `CutScene`：`mPlayerLevelRef > 4 || mBoard->mLevel > 4` 才画）；
 	## 非冒险模式（迷你游戏等）照原版直接画
-	_hud.set_shovel_enabled(_level_def.adventure_level <= 0 \
-		or AdventureProgress.is_shovel_unlocked())
+	_hud.set_shovel_enabled(_level_def.show_shovel and (_level_def.adventure_level <= 0 \
+		or AdventureProgress.is_shovel_unlocked()))
 	_hud.packet_selected.connect(_on_packet_selected)
 	_hud.packet_deselected.connect(_on_packet_deselected)
 	_hud.packet_rejected.connect(_on_packet_rejected)
@@ -370,7 +384,10 @@ func _place_layers() -> void:
 func _create_house_name_notice() -> void:
 	if _ui_layer == null:
 		return
-	if _level_def == null or _level_def.adventure_level <= 0:
+	if _level_def == null:
+		return
+	var is_challenge := _entry.has("challenge_index")
+	if _level_def.adventure_level <= 0 and not is_challenge:
 		return
 	var instance := AssetRegistry.instantiate(HOUSE_NAME_NOTICE_SCENE)
 	var notice := instance as HouseNameNotice
@@ -382,7 +399,7 @@ func _create_house_name_notice() -> void:
 	## 挂 `UILayer`（屏幕坐标）：原版 `aRect.x = -mBoard->mX` 正好抵掉棋盘平移，
 	## 字钉在屏幕上，镜头右移看僵尸时不跟草坪跑（层级见 `HouseNameNotice.Z_INDEX`）
 	_ui_layer.add_child(notice)
-	notice.show_house_name(_house_name_text())
+	notice.show_house_name(_level_def.display_name if is_challenge else _house_name_text())
 
 
 ## 进关房屋名 = 当前用户名 + 场地后缀
@@ -422,6 +439,7 @@ func _create_flow() -> bool:
 	_flow.next_wave_coming.connect(_on_next_wave_coming)
 	_flow.final_wave_incoming.connect(_on_final_wave_incoming)
 	_flow.final_wave_sound.connect(_on_final_wave_sound)
+	_flow.phase_changed.connect(_on_flow_phase_changed)
 	_level_def.on_flow_started(_flow)
 	return true
 
@@ -450,6 +468,28 @@ func _create_manager() -> bool:
 	return true
 
 
+## 坚果保龄球的发射红线（原版 `Challenge::Draw()`：`IMAGE_WALLNUT_BOWLINGSTRIPE` 画在 (268, 77)）
+##
+## 只做视觉提示，不参与判定；判定用 `BattleManager.BOWLING_MAX_COL = 2`。
+func _create_bowling_markers() -> void:
+	if _level_def == null or not _level_def.is_bowling or _map == null:
+		return
+	var texture := AssetRegistry.get_texture(BOWLING_STRIPE_TEXTURE)
+	if texture == null:
+		Log.error("战斗场景：坚果保龄球红线贴图缺失（%s）" % BOWLING_STRIPE_TEXTURE)
+		return
+	var stripe := TextureRect.new()
+	stripe.name = "BowlingStripe"
+	stripe.texture = texture
+	stripe.position = BOWLING_STRIPE_POSITION
+	stripe.size = texture.get_size()
+	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stripe.z_index = -1
+	var lawn := _map.get_lawn()
+	lawn.add_child(stripe)
+	lawn.move_child(stripe, 0)
+
+
 ## 建出怪执行器：本关允许种类取 `_level_def.allowed_zombies`，每波由关卡的
 ## `on_wave_started()` 先跑（本脚本的回调连在它前面），再由它放僵尸。
 ##
@@ -465,13 +505,38 @@ func _create_spawner() -> void:
 		_spawner = null
 
 
-## 天降阳光：节点本身在 `battle_screen.tscn` 的 `SunLayer` 下，这里只把这一场的
-## 管理器 / 场景数据 / 阳光层交给它（夜晚关它自己会保持关闭）
+## 天降阳光：节点本身在 `battle_screen.tscn` 的 `SunLayer` 下，这里把这一场的
+## 管理器 / 场景数据 / 阳光层 / 「本关掉不掉天降」交给它，再注入点击优先级策略
+##
+## `drop_sky_sun == false`（夜晚关 / 传送带关）只是不掉**天空**阳光，
+## 向日葵产的照样要落 —— 所以不能像以前那样连 `setup()` 都跳过。
 func _create_sun_spawner() -> void:
 	if _sun_spawner == null:
 		Log.warn("战斗场景：场景里没有 SkySunSpawner 节点，本关不掉阳光")
 		return
-	_sun_spawner.setup(_manager, _scene_setting, _sun_layer)
+	var drop_sky := _level_def == null or _level_def.drop_sky_sun
+	_sun_spawner.setup(_manager, _scene_setting, _sun_layer, drop_sky)
+	_sun_spawner.set_pick_gate(_can_pick_sun)
+
+
+## 阳光这一下能不能吃左键（原版 `Board::MouseHitTest()` 的先后：手持物 → 卡槽条 → 阳光）
+##
+## 拿卡 / 铲子时不归阳光：事件落空后由 `HandSystem._unhandled_input` 接走，这一下是种 / 铲
+## （原版 Coin 那时根本不在命中列表里）。点在卡槽条整条木条上也归卡槽（原版先问
+## `mSeedBank->MouseHitTest()`），否则阳光飘到卡槽上方那一小会儿会把选卡点掉。
+##
+## [param at_world] 是 800x600 世界画布（相机之前）里的点，卡槽矩形是屏幕坐标，先换过去。
+func _can_pick_sun(at_world: Vector2) -> bool:
+	if _hand != null and _hand.has_item():
+		return false
+	## 用「草坪操作已放开」而不是阶段：1-1 的教程排在开战之前，那时候玩家就得能收阳光；
+	## 过关后 `_lock_after_win()` 会把它关掉，正好对应原版淡出期间 Coin 不再进命中列表
+	if not _operation_allowed:
+		return false
+	if _hud == null or _sun_layer == null:
+		return true
+	var screen := _sun_layer.get_global_transform_with_canvas() * at_world
+	return not _hud.get_seed_bank_rect().has_point(screen)
 
 
 ## 子弹 × 僵尸的碰撞层（原版 `Projectile::CheckForCollision()`）：每帧在战斗场景里跑一遍
@@ -918,7 +983,11 @@ func finish_level() -> void:
 	var result: Dictionary = {}
 	if won:
 		_level_def.on_level_won(_flow)
-		result = AdventureProgress.complete_level(int(_entry.get("level", 0)), _level_coins)
+		if _entry.has("challenge_index"):
+			result = ChallengeProgress.complete(int(_entry["challenge_index"]),
+				_level_coins, _level_def.display_name)
+		else:
+			result = AdventureProgress.complete_level(int(_entry.get("level", 0)), _level_coins)
 		if bool(result.get("ok", false)):
 			_show_result(_build_win_text(result))
 		else:
@@ -946,6 +1015,15 @@ func finish_level() -> void:
 func _on_battle_started() -> void:
 	if not _operation_allowed:
 		set_operation_allowed(true)
+
+
+## 阶段变了：胜利那一拍把场上剩下的阳光自动收走
+##
+## 原版 `Board::FadeOutLevel()` 对所有 Coin 调 `TryAutoCollectAfterLevelAward()`
+## （出收集音、照样飞进卡槽）；失败那一边原版没有这一拍，直接掉结算。
+func _on_flow_phase_changed(phase: int, _previous: int) -> void:
+	if phase == BattleFlow.Phase.WIN and _sun_spawner != null:
+		_sun_spawner.auto_collect_all()
 
 
 ## 发波：更新进度条，再让关卡脚本跑本关的波次钩子。
@@ -1080,6 +1158,11 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 	if cell.x < 0:
 		return false
 	var index := int(item.payload)
+	## 坚果保龄球：手持卡点草坪 = 沿点击的行发射一颗坚果，不种进格子
+	if _manager.is_bowling_level():
+		if not _manager.get_bowling_launch_reject_reason(index, cell.y, cell.x).is_empty():
+			return false
+		return _manager.launch_bowling(index, cell.y, cell.x) != null
 	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
 		## 原版 `Board::MouseDownWithPlant` 里不能种时出提示字幕（本工程还没接提示条）
@@ -1165,6 +1248,8 @@ func _show_result(text: String) -> void:
 
 
 func _build_win_text(result: Dictionary) -> String:
+	if _entry.has("challenge_index"):
+		return _build_challenge_win_text(result)
 	var lines: Array[String] = ["关卡完成！"]
 	var next_level := int(result.get("next_level", 0))
 	if bool(result.get("finished_round", false)):
@@ -1183,10 +1268,29 @@ func _build_win_text(result: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+## 迷你游戏的通关文案（原版挑战模式：完成 → 奖杯 → 金币 → 新解锁）
+func _build_challenge_win_text(result: Dictionary) -> String:
+	var lines: Array[String] = ["迷你游戏完成！"]
+	lines.append("「%s」通关！" % String(result.get("challenge_name", _level_def.display_name)))
+	if _level_loot != null:
+		lines.append("战利品：%s" % _level_loot.display_name)
+	var coins := int(result.get("coins", 0))
+	if coins > 0:
+		lines.append("金币 +%d" % coins)
+	if bool(result.get("first_clear", false)):
+		lines.append("已记录本次通关")
+	var unlocked: Array = result.get("unlocked", [])
+	for item: Variant in unlocked:
+		lines.append("解锁：%s" % _unlock_display_name(String(item)))
+	return "\n".join(lines)
+
+
 func _unlock_display_name(item_id: String) -> String:
 	match item_id:
 		"minigames":
 			return "迷你游戏"
+		"minigame":
+			return "新的迷你游戏"
 		"puzzle":
 			return "解谜模式"
 		"survival_mode":

@@ -12,12 +12,14 @@ extends Node
 ##      横向 / 落点 / 计时全照原版 `AddCoin(..., COIN_MOTION_FROM_SKY)`。
 ##
 ## 生成出来的 `Sun` 挂到 `SunLayer`（原版 800x600 板坐标；`SunLayer` 由宿主摆到棋盘原点），
-## 被收走后调 `BattleManager.add_sun()` 入账 —— 阳光账本仍然只有 `SeedBank` 一份。
+## 被点走后先记进账本的「在途」，飞到卡槽再转成余额 —— 阳光账本仍然只有 `SeedBank` 一份。
 
 ## 阳光场景（一颗一颗实例化）
 const SUN_SCENE := "res://src/battle/sun/sun.tscn"
 ## 每颗天降阳光的面值（原版 `COIN_SUN` = 25）
 const SUN_VALUE := Sun.DEFAULT_VALUE
+## 天降阳光的倍率（原版 `COIN_SUN` = 1.0；阳光雨那类掉 `COIN_LARGESUN` 的模式还没接）
+const SUN_SCALE := Sun.DEFAULT_SCALE
 ## 横向出生范围（原版 `AddCoin(RandRangeInt(100, 649), 60, ...)`）
 const SPAWN_X_MIN := 100
 const SPAWN_X_MAX := 649
@@ -44,6 +46,8 @@ var _enabled := false
 var _countdown := 0.0
 ## 已经掉了几颗（原版 `mNumSunsFallen`，决定下次间隔）
 var _fallen := 0
+## 宿主注入的「这一下点击归不归阳光」策略（见 `Sun.set_pick_gate()`）
+var _pick_gate: Callable = Callable()
 ## 随机源（横向 / 落点 / 间隔抖动）
 var _rng := RandomNumberGenerator.new()
 
@@ -53,9 +57,13 @@ func _ready() -> void:
 
 
 #region 装配
-## 由战斗场景在管理器就绪后调用；返回是否真的会掉阳光（false 只代表本关不掉，不是错误）
+## 由战斗场景在管理器就绪后调用
+##
+## [param drop_sky] = 本关要不要天降（`BattleLevel.drop_sky_sun`）；false 只是不掉天空阳光，
+## 植物产的阳光照样要能落（夜晚关 / 传送带关）。
+## 返回是否真的会掉天空阳光（false 不是错误）。
 func setup(manager: BattleManager, scene_setting: BattleSceneSetting,
-		layer: Control) -> bool:
+		layer: Control, drop_sky: bool = true) -> bool:
 	_manager = manager
 	_layer = layer
 	_fallen = 0
@@ -65,18 +73,41 @@ func setup(manager: BattleManager, scene_setting: BattleSceneSetting,
 		set_process(false)
 		Log.error("天降阳光：管理器或阳光层为空，本关不掉阳光")
 		return false
-	if scene_setting == null or not scene_setting.is_day_sun:
-		_enabled = false
+	_enabled = drop_sky and scene_setting != null and scene_setting.is_day_sun
+	if not _enabled:
 		set_process(false)
-		Log.info("天降阳光：本关不掉阳光（%s）"
+		Log.info("天降阳光：本关不掉天空阳光（%s）"
 			% [String(scene_setting.id) if scene_setting != null else "?"])
 		return false
-	_enabled = true
+	set_process(true)
 	_countdown = float(_rng.randi_range(FIRST_COUNTDOWN_MIN, FIRST_COUNTDOWN_MAX)) \
 		/ TICKS_PER_SECOND
-	set_process(true)
 	Log.info("天降阳光：就绪（首颗 %.2f 秒后）" % _countdown)
 	return true
+
+
+## 注入拾取优先级策略（拿卡 / 放卡不用另行通知：每次点击都会重新问一遍）
+func set_pick_gate(gate: Callable) -> void:
+	_pick_gate = gate
+	for sun: Sun in get_suns():
+		sun.set_pick_gate(gate)
+
+
+## 场上所有还活着的阳光（不含节拍器自己）
+func get_suns() -> Array[Sun]:
+	var suns: Array[Sun] = []
+	if _layer == null or not is_instance_valid(_layer):
+		return suns
+	for child in _layer.get_children():
+		if child is Sun and is_instance_valid(child):
+			suns.append(child)
+	return suns
+
+
+## 过关：场上剩下的阳光一起飞进卡槽（原版 `FadeOutLevel()` → `TryAutoCollectAfterLevelAward()`）
+func auto_collect_all() -> void:
+	for sun: Sun in get_suns():
+		sun.auto_collect()
 #endregion
 
 
@@ -102,7 +133,7 @@ func _next_countdown() -> float:
 ## 掉一颗：太阳从场外上方落下，落点在草坪范围内（原版 `COIN_MOTION_FROM_SKY`）
 func _spawn_sun() -> void:
 	_fallen += 1
-	var sun := _create_sun(SUN_VALUE)
+	var sun := _create_sun(SUN_VALUE, SUN_SCALE)
 	if sun == null:
 		return
 	## 根节点是 reanim 原点，原版的 60x60 左上角要加 CENTER_OFFSET
@@ -118,11 +149,12 @@ func _spawn_sun() -> void:
 ##
 ## 原版 `AddCoin(mX, mY, COIN_SUN, COIN_MOTION_FROM_PLANT)`：位置是 60x60 框左上角，
 ## 调用方（植物组件）已经换算成根节点坐标，这里不再加偏移。
-func spawn_from_plant(at: Vector2, value: int) -> Sun:
+func spawn_from_plant(at: Vector2, value: int,
+		spawn_scale: float = Sun.DEFAULT_SCALE) -> Sun:
 	if _manager == null or _layer == null:
 		Log.warn("植物阳光：阳光层或管理器还没接上，这一颗被丢弃")
 		return null
-	var sun := _create_sun(value)
+	var sun := _create_sun(value, spawn_scale)
 	if sun == null:
 		return null
 	sun.position = at
@@ -138,7 +170,7 @@ func spawn_tutorial(at: Vector2, value: int) -> Sun:
 	if _manager == null or _layer == null:
 		Log.warn("教程阳光：阳光层还没接上，这一颗被丢弃")
 		return null
-	var sun := _create_sun(value)
+	var sun := _create_sun(value, SUN_SCALE)
 	if sun == null:
 		return null
 	sun.position = Vector2(at.x, SPAWN_START_Y + Sun.CENTER_OFFSET.y)
@@ -148,7 +180,7 @@ func spawn_tutorial(at: Vector2, value: int) -> Sun:
 
 
 ## 造一颗阳光并接上入账口（不入树：位置 / 运动由调用方给）
-func _create_sun(value: int) -> Sun:
+func _create_sun(value: int, spawn_scale: float) -> Sun:
 	var instance := AssetRegistry.instantiate(SUN_SCENE)
 	var sun := instance as Sun
 	if sun == null:
@@ -156,15 +188,24 @@ func _create_sun(value: int) -> Sun:
 		if instance != null:
 			instance.free()
 		return null
-	sun.setup(value, _get_collect_target())
+	sun.setup(value, _get_collect_target(), spawn_scale)
+	sun.set_pick_gate(_pick_gate)
+	sun.picking.connect(_on_sun_picking)
 	sun.collected.connect(_on_sun_collected)
 	return sun
 
 
-## 收走后的入账口：账本仍只有 `SeedBank` 一份（本类不存余额）
+## 被点走的那一刻：记进账本的「在途」（原版 `CountSunBeingCollected()`），
+## 于是这一拍卡面就解灰、种子包能拿起来，不必等飞到
+func _on_sun_picking(value: int) -> void:
+	if _manager != null:
+		_manager.add_pending_sun(value)
+
+
+## 飞到卡槽：在途转余额，并让刚够买的卡闪一下（原版 `ScoreCoin()` → `FlashIfReady()`）
 func _on_sun_collected(value: int) -> void:
 	if _manager != null:
-		_manager.add_sun(value)
+		_manager.collect_sun(value)
 
 
 ## 卡槽目标点：原版 `UpdateCollected()` 的 `aDestX = 15` / `aDestY = 0`（60x60 左上角）

@@ -263,6 +263,21 @@ func get_card_rect(plant_id: StringName) -> Rect2:
 	return _seed_bank_ui.get_card_rect(plant_id)
 
 
+## 卡槽条整块在**视口坐标**里的矩形；还没建返回空矩形
+##
+## 阳光判定「这一下点击算卡槽的」（原版 `Board::MouseHitTest()` 里 `mSeedBank->MouseHitTest()`
+## 排在 Coin 之前，整条木条都算卡槽区，不只是卡片本身）。
+##
+## 必须用 `get_global_transform_with_canvas()` 而不是 `get_global_rect()`：本栏在 `HudLayer`，
+## 阳光在 `SunLayer`，各自画布层在拉伸（800x600 → 1066 视口）后不是同一套坐标；
+## 两边都换算到视口坐标才能直接比较。
+func get_seed_bank_rect() -> Rect2:
+	if _seed_bank_ui == null or not is_instance_valid(_seed_bank_ui):
+		return Rect2()
+	var xform := _seed_bank_ui.get_global_transform_with_canvas()
+	return Rect2(xform * Vector2.ZERO, Vector2.ZERO).expand(xform * _seed_bank_ui.size)
+
+
 ## 卡槽栏整条藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：底板 / 阳光数 / 卡片一起藏）
 func hide_seed_bank() -> void:
 	_kill_seed_bank_tween()

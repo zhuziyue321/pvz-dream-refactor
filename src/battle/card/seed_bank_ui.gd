@@ -50,6 +50,23 @@ const TICKS_PER_SECOND := 100.0
 const SUN_NORMAL_COLOR := Color(0.0, 0.0, 0.0, 1.0)
 const SUN_ALERT_COLOR := Color(1.0, 0.0, 0.0, 1.0)
 
+#region 传送带（原版 `SeedBank::DrawConveyorBelt`）
+## 传送带整条宽度（原版 `IMAGE_SEEDBANK` 446 + extra 153）
+const CONVEYOR_WIDTH := 599.0
+## 传送带底板 / 滚动皮带贴图
+const CONVEYOR_BACKDROP := "res://pak/images/ConveyorBelt_backdrop.png"
+const CONVEYOR_BELT := "res://pak/images/ConveyorBelt.png"
+## 皮带单帧尺寸与帧数：原版 `IMAGE_CONVEYORBELT` 是 502x96、6 帧竖排
+## （`DrawImageCel(..., mConveyorBeltCounter / 4 % 6)` → 每帧 502x16，0.04 秒换一帧）
+const BELT_FRAME_SIZE := Vector2(502.0, 16.0)
+const BELT_FRAME_COUNT := 6
+const BELT_FRAME_TIME := 0.04
+## 皮带贴图落点（原版 `DrawImage(IMAGE_CONVEYORBELT_backdrop, 83, 0)`、
+## `DrawImageCel(IMAGE_CONVEYORBELT, 90, 63, ...)`）
+const BELT_BACKDROP_POS := Vector2(83.0, 0.0)
+const BELT_POS := Vector2(90.0, 63.0)
+#endregion
+
 ## 本栏显示的逻辑状态
 var bank: SeedBank = null
 ## 已建好的卡片控件（下标 = 卡槽下标）
@@ -65,6 +82,16 @@ var _tutorial_flash_index: int = -1
 ## 阳光数当前是否画红（只在变化时改主题色覆盖）
 var _sun_alert: bool = false
 
+## 传送带视觉层（底板 + 皮带）
+var _conveyor_layer: Control = null
+## 皮带图集（每帧只改 `region.y`，6 帧竖排）
+var _belt_texture: AtlasTexture = null
+var _belt_time := 0.0
+## 当前 UI 是按哪一版名单建的
+var _built_conveyor_version: int = -1
+## 已经订阅过「刚够买」信号的账本（换卡组时是同一个 `SeedBank`，别重复连）
+var _flash_bank: SeedBank = null
+
 @onready var _background: TextureRect = $Bg
 @onready var _background_extension: TextureRect = $BgExtension
 @onready var _sun_label: Label = $SunLabel
@@ -75,8 +102,13 @@ var _sun_alert: bool = false
 func setup(seed_bank: SeedBank) -> void:
 	_clear_packets()
 	bank = seed_bank
+	_bind_flash_signal(seed_bank)
 	## 换一批卡（选卡写回）后旧的教程下标不再有效，由宿主需要时重新指
 	_tutorial_flash_index = -1
+	if bank != null and bank.is_conveyor:
+		_setup_conveyor()
+		return
+	_clear_conveyor_ui()
 	if bank == null or bank.packets.is_empty():
 		Log.warn("SeedBankWidget：卡槽状态为空，本栏只画底板")
 		return
@@ -105,6 +137,96 @@ func setup(seed_bank: SeedBank) -> void:
 	_refresh()
 
 
+## 传送带：藏掉木条 / 阳光数，换 ConveyorBelt 底板 + 滚动皮带，再按名单建卡
+func _setup_conveyor() -> void:
+	_clear_conveyor_ui()
+	_background.visible = false
+	_background_extension.visible = false
+	_sun_label.visible = false
+	size = Vector2(CONVEYOR_WIDTH, BANK_SIZE.y)
+	_packet_layer.size = size
+
+	_conveyor_layer = Control.new()
+	_conveyor_layer.name = "ConveyorLayer"
+	_conveyor_layer.size = size
+	_conveyor_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_conveyor_layer)
+	move_child(_conveyor_layer, 0)
+
+	var backdrop := TextureRect.new()
+	backdrop.name = "Backdrop"
+	backdrop.texture = AssetRegistry.get_texture(CONVEYOR_BACKDROP)
+	backdrop.position = BELT_BACKDROP_POS
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if backdrop.texture != null:
+		backdrop.size = backdrop.texture.get_size()
+	_conveyor_layer.add_child(backdrop)
+
+	var belt := TextureRect.new()
+	belt.name = "Belt"
+	belt.position = BELT_POS
+	belt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sheet := AssetRegistry.get_texture(CONVEYOR_BELT)
+	if sheet != null:
+		_belt_texture = AtlasTexture.new()
+		_belt_texture.atlas = sheet
+		_belt_texture.region = Rect2(0.0, 0.0, BELT_FRAME_SIZE.x, BELT_FRAME_SIZE.y)
+		belt.texture = _belt_texture
+		belt.size = BELT_FRAME_SIZE
+	_conveyor_layer.add_child(belt)
+	_belt_time = 0.0
+	_rebuild_conveyor_packets()
+	_refresh()
+
+
+## 名单变了（抽到 / 用掉一张）就整排重建；传送带位置由每帧从 `SeedBank` 读取
+func _rebuild_conveyor_packets() -> void:
+	_clear_packets()
+	if bank == null:
+		return
+	for i in bank.get_count():
+		var card := bank.get_card(i)
+		var widget := AssetRegistry.instantiate(PACKET_SCENE) as SeedPacketWidget
+		if widget == null:
+			Log.error("SeedBankWidget：传送带第 %d 张卡的卡面场景建不起来" % i)
+			continue
+		_packet_layer.add_child(widget)
+		widget.setup(i, card)
+		widget.set_conveyor_mode()
+		widget.position = Vector2(bank.get_conveyor_offset(i), 8.0)
+		widget.clicked.connect(_on_packet_clicked)
+		_packets.append(widget)
+	_built_conveyor_version = bank.conveyor_version
+
+
+## 每帧把卡面挪到传送带上的当前 x，并滚动皮带
+func _process_conveyor(delta: float) -> void:
+	if _belt_texture != null:
+		_belt_time += delta
+		var frame := int(_belt_time / BELT_FRAME_TIME) % BELT_FRAME_COUNT
+		_belt_texture.region = Rect2(0.0, BELT_FRAME_SIZE.y * float(frame),
+			BELT_FRAME_SIZE.x, BELT_FRAME_SIZE.y)
+	if bank == null:
+		return
+	if bank.conveyor_version != _built_conveyor_version:
+		_rebuild_conveyor_packets()
+	for i in _packets.size():
+		if i >= bank.get_count():
+			break
+		_packets[i].position.x = bank.get_conveyor_offset(i)
+
+
+func _clear_conveyor_ui() -> void:
+	if _conveyor_layer != null and is_instance_valid(_conveyor_layer):
+		_conveyor_layer.queue_free()
+	_conveyor_layer = null
+	_belt_texture = null
+	_belt_time = 0.0
+	_built_conveyor_version = -1
+	_background.visible = true
+	_sun_label.visible = true
+
+
 ## 选卡界面打开时：卡片由选卡界面自己画在卡槽位置上，这里先藏起来（底板 / 阳光数仍显示）
 func set_packets_visible(value: bool) -> void:
 	_packet_layer.visible = value
@@ -115,6 +237,8 @@ func _process(delta: float) -> void:
 	if bank == null:
 		return
 	_advance_ticks(delta)
+	if bank.is_conveyor:
+		_process_conveyor(delta)
 	_refresh()
 
 
@@ -195,11 +319,14 @@ func _refresh() -> void:
 	if _sun_label.text != sun_text:
 		_sun_label.text = sun_text
 	_refresh_sun_alert()
+	## 卡面灰不灰看「可支配」（含飞行途中的阳光），数字仍只显示到账的余额 ——
+	## 原版 `Draw()` 判 `CanTakeSunMoney()`，`mSunMoney` 那条数字是另一处
+	var available := bank.get_available_sun()
 	for i in _packets.size():
 		if i >= bank.packets.size():
 			break
 		_packets[i].set_tutorial_flash(i == _tutorial_flash_index)
-		_packets[i].refresh(bank.packets[i], bank.sun, i == bank.selected_index, _main_counter)
+		_packets[i].refresh(bank.packets[i], available, i == bank.selected_index, _main_counter)
 
 
 ## 点卡：能够就拿起（`SOUND_SEEDLIFT`），点不动就蜂鸣（`SOUND_BUZZER`），
@@ -214,7 +341,8 @@ func _on_packet_clicked(index: int) -> void:
 		_play_sfx(BUZZER_SOUND)
 		var packet := bank.packets[index] if index >= 0 and index < bank.packets.size() else null
 		var card := bank.get_card(index)
-		if packet != null and packet.is_ready() and card != null and bank.sun < card.sun_cost:
+		if packet != null and packet.is_ready() and card != null \
+				and bank.get_available_sun() < card.sun_cost:
 			_start_out_of_money_blink()
 		packet_rejected.emit(index, bank.get_reject_reason(index))
 		return
@@ -229,6 +357,26 @@ func _on_packet_clicked(index: int) -> void:
 ## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，70 tick 内阳光数按 `% 20 < 10` 红闪
 func _start_out_of_money_blink() -> void:
 	_out_of_money_ticks = OUT_OF_MONEY_TICKS
+
+
+## 订阅账本的「刚够买」信号：收一颗阳光把某几张卡送进可购买区间时，那几张白闪一下
+func _bind_flash_signal(seed_bank: SeedBank) -> void:
+	if _flash_bank == seed_bank:
+		return
+	if _flash_bank != null and _flash_bank.packets_now_affordable.is_connected(_on_packets_affordable):
+		_flash_bank.packets_now_affordable.disconnect(_on_packets_affordable)
+	_flash_bank = seed_bank
+	if _flash_bank != null:
+		_flash_bank.packets_now_affordable.connect(_on_packets_affordable)
+
+
+func _on_packets_affordable(indices: Array[int]) -> void:
+	for i in indices:
+		if i < 0 or i >= _packets.size():
+			continue
+		var widget := _packets[i]
+		if widget != null and is_instance_valid(widget):
+			widget.flash_ready()
 
 
 ## 把帧时间换成原版 tick（1/100 秒）：推进 `mMainCounter`，顺带倒计时阳光数红闪

@@ -15,20 +15,67 @@ signal sun_changed(value: int)
 signal packet_ready(index: int)
 ## 当前拿起的卡变了（-1 = 没有拿起任何卡）
 signal selection_changed(index: int)
+## 收一颗阳光后，这几张卡**刚好**买得起（原版 `Coin::Collect()` → `SeedPacket::FlashIfReady()`）
+signal packets_now_affordable(indices: Array[int])
+
+## 阳光上限（原版 `Board::AddSunMoney()` 的 `mSunMoney > 9990` 截断）
+const SUN_CAP := 9990
 
 ## 阳光余额（原版 `mSunMoney`）
 var sun: int = 0
+## 已经被点走、还在飞向卡槽的阳光（原版 `CountSunBeingCollected()`）
+##
+## 不并进 [member sun]（卡槽数字要等飞到才跳），但**算可支配**：
+## 原版 `CanTakeSunMoney()` 就是 `mSunMoney + CountSunBeingCollected()`，
+## 所以点下阳光那一拍种子包就能解灰、能拿起来。
+var pending_sun: int = 0
 ## 卡槽里的卡（顺序 = 卡槽从左到右）
 var packets: Array[SeedPacketState] = []
 ## 当前拿起的卡槽下标（-1 = 空手）
 var selected_index: int = -1
+
+#region 传送带（原版 `SeedBank::mConveyorBelt`）
+## 传送带模式：卡片不要阳光、不进冷却，按时间从右侧滑入
+var is_conveyor: bool = false
+## 传送带卡池（`CardDef`）；点卡 / 抽卡都从这里取
+var conveyor_pool: Array[CardDef] = []
+## 抽卡权重（每项 `{card: StringName, weight: int}`；空 = 等概率）
+var conveyor_weights: Array[Dictionary] = []
+## 每张卡的滑动偏移（原版 `mOffsetX`；0 = 已滑到基准位，越大越靠右）
+var conveyor_offsets: Array[float] = []
+## 卡片名单变化（抽到新卡 / 用掉一张）时 +1，UI 据此重建控件
+var conveyor_version: int = 0
+
+## 每张卡的基准 X（原版 `Board::GetSeedPacketPositionX()` 的传送带分支：
+## `theIndex * 50 + 91`）
+const CONVEYOR_BASE_X := 91.0
+const CONVEYOR_INDEX_GAP := 50.0
+## 新卡的起始偏移（原版 `AddSeed()`：`515 - 51 * aNumSeeds`）
+const CONVEYOR_START_X := 515.0
+const CONVEYOR_OFFSET_STEP := 51.0
+## 新卡至少比前一张靠右 40px（原版 `AddSeed()` 的 `aPrevPacket->mOffsetX + 40`）
+const CONVEYOR_MIN_GAP := 40.0
+## 传送带向左移动速度（原版 `CONVEYOR_SPEED = 4` tick/px → 25 px/s）
+const CONVEYOR_SLIDE_SPEED := 25.0
+## 传送带上限（原版 `MAX_SEEDS_IN_BANK = 10`）
+const CONVEYOR_CAPACITY := 10
+
+var _conveyor_timer: float = 4.0
+var _conveyor_rng := RandomNumberGenerator.new()
+#endregion
 
 
 ## 装配：卡片列表 + 初始阳光
 func setup(cards: Array[CardDef], starting_sun: int) -> bool:
 	packets.clear()
 	selected_index = -1
-	sun = maxi(starting_sun, 0)
+	is_conveyor = false
+	conveyor_pool.clear()
+	conveyor_weights.clear()
+	conveyor_offsets.clear()
+	conveyor_version += 1
+	sun = clampi(starting_sun, 0, SUN_CAP)
+	pending_sun = 0
 	for card: CardDef in cards:
 		if card == null:
 			continue
@@ -43,27 +90,166 @@ func setup(cards: Array[CardDef], starting_sun: int) -> bool:
 	return true
 
 
+## 装配传送带卡槽：卡池 + 权重 + 开局已有的卡（原版坚果保龄球开局一张坚果）
+##
+## 传送带的卡不花阳光、不进冷却；`sun` 固定 0（UI 会藏掉阳光数字）。
+func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
+		initial: Array[CardDef]) -> bool:
+	packets.clear()
+	selected_index = -1
+	sun = 0
+	pending_sun = 0
+	is_conveyor = true
+	conveyor_pool = pool.duplicate()
+	conveyor_weights = weights.duplicate(true)
+	conveyor_offsets.clear()
+	_conveyor_rng.randomize()
+	_conveyor_timer = 4.0
+	for card: CardDef in initial:
+		if card != null:
+			_append_conveyor_card(card)
+	if packets.is_empty() and not conveyor_pool.is_empty():
+		_append_conveyor_card(_pick_conveyor_card())
+	if packets.is_empty():
+		Log.error("SeedBank：传送带卡槽装配失败，卡池和初始卡都为空")
+		return false
+	conveyor_version += 1
+	return true
+
+
 ## 每帧推进全部卡的冷却（暂停 / 非战斗时由调用方决定要不要调）
 func advance(delta: float) -> void:
 	if delta <= 0.0:
+		return
+	if is_conveyor:
+		_advance_conveyor(delta)
 		return
 	for i in packets.size():
 		if packets[i].advance(delta):
 			packet_ready.emit(i)
 
 
+## 传送带：整体左移 + 按「当前张数」决定补卡间隔（原版 `Challenge::UpdateConveyorBelt`）
+func _advance_conveyor(delta: float) -> void:
+	for i in conveyor_offsets.size():
+		conveyor_offsets[i] = maxf(conveyor_offsets[i] - CONVEYOR_SLIDE_SPEED * delta, 0.0)
+	_conveyor_timer -= delta
+	if _conveyor_timer > 0.0:
+		return
+	if packets.size() < CONVEYOR_CAPACITY:
+		_append_conveyor_card(_pick_conveyor_card())
+	_conveyor_timer = _conveyor_interval()
+
+
+## 下一张卡要等多久（原版按当前张数分档：≤4 张 4 秒，5~6 张 4.25，7~8 张 5，>8 张 10）
+func _conveyor_interval() -> float:
+	var count := packets.size()
+	if count > 8:
+		return 10.0
+	if count > 6:
+		return 5.0
+	if count > 4:
+		return 4.25
+	return 4.0
+
+
+## 往传送带末尾加一张卡；新卡从右侧滑入
+func _append_conveyor_card(card: CardDef) -> void:
+	if card == null or packets.size() >= CONVEYOR_CAPACITY:
+		return
+	var packet := SeedPacketState.new()
+	if not packet.setup(card):
+		return
+	var index := packets.size()
+	var offset := CONVEYOR_START_X - CONVEYOR_OFFSET_STEP * float(index)
+	if index > 0:
+		offset = maxf(offset, conveyor_offsets[index - 1] + CONVEYOR_MIN_GAP)
+	packets.append(packet)
+	conveyor_offsets.append(maxf(offset, 0.0))
+	conveyor_version += 1
+
+
+## 按权重抽一张传送带卡
+func _pick_conveyor_card() -> CardDef:
+	if conveyor_pool.is_empty():
+		return null
+	if conveyor_weights.is_empty():
+		return conveyor_pool[_conveyor_rng.randi_range(0, conveyor_pool.size() - 1)]
+	var total := 0
+	for item: Dictionary in conveyor_weights:
+		total += maxi(int(item.get("weight", 1)), 0)
+	if total <= 0:
+		return conveyor_pool[_conveyor_rng.randi_range(0, conveyor_pool.size() - 1)]
+	var roll := _conveyor_rng.randi_range(0, total - 1)
+	for item: Dictionary in conveyor_weights:
+		roll -= maxi(int(item.get("weight", 1)), 0)
+		if roll >= 0:
+			continue
+		for card: CardDef in conveyor_pool:
+			if card.id == StringName(item.get("card", &"")):
+				return card
+		return conveyor_pool[0]
+	return conveyor_pool[conveyor_pool.size() - 1]
+
+
 ## 设置阳光余额（掉落收集 / 存档恢复 / 调试）
+##
+## 上限照原版 `AddSunMoney()`：9990。**下界不夹**：原版 `TakeSunMoney()` 允许
+## `mSunMoney` 先透支成负数（可支配里有在途阳光），那颗阳光到账再补回来；
+## 夹到 0 会让「余额 0 + 在途 25 时买 25 的卡」白赚 25。
 func set_sun(value: int) -> void:
-	var next := maxi(value, 0)
+	var next := mini(value, SUN_CAP)
 	if next == sun:
 		return
 	sun = next
 	sun_changed.emit(sun)
 
 
-## 增加 / 减少阳光（负数就是扣）
+## 增加 / 减少阳光（负数就是扣；正数封顶 9990）
 func add_sun(amount: int) -> void:
 	set_sun(sun + amount)
+
+
+## 可支配阳光 = 余额 + 飞行途中的（原版 `CanTakeSunMoney()` 的口径）
+func get_available_sun() -> int:
+	return sun + pending_sun
+
+
+## 一颗阳光被点走、开始飞向卡槽：先记进「在途」
+func add_pending_sun(amount: int) -> void:
+	pending_sun = maxi(pending_sun + amount, 0)
+
+
+## 一颗阳光飞到卡槽：从「在途」转进余额，并让刚够买的卡闪一下
+##
+## 原版顺序：`Coin::Collect()` 先把这颗从 `CountSunBeingCollected()` 里拿掉、
+## 再 `AddSunMoney()`，然后对每张卡算 `mSunMoney + CountSunBeingCollected() - aCost`，
+## 落在 `[0, GetSunValue())` 的那几张调 `FlashIfReady()`（白闪粒子）。
+func collect_sun(amount: int) -> void:
+	var value := maxi(amount, 0)
+	## 到账前后「可支配总额」不变，所以收之前 = 现在 − 这一颗
+	var before := sun + pending_sun - value
+	pending_sun = maxi(pending_sun - value, 0)
+	set_sun(sun + value)
+	var flashable := get_flash_ready_indices(maxi(before, 0), get_available_sun())
+	if not flashable.is_empty():
+		packets_now_affordable.emit(flashable)
+
+
+## 收一颗阳光时，哪几张卡「正好靠这一颗变得买得起」（原版 `aSunProfit >= 0 && < GetSunValue()`）
+##
+## 纯函数，方便测试：`before` = 收之前的可支配，`after` = 收之后的可支配。
+func get_flash_ready_indices(before: int, after: int) -> Array[int]:
+	var indices: Array[int] = []
+	if is_conveyor:
+		return indices
+	for i in packets.size():
+		var card := packets[i].card
+		if card == null or not packets[i].is_ready():
+			continue
+		if before < card.sun_cost and after >= card.sun_cost:
+			indices.append(i)
+	return indices
 
 
 ## 这张卡现在能不能点：冷却完 + 阳光够
@@ -78,9 +264,12 @@ func get_reject_reason(index: int) -> String:
 	var packet := packets[index]
 	if packet.card == null:
 		return "卡片数据缺失"
+	## 传送带上的卡直接可用：没有冷却，也不看阳光（原版 `SeedPacket::CanPickUp` 的传送带分支）
+	if is_conveyor:
+		return ""
 	if not packet.is_ready():
 		return "%s 还在冷却（还剩 %.1f 秒）" % [packet.card.display_name, packet.cooldown_left]
-	if sun < packet.card.sun_cost:
+	if get_available_sun() < packet.card.sun_cost:
 		return "阳光不足：%s 需要 %d" % [packet.card.display_name, packet.card.sun_cost]
 	return ""
 
@@ -113,13 +302,41 @@ func clear_selection() -> void:
 func try_use(index: int) -> bool:
 	if not can_use(index):
 		return false
+	if is_conveyor:
+		return _use_conveyor_card(index)
 	var packet := packets[index]
+	## 照原版 `TakeSunMoney()`：只看可支配够不够，直接扣 `sun`（可能短暂透支成负数，
+	## 那颗在途阳光到账时补回来）
 	set_sun(sun - packet.card.sun_cost)
 	packet.start_cooldown(packet.card.refresh_seconds)
 	if selected_index == index:
 		selected_index = -1
 		selection_changed.emit(selected_index)
 	return true
+
+
+## 传送带用掉一张：后面的卡前移一格（原版 `SeedBank::RemoveSeed`：
+## 后一张的 `mOffsetX + 51` 补进当前格，视觉上只挪 1px）
+func _use_conveyor_card(index: int) -> bool:
+	packets.remove_at(index)
+	conveyor_offsets.remove_at(index)
+	for i in range(index, conveyor_offsets.size()):
+		conveyor_offsets[i] += CONVEYOR_OFFSET_STEP
+	if selected_index == index:
+		selected_index = -1
+		selection_changed.emit(selected_index)
+	elif selected_index > index:
+		selected_index -= 1
+	conveyor_version += 1
+	return true
+
+
+## 第 [param index] 张卡在传送带上的屏幕 x（UI 每帧读；原版
+## `GetSeedPacketPositionX(i) + mOffsetX`）
+func get_conveyor_offset(index: int) -> float:
+	if index < 0 or index >= conveyor_offsets.size():
+		return 0.0
+	return CONVEYOR_BASE_X + CONVEYOR_INDEX_GAP * float(index) + conveyor_offsets[index]
 
 
 func get_card(index: int) -> CardDef:

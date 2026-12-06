@@ -44,6 +44,10 @@ const DISABLED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 const GHOST_TINT := Color(0.2157, 0.2157, 0.2157, 1.0)
 ## 教程闪烁一轮的 tick 数（原版 `GetFlashingColor(mMainCounter, 75)`，75 tick = 0.75 秒）
 const TUTORIAL_FLASH_TICKS := 75
+## 「刚够买」闪一下的时长 / 亮度（原版是 `PARTICLE_SEED_PACKET_FLASH` 白闪粒子，
+## 本工程没有那套粒子，用一层贴卡白闪替代，见 `docs/模块/阳光.md`）
+const READY_FLASH_SECONDS := 0.3
+const READY_FLASH_ALPHA := 0.65
 ## 卡面植物默认缩放 / 落点（原版 `aScale = 0.5`、`aOffsetX = 5`、`aOffsetY = 8 + 1`）
 const THUMBNAIL_DEFAULT_SCALE := 0.5
 const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
@@ -96,12 +100,24 @@ var card: CardDef = null
 var _tutorial_flash := false
 
 var _animator: PlantAnimator = null
+## 「刚够买」白闪层（原版 `FlashIfReady()` 的粒子替代；盖在卡面上、不吃点击）
+var _flash_overlay: ColorRect = null
+var _flash_tween: Tween = null
 
 @onready var _background: TextureRect = $CardBg
 @onready var _plant_layer: Control = $PlantLayer
 @onready var _cooldown_mask: ColorRect = $CooldownMask
 @onready var _cost_label: Label = $CostLabel
 @onready var _button: Button = $Button
+
+
+func _ready() -> void:
+	_flash_overlay = ColorRect.new()
+	_flash_overlay.name = "ReadyFlash"
+	_flash_overlay.color = Color(1.0, 1.0, 1.0, 0.0)
+	_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_flash_overlay)
 
 
 ## 装配一张卡：底板帧、价格、卡面
@@ -138,6 +154,12 @@ func set_chooser_mode() -> void:
 	self_modulate = Color.WHITE
 
 
+## 传送带上的卡：原版 `SeedPacket::Draw()` 的传送带分支不画价格
+func set_conveyor_mode() -> void:
+	_cost_label.visible = false
+	_cooldown_mask.visible = false
+
+
 ## 选卡界面用：留在候选格里的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, theDrawCost = true)`）。
 ##
 ## 只当背景板用：整卡压暗，点击穿过（原版这张不是可点控件，选中 / 退回都判 `mChosenSeeds` 的状态）。
@@ -171,9 +193,11 @@ func set_tutorial_flash(active: bool) -> void:
 
 ## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗 / 教程闪烁
 ##
+## [param available_sun] = 可支配阳光（余额 + 飞行途中的，原版 `CanTakeSunMoney()` 的口径）；
 ## [param main_counter] 原版 `Board::mMainCounter` 口径的 tick（100 tick/秒），
 ## 只给教程闪烁取相位用（`GetFlashingColor(mMainCounter, 75)`）。
-func refresh(packet: SeedPacketState, sun: int, selected: bool, main_counter: int = 0) -> void:
+func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
+		main_counter: int = 0) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
@@ -189,7 +213,7 @@ func refresh(packet: SeedPacketState, sun: int, selected: bool, main_counter: in
 		_cooldown_mask.size = Vector2(CARD_SIZE.x, float(roundi(MASK_HEIGHT * dark_ratio)) + 2.0)
 	else:
 		_cooldown_mask.visible = false
-	var affordable := sun >= card.sun_cost
+	var affordable := available_sun >= card.sun_cost
 	## 原版分支顺序：教程闪烁排在「阳光不足压暗」之前，而且闪烁时价格数字一起刷同一个灰度
 	if _tutorial_flash:
 		modulate = GlobalUtils.flashing_color(main_counter, TUTORIAL_FLASH_TICKS)
@@ -227,11 +251,29 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	_animator.name = "Thumbnail"
 	_animator.scale = Vector2(thumbnail_scale, thumbnail_scale)
 	_animator.position = thumbnail_offset
+	## 坚果保龄球的爆炸坚果：原版是 Wallnut 叠一层红色滤镜，卡面同样要红
+	if def.plant_id == &"pvz:explode_o_nut":
+		_animator.modulate = Color(1.0, 0.42, 0.42)
 	_plant_layer.add_child(_animator)
 	## 原版卡面是静态缓存图：播到 idle 首帧后定格（`anim_idle` 只画茎叶，
 	## 豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）
 	_animator.play_static(def.thumbnail_animation)
 
 
+## 原版 `SeedPacket::FlashIfReady()`：收阳光把这张卡送进「买得起」时白闪一下
+##
+## 原版是 `PARTICLE_SEED_PACKET_FLASH` 粒子，这台工程还没有那套粒子系统，
+## 用一层贴卡白闪替代（只动 `_flash_overlay` 的 alpha，不碰 `modulate`，不会和灰化打架）。
+func flash_ready() -> void:
+	if _flash_overlay == null or not is_instance_valid(_flash_overlay):
+		return
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = create_tween()
+	_flash_overlay.color.a = READY_FLASH_ALPHA
+	_flash_tween.tween_property(_flash_overlay, "color:a", 0.0, READY_FLASH_SECONDS)
+
+
 func _on_button_pressed() -> void:
 	clicked.emit(index)
+
