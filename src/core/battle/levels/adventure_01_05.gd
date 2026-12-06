@@ -29,7 +29,7 @@ const PEASHOOTER_CELLS: Array[Vector2i] = [
 	Vector2i(7, 2),
 	Vector2i(6, 3),
 ]
-## 首周目开场 7 句（原版 1-5 开场白）
+## 首周目开场 7 句（原版 `[CRAZY_DAVE_2400]`~`2406`，控制词照抄原文）
 const DAVE_OPENING: Array = [
 	{"text": "你好，我的邻居！"},
 	{"text": "我的名字叫疯狂的戴夫。"},
@@ -37,24 +37,24 @@ const DAVE_OPENING: Array = [
 	{"text": "听好，我有个惊喜要给你。"},
 	{"text": "但是首先，你必须清理下你的草坪。"},
 	{"text": "用你的铲子挖出那些植物！"},
-	{"text": "开始挖吧！"},
+	{"text": "开始挖吧！{MOUTH_SMALL_OH} {SCREAM}"},
 ]
 ## 铲光之后 6 句惊喜；第 2 句原版 `on_talk_event = show_bowling_stripe`
 const DAVE_SURPRISE: Array = [
 	{"text": "好的，干得不错，现在给你个惊喜……"},
-	{"text": "我们去玩保龄球！", "event": &"show_bowling_stripe"},
-	{"text": "嘿，拿好这个坚果！"},
-	{"text": "为什么我要给你坚果？"},
-	{"text": "因为我疯了！！！！！"},
-	{"text": "现在出发！快给我赢个冠军回来！！！"},
+	{"text": "我们去玩保龄球！{MOUTH_SMALL_SMILE}", "event": &"show_bowling_stripe"},
+	{"text": "{SHOW_WALLNUT}嘿，拿好这个坚果！"},
+	{"text": "为什么我要给你坚果？{MOUTH_SMALL_OH}"},
+	{"text": "因为我疯了！！！！！{MOUTH_BIG_SMILE}"},
+	{"text": "现在出发！快给我赢个冠军回来！！！{MOUTH_BIG_SMILE} {SCREAM}"},
 ]
 ## 重打：原版从「我们去玩保龄球！」说起（不重复「干得不错，给你个惊喜」）
 const DAVE_SURPRISE_REPLAY: Array = [
-	{"text": "我们去玩保龄球！", "event": &"show_bowling_stripe"},
-	{"text": "嘿，拿好这个坚果！"},
-	{"text": "为什么我要给你坚果？"},
-	{"text": "因为我疯了！！！！！"},
-	{"text": "现在出发！快给我赢个冠军回来！！！"},
+	{"text": "我们去玩保龄球！{MOUTH_SMALL_SMILE}", "event": &"show_bowling_stripe"},
+	{"text": "{SHOW_WALLNUT}嘿，拿好这个坚果！"},
+	{"text": "为什么我要给你坚果？{MOUTH_SMALL_OH}"},
+	{"text": "因为我疯了！！！！！{MOUTH_BIG_SMILE}"},
+	{"text": "现在出发！快给我赢个冠军回来！！！{MOUTH_BIG_SMILE} {SCREAM}"},
 ]
 
 ## 教学台词（原版 `ADVICE_CLICK_SHOVEL` / `ADVICE_CLICK_PLANT` / `ADVICE_KEEP_DIGGING`）
