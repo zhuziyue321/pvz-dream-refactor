@@ -42,6 +42,8 @@ const DISABLED_TINT := Color(0.5, 0.5, 0.5, 1.0)
 ## 选卡里「已经选走」留在格子的暗版卡：原版 `DrawSeedPacket(..., theGrayness = 55, ...)`，
 ## 55/255 ≈ 0.216，整卡（底板 + 卡面 + 价格）一起压暗
 const GHOST_TINT := Color(0.2157, 0.2157, 0.2157, 1.0)
+## 教程闪烁一轮的 tick 数（原版 `GetFlashingColor(mMainCounter, 75)`，75 tick = 0.75 秒）
+const TUTORIAL_FLASH_TICKS := 75
 ## 卡面植物默认缩放 / 落点（原版 `aScale = 0.5`、`aOffsetX = 5`、`aOffsetY = 8 + 1`）
 const THUMBNAIL_DEFAULT_SCALE := 0.5
 const THUMBNAIL_DEFAULT_OFFSET := Vector2(5.0, 9.0)
@@ -89,6 +91,9 @@ const THUMBNAIL_TABLE := {
 var index: int = -1
 ## 本卡的定义
 var card: CardDef = null
+## 教程是否正指着这张卡：原版 `SeedPacket::Draw()` 在 `TUTORIAL_LEVEL_1_PICK_UP_PEASHOOTER`
+## 状态下把整卡灰度刷成 `GetFlashingColor(mMainCounter, 75)`（55..255 之间来回闪）
+var _tutorial_flash := false
 
 var _animator: PlantAnimator = null
 
@@ -159,8 +164,16 @@ func _make_packet_texture(style: int) -> Texture2D:
 	return atlas
 
 
-## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗
-func refresh(packet: SeedPacketState, sun: int, selected: bool) -> void:
+## 教程指着这张卡时打开 / 关掉闪烁（灰度由 [method refresh] 按 [param main_counter] 刷）
+func set_tutorial_flash(active: bool) -> void:
+	_tutorial_flash = active
+
+
+## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗 / 教程闪烁
+##
+## [param main_counter] 原版 `Board::mMainCounter` 口径的 tick（100 tick/秒），
+## 只给教程闪烁取相位用（`GetFlashingColor(mMainCounter, 75)`）。
+func refresh(packet: SeedPacketState, sun: int, selected: bool, main_counter: int = 0) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
@@ -177,6 +190,11 @@ func refresh(packet: SeedPacketState, sun: int, selected: bool) -> void:
 	else:
 		_cooldown_mask.visible = false
 	var affordable := sun >= card.sun_cost
+	## 原版分支顺序：教程闪烁排在「阳光不足压暗」之前，而且闪烁时价格数字一起刷同一个灰度
+	if _tutorial_flash:
+		modulate = GlobalUtils.flashing_color(main_counter, TUTORIAL_FLASH_TICKS)
+		_cost_label.modulate = Color.WHITE
+		return
 	## 原版只有「阳光不够」才整卡 grayness 128；冷却只压顶部那一条，不动整卡
 	modulate = Color.WHITE if affordable else DISABLED_TINT
 	## 原版冷却中价格数字也按 128 压暗（`else if (aPercentDark > 0)` 那一支）；

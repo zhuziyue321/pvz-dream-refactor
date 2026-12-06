@@ -9,6 +9,21 @@ class_name GlobalUtilsClass
 var _switch_serial := 0
 
 
+#region 原版动画小工具
+## 原版 `GetFlashingColor()`（`Sexy.TodLib/TodCommon.cpp`）：灰度呼吸，
+## `灰度 = clamp(55 + 200 * |半周期 - 相位| / 半周期, 0, 255)`。
+##
+## [param counter] 是原版 `Board::mMainCounter` 口径的 tick（100 tick/秒），
+## [param flash_time] 是一轮闪烁的 tick 数（教程里一律 75 = 0.75 秒）。
+## 教程里「该点的种子包」「该种草的草皮」都拿它刷灰度（见 `docs/模块/关卡1-1.md` §4）。
+func flashing_color(counter: int, flash_time: int = 75) -> Color:
+	var period := maxi(flash_time, 1)
+	var half := maxi(period / 2, 1)
+	var gray := clampi(55 + 200 * absi(half - posmod(counter, period)) / half, 0, 255)
+	return Color8(gray, gray, gray)
+#endregion
+
+
 ## 切换主场景（全项目统一走这里，不要直接 `get_tree().change_scene_to_file`）
 ##
 ## 为什么要「后台加载 + 帧末切换」两步：

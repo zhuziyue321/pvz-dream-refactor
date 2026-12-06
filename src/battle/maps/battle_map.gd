@@ -82,6 +82,9 @@ const POOL_WATER_SHADER := "res://src/battle/maps/shaders/pool_water.gdshader"
 const FOG_COLOR := Color(0.86, 0.9, 0.94, 0.34)
 ## 入场时雾从透明淡到这个时长（秒）
 const FOG_INTRO_TIME := 0.8
+## 草皮闪烁：原版 tick 频率（100 tick/秒）与一轮闪烁的 tick 数（`GetFlashingColor(.., 75)`）
+const SOD_FLASH_TICK_RATE := 100.0
+const SOD_FLASH_TICKS := 75
 ## 底图染色（月夜屋顶）淡入时长（秒）
 const TINT_INTRO_TIME := 0.8
 #endregion
@@ -131,12 +134,20 @@ var _sod_seconds := 2.0
 var _sod_played := false
 ## 揭示补间（中途重开地图时掐掉）
 var _sod_tween: Tween = null
+## 教程是否正让草皮闪（原版 `TUTORIAL_LEVEL_1_PLANT_PEASHOOTER` 状态下
+## `Board::DrawBackdrop()` 会把 IMAGE_SOD1ROW 再画一遍、颜色 = `GetFlashingColor()`）
+var _sod_flash := false
+## 闪烁相位用的 `Board::mMainCounter` 口径 tick（100 tick/秒）与换算余量
+var _sod_flash_counter := 0
+var _sod_flash_accum := 0.0
 
 
 func _ready() -> void:
 	_isolate_background_layer()
 	relayout()
 	get_viewport().size_changed.connect(relayout)
+	## 只有教程让草皮闪的那几秒才需要每帧刷灰度
+	set_process(false)
 
 
 ## 把 `Background` 挪进独立 `CanvasLayer(-10)`：底图仍然跟着相机（`follow_viewport_enabled`），
@@ -293,10 +304,50 @@ func play_sod_reveal(instant: bool = false) -> void:
 	_sod_tween = null
 
 
+#region 教程：草皮闪烁（原版 `Board::DrawBackdrop()` 的 TUTORIAL_LEVEL_1_PLANT_PEASHOOTER 分支）
+## 开 / 关草皮闪烁：打开后每帧把所有草皮层刷成 `GetFlashingColor(mMainCounter, 75)`
+##
+## 原版做法是在草皮上再画一遍 `IMAGE_SOD1ROW`、颜色 = 那个灰度（`SetColorizeImages(true)`），
+## 盖住底下一模一样的那张 → 视觉等价于把草皮本身按灰度染色，所以这里直接写 `modulate`。
+## 原版只有 1-1 的「点草地种下种子」这一步会进这个状态（1-2 的教程是向日葵，不进）。
+func set_sod_flash(active: bool) -> void:
+	if _sod_flash == active:
+		return
+	_sod_flash = active
+	_sod_flash_counter = 0
+	_sod_flash_accum = 0.0
+	set_process(active)
+	_apply_sod_flash(active)
+
+
+## 每帧推进 `mMainCounter`（100 tick/秒）并刷一次草皮灰度
+func _process(delta: float) -> void:
+	if not _sod_flash:
+		return
+	_sod_flash_accum += delta * SOD_FLASH_TICK_RATE
+	var ticks := int(_sod_flash_accum)
+	if ticks <= 0:
+		return
+	_sod_flash_accum -= float(ticks)
+	_sod_flash_counter += ticks
+	_apply_sod_flash(true)
+
+
+## 把灰度写到每一层草皮；关掉时恢复原色
+func _apply_sod_flash(active: bool) -> void:
+	var tint := GlobalUtils.flashing_color(_sod_flash_counter, SOD_FLASH_TICKS) if active \
+		else Color.WHITE
+	for node: Control in _sod_layer_nodes:
+		if is_instance_valid(node):
+			node.modulate = tint
+#endregion
+
+
 func _clear_sod_reveal() -> void:
 	if _sod_tween != null and _sod_tween.is_valid():
 		_sod_tween.kill()
 	_sod_tween = null
+	set_sod_flash(false)
 	_sod_played = false
 	_sod_reveal_clips.clear()
 	_sod_reveal_widths = PackedFloat32Array()

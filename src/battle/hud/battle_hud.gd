@@ -241,6 +241,19 @@ func get_seed_bank_widget() -> SeedBankWidget:
 	return _seed_bank_ui
 
 
+## 教程指着某张卡：那张卡按原版 `GetFlashingColor()` 刷灰度；传空 = 全部不闪
+func set_tutorial_flash(plant_id: StringName) -> void:
+	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
+		_seed_bank_ui.set_tutorial_flash(plant_id)
+
+
+## 某张植物卡在屏幕上的矩形（教程箭头摆位用）；没有这张卡返回空矩形
+func get_card_rect(plant_id: StringName) -> Rect2:
+	if _seed_bank_ui == null or not is_instance_valid(_seed_bank_ui):
+		return Rect2()
+	return _seed_bank_ui.get_card_rect(plant_id)
+
+
 ## 卡槽栏整条藏到屏幕上沿外（原版 `CutScene::StartLevelIntro()`：底板 / 阳光数 / 卡片一起藏）
 func hide_seed_bank() -> void:
 	_kill_seed_bank_tween()

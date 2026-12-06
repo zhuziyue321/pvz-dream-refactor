@@ -95,6 +95,10 @@ func run_flow(host: Node) -> void:
 
 ## 新手教程：一句话一个 await，顺序照搬原版 1-1 的教学节奏
 ##（台词取自原版 `ADVICE_*` 条目，Dream `adventure_01_01.gd` 同款）
+##
+## 两处「闪烁」照 `Board::DrawBackdrop()` / `SeedPacket::Draw()`：
+##   · 箭头指着种子包时那张卡按 `GetFlashingColor(mMainCounter, 75)` 刷灰度（箭头事件带起 / 带停）；
+##   · 拿上卡、等到种下这一段草皮整条闪（原版 `TUTORIAL_LEVEL_1_PLANT_PEASHOOTER` 状态）。
 func _tutorial_flow() -> void:
 	await arrow_card(PEASHOOTER)
 	await hint("点击种子包，把它捡起来！")
@@ -102,22 +106,27 @@ func _tutorial_flow() -> void:
 	await wait_take_card(PEASHOOTER)
 	if _is_cancelled():
 		return
+	## 收箭头 = 停卡面闪烁；从这里到种下之前，草皮一直闪
 	await hide_arrow()
+	await sod_flash(true)
 	await hint("点击草地种下你的种子！")
 	await wait_plant(1, PEASHOOTER)
 	if _is_cancelled():
 		return
+	await sod_flash(false)
 	await hint("干得漂亮！")
 	await wait_seconds(4.0)
 	if _is_cancelled():
 		return
-	## 掉一颗阳光，教玩家收
+	## 掉一颗阳光，教玩家收（原版这颗太阳只弹提示条、没有箭头；这里自加一枚指过去，
+	## 收走即撤，别让箭头一直悬在空处）
 	await spawn_sun(Vector2(360.0, 210.0), 25)
 	await arrow_sun()
 	await hint("点击收集掉落的阳光！")
 	await wait_collect_sun()
 	if _is_cancelled():
 		return
+	await hide_arrow()
 	## 再掉一颗，让玩家攒够种第二株豌豆射手
 	await spawn_sun(Vector2(420.0, 210.0), 25)
 	await hint("继续收集阳光！\n你需要他们来种下更多植物！")
@@ -126,7 +135,9 @@ func _tutorial_flow() -> void:
 		return
 	await hint("太好了！你已经收集到了足够\n进行下一次种植的阳光！")
 	## 先让玩家自己动手 4 秒；没动手才补一句「点击豌豆射手」
+	## （原版这时 `mTutorialTimer` 到点后重新 `TutorialArrowShow()`：箭头与卡面闪烁一起回来）
 	if not await wait_plant_timeout(1, PEASHOOTER, 4.0):
+		await arrow_card(PEASHOOTER)
 		await hint("点击豌豆射手，再种一棵！")
 		await wait_plant(1, PEASHOOTER)
 	if _is_cancelled():

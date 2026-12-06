@@ -375,6 +375,13 @@ func hide_arrow() -> void:
 	await _run_event(BattleEventArrow.new(), "收起箭头")
 
 
+## 教程专属：草皮闪烁（原版「点草地种下种子」那一步整条草皮一明一暗）
+func sod_flash(active: bool = true) -> void:
+	var event := BattleEventSodFlash.new()
+	event.active = active
+	await _run_event(event, "草皮闪烁")
+
+
 ## 教程专属：单独掉一颗阳光
 func spawn_sun(position: Vector2 = Vector2(360.0, 210.0), value: int = 25) -> void:
 	var event := BattleEventSpawnSun.new()

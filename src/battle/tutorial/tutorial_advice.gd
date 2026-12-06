@@ -1,6 +1,6 @@
 class_name TutorialAdvice
 extends Control
-## 1-1 教程的提示条 + 箭头（原版 `MessageWidget` 的 TUTORIAL 档 / `TutorialPointer`）。
+## 1-1 教程的提示条 + 箭头（原版 `MessageWidget` 的 TUTORIAL 档 / `Board::TutorialArrowShow()`）。
 ##
 ## 只管「显示什么、指哪」：台词与时机由关卡脚本的 `run_flow()` 一句一句排，
 ## 目标在哪由战斗场景算好再传进来（本类不认识卡槽 / 阳光 / 草坪）。
@@ -10,43 +10,72 @@ extends Control
 ## 在条内垂直居中再上移 4px（原版 `aTextOffsetY = -4`）；几何全在 tscn 里，本类不摆位。
 ## 文字按原版 `AnimateCurve(75, 0, counter % 75, 192, 255, BOUNCE_SLOW_MIDDLE)` 呼吸。
 ##
-## 箭头是一枚朝下的黄色三角，跟着目标每帧重算位置并上下浮动。原版 `Board::TutorialArrowShow()`
-## 放的是粒子 `PARTICLE_SEED_PACKET_PICK`（`pak/particles/SeedPacketPick.xml` 的 `IMAGE_DOWNARROW`），
-## 本作 pak 没有这张贴图，改用同朝向的矢量三角，差异记在 `docs/模块/关卡1-1.md`。
+## 箭头照原版 `PARTICLE_SEED_PACKET_PICK`（`pak/particles/SeedPacketPick.xml`）的两个发射器：
+##   · `Arrow`：`DownArrow.png` 32x26、粒子色 `(1, .9, .4)`，落在「系统原点 + (25, 80)」；
+##     粒子场 `Position` 是 `0 EaseInOutWeak 10 EaseInOutWeak 0`、寿命 40 tick，
+##     也就是每 0.4 秒向下漂 10px 再回位（`SystemLoops` / `ParticleLoops` → 一直循环）；
+##   · `SeedPacketGlow`：`SeedPacketGlow.png` 120x145、落在「系统原点 + (0, 62)」，常亮不闪。
+## 系统原点 = 种子包左上角（原版 `TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`）。
+## 两个发射器都走 `RENDER_LAYER_TOP`，所以这里就是 Overlay 上的两个 `Sprite2D`：
+## 原版那套粒子只是「静态图 + 一个位移场」，循环发射等价于摆两个精灵 + 本类的浮动驱动，
+## 不必为两颗粒子起一整套 `TodParticle`（那套也没有 `SpawnMinActive` 补员）。
+##
+## 与原版的差异：原版**没有**「指阳光」的箭头（1-1 的太阳只弹提示条），本作的
+## `arrow_sun()` 是自加的一步，沿用同一枚箭头悬在阳光上方（见 `docs/模块/关卡1-1.md` §5）。
 
 ## 提示文字变化（空串 = 收起）
 signal advice_changed(text: String)
+
+## 箭头指向的目标类型
+enum Mode { NONE, CARD, SUN }
 
 ## 呼吸周期（原版 `AnimateCurve(75, 0, counter % 75, 192, 255, ...)` = 0.75 秒）
 const PULSE_SECONDS := 0.75
 const ALPHA_MIN := 192.0
 const ALPHA_MAX := 255.0
-## 箭头相对目标的上移（原版箭头悬在目标正上方，尖端指向目标）
-const ARROW_LIFT := 46.0
-const ARROW_BOB := 6.0
-const BOB_SECONDS := 0.6
+## 原版 tick 频率（100 tick/秒）：粒子场 / 提示条呼吸都按它计
+const TICK_RATE := 100.0
+## `SeedPacketPick.xml` 的发射器偏移（系统原点 = 种子包左上角）
+const CARD_ARROW_OFFSET := Vector2(25.0, 80.0)
+const CARD_GLOW_OFFSET := Vector2(0.0, 62.0)
+## `Arrow` 发射器的粒子色（`ParticleRed 1` / `ParticleGreen .9` / `ParticleBlue .4`）
+const ARROW_TINT := Color(1.0, 0.9, 0.4, 1.0)
+## `Position` 场一轮的 tick 数（= `ParticleDuration` 40）与最大下漂距离
+const BOB_TICKS := 40.0
+const BOB_DISTANCE := 10.0
+## 阳光箭头相对阳光中心的上移（原版没有这一步，取一个不压住阳光的高度）
+const SUN_ARROW_LIFT := 46.0
 
 @onready var _panel: PanelContainer = $HintPanel
 @onready var _label: Label = $HintPanel/HintLabel
 @onready var _arrow: Control = $Arrow
+@onready var _glow: Sprite2D = $Arrow/Glow
+@onready var _tip: Sprite2D = $Arrow/Tip
 
 var _pulse: Tween = null
-var _bob: Tween = null
-var _target: Vector2 = Vector2.ZERO
-var _has_target := false
-var _bob_offset := 0.0
+## 当前指向（NONE = 收起）
+var _mode: Mode = Mode.NONE
+## 目标锚点（父节点局部坐标）：卡 = 种子包左上角，阳光 = 阳光中心
+var _anchor: Vector2 = Vector2.ZERO
+## 浮动驱动已经跑了多少秒（切目标时归零，同一目标内连续累加）
+var _bob_elapsed := 0.0
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.hide()
 	_arrow.hide()
-	_arrow.draw.connect(_draw_arrow)
+	_tip.modulate = ARROW_TINT
+	set_process(false)
 
 
 func _exit_tree() -> void:
 	_stop_pulse()
-	_stop_bob()
+
+
+func _process(delta: float) -> void:
+	_bob_elapsed += delta
+	_apply_pointer()
 
 
 #region 提示条
@@ -89,53 +118,66 @@ func _apply_pulse(t: float) -> void:
 
 
 #region 箭头
-## 把箭头尖端摆到 [at]（父节点局部坐标）；每帧由宿主重算，所以阳光飘走也跟得上
-func update_pointer(at: Vector2) -> void:
-	_target = at
-	_has_target = true
-	_arrow.show()
-	_arrow.position = at + Vector2(0.0, -ARROW_LIFT + _bob_offset)
-	_arrow.queue_redraw()
-	if _bob == null:
-		_start_bob()
+## 箭头指向卡槽里的某张种子包：[param packet_top_left] = 种子包左上角（本控件的局部坐标）
+##
+## 每帧由宿主重算（卡槽栏滑入 / 窗口改尺寸都跟得上），所以这里只更新锚点不重置浮动相位。
+func point_at_seed_packet(packet_top_left: Vector2) -> void:
+	_enter_mode(Mode.CARD)
+	_anchor = packet_top_left
+	_glow.position = CARD_GLOW_OFFSET
+	_apply_pointer()
+
+
+## 箭头指向场上的一颗阳光：[param sun_center] = 阳光中心（本控件的局部坐标）
+func point_at_sun(sun_center: Vector2) -> void:
+	_enter_mode(Mode.SUN)
+	_anchor = sun_center
+	_apply_pointer()
 
 
 func hide_pointer() -> void:
-	_has_target = false
+	_mode = Mode.NONE
+	_bob_elapsed = 0.0
 	_arrow.hide()
-	_stop_bob()
+	set_process(false)
 
 
 func has_pointer() -> bool:
-	return _has_target
+	return _mode != Mode.NONE
 
 
-func _start_bob() -> void:
-	_stop_bob()
-	_bob = create_tween().set_loops()
-	_bob.tween_method(_set_bob, 0.0, 1.0, BOB_SECONDS)
+## 换目标：切到有效目标时归零浮动相位并点亮箭头，切回 NONE 时交给 `hide_pointer()`
+func _enter_mode(mode: Mode) -> void:
+	if _mode == mode:
+		return
+	_mode = mode
+	_bob_elapsed = 0.0
+	_arrow.position = _anchor
+	_arrow.show()
+	## 光晕只属于「指种子包」那一步（`SeedPacketGlow` 那个发射器），指阳光时不画
+	_glow.visible = mode == Mode.CARD
+	set_process(true)
 
 
-func _stop_bob() -> void:
-	if _bob != null and _bob.is_valid():
-		_bob.kill()
-	_bob = null
-	_bob_offset = 0.0
+## 按当前目标摆好箭头与光晕（浮动相位由 `_process` 推进）
+func _apply_pointer() -> void:
+	if _mode == Mode.NONE:
+		return
+	_arrow.position = _anchor
+	var offset := CARD_ARROW_OFFSET if _mode == Mode.CARD else Vector2(0.0, -SUN_ARROW_LIFT)
+	_tip.position = offset + Vector2(0.0, _bob_offset())
 
 
-func _set_bob(t: float) -> void:
-	_bob_offset = sin(t * TAU) * ARROW_BOB
-	if _has_target and is_instance_valid(_arrow):
-		_arrow.position = _target + Vector2(0.0, -ARROW_LIFT + _bob_offset)
+## 原版粒子场 `0 EaseInOutWeak 10 EaseInOutWeak 0`：前半个寿命漂到 10、后半个寿命回 0，
+## 段内走 `TodCurveS()`（smoothstep）；粒子一轮 40 tick，循环发射 → 0.4 秒一个来回
+func _bob_offset() -> float:
+	var t := fmod(_bob_elapsed * TICK_RATE, BOB_TICKS) / BOB_TICKS
+	var curve := _tod_curve_s(t * 2.0) if t <= 0.5 else 1.0 - _tod_curve_s((t - 0.5) * 2.0)
+	return curve * BOB_DISTANCE
 
 
-## 朝下三角：原版箭头的形状近似（黄底 + 深描边）
-func _draw_arrow() -> void:
-	var tri := PackedVector2Array([
-		Vector2(-13.0, -20.0), Vector2(13.0, -20.0), Vector2(0.0, 4.0),
-	])
-	_arrow.draw_colored_polygon(tri, Color(1.0, 0.88, 0.18, 1.0))
-	_arrow.draw_polyline(PackedVector2Array([
-		tri[0], tri[1], tri[2], tri[0],
-	]), Color(0.24, 0.12, 0.02, 1.0), 2.0)
+## 原版 `TodCurveS()`（`TodCommon.cpp`）：`3t² - 2t³`
+static func _tod_curve_s(t: float) -> float:
+	var x := clampf(t, 0.0, 1.0)
+	return x * x * (3.0 - 2.0 * x)
 #endregion

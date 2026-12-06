@@ -58,6 +58,10 @@ var _packets: Array[SeedPacketWidget] = []
 var _out_of_money_ticks: int = 0
 ## 距下一个 tick 的余量（delta 换成 1/100 秒）
 var _tick_accumulator: float = 0.0
+## 原版 `Board::mMainCounter` 口径的 tick（100 tick/秒）：教程闪烁的相位
+var _main_counter: int = 0
+## 教程正指着哪张卡（-1 = 没有）；那张卡按原版 `GetFlashingColor()` 刷灰度
+var _tutorial_flash_index: int = -1
 ## 阳光数当前是否画红（只在变化时改主题色覆盖）
 var _sun_alert: bool = false
 
@@ -71,6 +75,8 @@ var _sun_alert: bool = false
 func setup(seed_bank: SeedBank) -> void:
 	_clear_packets()
 	bank = seed_bank
+	## 换一批卡（选卡写回）后旧的教程下标不再有效，由宿主需要时重新指
+	_tutorial_flash_index = -1
 	if bank == null or bank.packets.is_empty():
 		Log.warn("SeedBankWidget：卡槽状态为空，本栏只画底板")
 		return
@@ -108,8 +114,42 @@ func set_packets_visible(value: bool) -> void:
 func _process(delta: float) -> void:
 	if bank == null:
 		return
-	_advance_out_of_money(delta)
+	_advance_ticks(delta)
 	_refresh()
+
+
+#region 教程闪烁（原版 `SeedPacket::Draw()` 的 PICK_UP 状态）
+## 让某张卡按原版 `GetFlashingColor(mMainCounter, 75)` 闪（灰度 55..255 来回）；
+## [param plant_id] 传空 = 全部不闪
+func set_tutorial_flash(plant_id: StringName) -> void:
+	_tutorial_flash_index = find_packet_index(plant_id)
+
+
+## 某张植物卡在屏幕上的矩形（教程箭头按它摆位）；卡槽里没有这张卡返回空矩形
+func get_card_rect(plant_id: StringName) -> Rect2:
+	return get_packet_rect(find_packet_index(plant_id))
+
+
+## 卡槽里某个植物 id 的下标（-1 = 没有）
+func find_packet_index(plant_id: StringName) -> int:
+	if bank == null or plant_id == &"":
+		return -1
+	for i in bank.packets.size():
+		var card := bank.get_card(i)
+		if card != null and card.plant_id == plant_id:
+			return i
+	return -1
+
+
+## 第 [param index] 张卡在屏幕上的矩形（箭头跟着卡槽栏滑入 / 滑出）
+func get_packet_rect(index: int) -> Rect2:
+	if index < 0 or index >= _packets.size():
+		return Rect2()
+	var widget := _packets[index]
+	if widget == null or not is_instance_valid(widget):
+		return Rect2()
+	return widget.get_global_rect()
+#endregion
 
 
 ## 原版 `Board::GetSeedPacketPositionX()`
@@ -158,7 +198,8 @@ func _refresh() -> void:
 	for i in _packets.size():
 		if i >= bank.packets.size():
 			break
-		_packets[i].refresh(bank.packets[i], bank.sun, i == bank.selected_index)
+		_packets[i].set_tutorial_flash(i == _tutorial_flash_index)
+		_packets[i].refresh(bank.packets[i], bank.sun, i == bank.selected_index, _main_counter)
 
 
 ## 点卡：能够就拿起（`SOUND_SEEDLIFT`），点不动就蜂鸣（`SOUND_BUZZER`），
@@ -188,19 +229,19 @@ func _on_packet_clicked(index: int) -> void:
 ## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，70 tick 内阳光数按 `% 20 < 10` 红闪
 func _start_out_of_money_blink() -> void:
 	_out_of_money_ticks = OUT_OF_MONEY_TICKS
-	_tick_accumulator = 0.0
 
 
-## 把帧时间换成原版 tick（1/100 秒）倒计时；到 0 时颜色由 `_refresh_sun_alert()` 收回黑色
-func _advance_out_of_money(delta: float) -> void:
-	if _out_of_money_ticks <= 0:
-		return
+## 把帧时间换成原版 tick（1/100 秒）：推进 `mMainCounter`，顺带倒计时阳光数红闪
+##（红闪到 0 时颜色由 `_refresh_sun_alert()` 收回黑色）
+func _advance_ticks(delta: float) -> void:
 	_tick_accumulator += delta * TICKS_PER_SECOND
 	var ticks := int(_tick_accumulator)
 	if ticks <= 0:
 		return
 	_tick_accumulator -= float(ticks)
-	_out_of_money_ticks = maxi(_out_of_money_ticks - ticks, 0)
+	_main_counter += ticks
+	if _out_of_money_ticks > 0:
+		_out_of_money_ticks = maxi(_out_of_money_ticks - ticks, 0)
 
 
 ## 阳光数颜色：原版 `mOutOfMoneyCounter > 0 && mOutOfMoneyCounter % 20 < 10` → 红

@@ -1016,6 +1016,10 @@ func show_tutorial_hint(text: String) -> void:
 
 
 ## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光
+##
+## 指向某张卡时同时让那张卡按原版 `SeedPacket::Draw()` 的 PICK_UP 状态闪
+## （`GetFlashingColor(mMainCounter, 75)`）；箭头移开 / 收起即停 —— 与原版
+## `TUTORIAL_LEVEL_1_PICK_UP_PEASHOOTER` 的状态进出同拍。
 func point_tutorial_arrow(target: int, plant_id: StringName) -> void:
 	_arrow_target = target
 	_arrow_plant_id = plant_id
@@ -1023,6 +1027,10 @@ func point_tutorial_arrow(target: int, plant_id: StringName) -> void:
 		_arrow_sun = null
 		if _tutorial_advice != null:
 			_tutorial_advice.hide_pointer()
+	if _hud != null:
+		_hud.set_tutorial_flash(plant_id if target == 1 else &"")
+	if target != 0:
+		_update_tutorial_arrow()
 
 
 ## 教程专属：按关卡给的落点掉一颗阳光，顺便记下箭头要跟的那颗
@@ -1030,6 +1038,12 @@ func spawn_tutorial_sun(position: Vector2, value: int) -> void:
 	if _sun_spawner == null:
 		return
 	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
+
+
+## 教程「点草地种下种子」那一步：草皮按原版刷灰度（见 `BattleMap.set_sod_flash()`）
+func set_tutorial_sod_flash(active: bool) -> void:
+	if _map != null and is_instance_valid(_map):
+		_map.set_sod_flash(active)
 
 
 ## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
@@ -1155,23 +1169,35 @@ func is_level_cleared() -> bool:
 	return save.is_cleared(level, 1)
 
 
-## 每帧重算箭头落点：卡片位置固定、阳光会掉下来，所以要跟着走
+## 每帧重算箭头落点：卡槽栏会滑入 / 窗口会改尺寸、阳光会掉下来，所以要跟着走
 func _update_tutorial_arrow() -> void:
-	if _tutorial_advice == null or not _tutorial_advice.has_pointer():
+	if _tutorial_advice == null:
 		return
 	if _arrow_target == 1:
-		var origin := Vector2.ZERO
-		if _manager != null and _manager.get_map() != null:
-			origin = _manager.get_map().get_battle_origin()
-		## 1-1 只有豌豆射手一张卡（Slot 0），中心 = 卡槽原点 + (25, 50)
-		_tutorial_advice.update_pointer(origin + Vector2(25.0, 50.0))
+		var rect := _tutorial_card_rect(_arrow_plant_id)
+		if rect.size.x <= 0.0:
+			return
+		## 原版箭头系统原点 = 种子包左上角（`TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`）
+		_tutorial_advice.point_at_seed_packet(_tutorial_advice.to_local(rect.position))
 	elif _arrow_target == 2 and _arrow_sun != null and is_instance_valid(_arrow_sun):
-		_tutorial_advice.update_pointer(_arrow_sun.global_position)
+		_tutorial_advice.point_at_sun(_tutorial_advice.to_local(_arrow_sun.global_position))
+
+
+## 某张植物卡在屏幕上的矩形；卡槽栏还没建 / 没有这张卡返回空矩形
+func _tutorial_card_rect(plant_id: StringName) -> Rect2:
+	if _hud == null:
+		return Rect2()
+	return _hud.get_card_rect(plant_id)
 
 
 func _on_card_taken_for_tutorial(payload: Dictionary) -> void:
 	var id := StringName(payload.get("card_id", &""))
 	_taken_cards[id] = int(_taken_cards.get(id, 0)) + 1
+	## 原版拿起种子包就离开 PICK_UP 状态（`SeedPacket::MouseDown` →
+	## `SetTutorialState(TUTORIAL_LEVEL_1_PLANT_PEASHOOTER)` → `TutorialArrowRemove()`）：
+	## 指着这张卡的箭头与卡面闪烁同拍收掉，别跟着手一直指
+	if _arrow_target == 1 and id == _arrow_plant_id:
+		point_tutorial_arrow(0, &"")
 
 
 func _on_card_used_for_tutorial(payload: Dictionary) -> void:
