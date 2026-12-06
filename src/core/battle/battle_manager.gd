@@ -691,6 +691,24 @@ func remove_plant(plant: Plant) -> void:
 		return
 	plant.set_death_cause(&"shovel")
 	plant.die()
+
+
+## 砸罐子换批：清掉场上植物与残余僵尸（原版 `Challenge::PuzzleNextStageClear()`）
+##
+## 原版这一下不掉战利品（`DieNoLoot`），所以僵尸直接 `die()` 不走金币结算；
+## 罐子与草坪上的可用种子包由 `ScaryPotDirector` / 宿主自己收。
+func clear_pot_field() -> void:
+	var plants := get_plants()
+	var zombies := get_zombies()
+	for plant: Plant in plants:
+		plant.set_death_cause(&"shovel")
+		plant.die()
+	for zombie: Zombie in zombies:
+		if not is_instance_valid(zombie) or not zombie.is_alive():
+			continue
+		zombie.set_death_cause(&"shovel")
+		zombie.die()
+	Log.info("砸罐子：换批清场（植物 %d 株 / 僵尸 %d 只）" % [plants.size(), zombies.size()])
 #endregion
 
 
@@ -1141,9 +1159,6 @@ func _attach_map(map_instance: BattleMap) -> void:
 ## 这样「本关没地方摆」时不会白扣一把。返回是否真的摆出来。
 func place_rake() -> bool:
 	if _closing or map == null or _rake_placed:
-		return false
-	## 原版 `StageHasZombieWalkInFromRight()` 为假的关不摆：打僵尸是墓碑放怪，不是从右边走进来
-	if level != null and level.is_whack_a_zombie:
 		return false
 	var candidates: Array[int] = []
 	for lane in get_row_count():
