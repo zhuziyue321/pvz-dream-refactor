@@ -175,6 +175,8 @@ func _spawn_group() -> void:
 		if zombie == null:
 			continue
 		zombie.set_walk_speed(_roll_speed(_wave))
+	Log.info("打僵尸：第 %d 波从墓碑冒 %d 只（阶段 %d / 类型 %s）"
+		% [_wave, count, phase, String(zombie_id)])
 
 
 ## 最后一波：剩下的墓碑各冒一只路障 / 铁桶，最多 20 只（原版 `aIsFinalWave` 分支）
