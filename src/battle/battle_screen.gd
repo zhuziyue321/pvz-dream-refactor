@@ -99,6 +99,12 @@ const LOOT_BOARD_Y_MAX := 540.0
 const LOOT_SEED_SCALE := 1.0
 ## 等玩家点开战利品的轮询间隔（原版奖励**不会自己消失**，这里也不设超时）
 const LOOT_WAIT_STEP := 0.05
+## 点开时飞散出来的币（原版 `Coin::FanOutCoins()`）
+const LOOT_COIN_SCENE := "res://src/battle/loot/loot_coin.tscn"
+## 散开初速（原版 `mVelX = 5*sinθ` / `mVelY = 5*cosθ`，每 tick）
+const LOOT_COIN_FAN_SPEED := 5.0
+## 钱袋在棋盘上的位置（原版 `UpdateCollected()` 里钱飞去的 `(49, 558)`，再补半个币的中心）
+const LOOT_COIN_BANK := Vector2(79.0, 580.0)
 ## 点开后棋盘淡出的总时长（原版 `mBoardFadeOutCounter = 600` tick）
 const LOOT_FADE_SECONDS := 6.0
 ## 淡出里「转白」的那一段（原版 `DrawFadeOut()` 只取 counter 200..0）
@@ -872,10 +878,51 @@ func gain_level_loot(loot: String) -> void:
 	await _wait_loot_picked(drop)
 	if not is_instance_valid(self) or _leaving:
 		return
+	var picked_at := drop.position if is_instance_valid(drop) else _loot_spawn_position()
 	_level_coins += loot_def.coins
+	## 点开那一拍：星爆 + 飞散的币（原版 `Coin::Collect()` 里那两发），然后才开始淡出
+	_spawn_loot_collect_fx(loot_def, picked_at)
 	Log.info("战斗场景：战利品已收（%s / %s / 金币 +%d）"
 		% [String(loot_def.id), loot_def.display_name, loot_def.coins])
 	await _fade_out_level()
+
+
+## 点开战利品那一拍的特效（原版 `Coin::Collect()` 里连着发的两样）
+##
+##   · `PARTICLE_STARBURST`：在战利品位置炸一圈星（见 [LootEffects]）；
+##   · `FanOutCoins()`：钱袋 5 金币 / 奖杯 1 钻石 / 第 50 关银向日葵 3 钻石 / 金向日葵 5 钻石，
+##     向上扇开 80 tick 后飞向钱袋角落（`(49, 558)`）收掉。
+##
+## 这些币**只做表现**：面值已经由 `LootDef.coins` 一次性记进 `_level_coins`，
+## 再让每一枚加一遍会翻倍（原版是每枚 `ScoreCoin()`，总额一样）。
+func _spawn_loot_collect_fx(def: LootDef, at: Vector2) -> void:
+	if def == null or _ui_layer == null:
+		return
+	LootEffects.burst(_ui_layer, at, LootDrop.Z_INDEX + 1)
+	## 纸条在星爆之外再补一层「拆礼物」的大星（原版 `COIN_NOTE` 那支）
+	if def.award == LootDef.Award.NOTE or def.award == LootDef.Award.CREDITS_NOTE:
+		LootEffects.present_pickup(_ui_layer, at, LootDrop.Z_INDEX + 1)
+	var plan := LootAwards.fan_out(def.award)
+	if plan.is_empty():
+		return
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	for entry: Dictionary in plan:
+		var kind := LootCoin.Kind.GOLD if String(entry.get("kind", "gold")) == "gold" \
+			else LootCoin.Kind.DIAMOND
+		var count := maxi(int(entry.get("count", 1)), 1)
+		for index in count:
+			var coin := AssetRegistry.instantiate(LOOT_COIN_SCENE) as LootCoin
+			if coin == null:
+				Log.error("战斗场景：散币场景实例化失败（%s）" % LOOT_COIN_SCENE)
+				return
+			coin.setup(kind, origin + LOOT_COIN_BANK)
+			_ui_layer.add_child(coin)
+			coin.position = at
+			## 原版角度 = PI/2 + PI*(i+1)/(n+1)：从右上方扇到左上方
+			var angle := PI * 0.5 + PI * float(index + 1) / float(count + 1)
+			coin.launch(Vector2(sin(angle), cos(angle)) * LOOT_COIN_FAN_SPEED)
 
 
 ## 本关该掉哪件战利品（原版 `Zombie::TrySpawnLevelAward()` 的三支）

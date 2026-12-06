@@ -46,6 +46,25 @@ static func adventure_reward(level: int, is_replay: bool, finished_adventure: bo
 	return adventure_loot(level)
 
 
+## 点开这件奖励时飞散出来的币（原版 `Coin::Collect()` 末尾的 `FanOutCoins()`）
+##
+## 返回 `[{"kind": "gold"|"diamond", "count": n}, …]`；空数组 = 这件奖励不散币。
+## 原版那几支：钱袋 5 金币（25）、奖杯 1 钻石（100）、第 50 关首通的银向日葵 3 钻石（300）、
+## 金向日葵 5 钻石（500）—— 与 `LootDef.coins` 的面值一一对上（散币只做表现，入账仍走 `coins`）。
+static func fan_out(award: Award) -> Array[Dictionary]:
+	match award:
+		Award.MONEY_BAG:
+			return [{"kind": "gold", "count": 5}]
+		Award.TROPHY:
+			return [{"kind": "diamond", "count": 1}]
+		Award.SILVER_SUNFLOWER:
+			return [{"kind": "diamond", "count": 3}]
+		Award.GOLD_SUNFLOWER:
+			return [{"kind": "diamond", "count": 5}]
+		_:
+			return []
+
+
 ## 冒险第 [param level] 关的表内奖励 id（第 5~6 步：里程碑道具 + 种子包）
 ##
 ## 关卡号非法（<=0 或超出表）时退回奖杯，不抛错。

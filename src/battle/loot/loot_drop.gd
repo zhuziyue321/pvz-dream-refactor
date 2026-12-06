@@ -7,8 +7,9 @@ extends Node2D
 ##      重力 `0.15` 每 tick 拉回来，落到 `落点 + 45 + rand(20)`（奖励再 -30，夹 80..521），
 ##      横向带一点随机速度、撞到草坪两边反弹；
 ##   2. **停留**：周期闪光（`Coin::Draw()` 的 `GetFlashingColor(mCoinAge, 75)`：半周期 75 tick，
-##      灰度在 55/255 与 1 之间来回）+ 头顶拾取光效（原版 `PARTICLE_AWARD_PICKUP_ARROW` 的
-##      `IMAGE_AWARDPICKUPGLOW` 那层）；**不会自己消失**（原版奖励不在消失计时里）；
+##      灰度在 55/255 与 1 之间来回）+ 头顶拾取光效（原版 `PARTICLE_AWARD_PICKUP_ARROW`：
+##      `IMAGE_AWARDPICKUPGLOW` 柔光呼吸 + `IMAGE_DOWNARROW` 下箭头上下浮动）；
+##      **不会自己消失**（原版奖励不在消失计时里）；
 ##   3. **点击**：立刻 `picked` 交给宿主（入账 / 散钱 / 开始淡出），自己按原版
 ##      `Coin::UpdateCollected()` 飞向棋盘 `(400, 200)`、`mDisappearCounter` 0→400 tick
 ##      把缩放从 1.01 拉到 2.0，然后退场。飞行期间棋盘在背后淡出，颁奖屏盖上来。
@@ -50,11 +51,17 @@ const FLY_SCALE_END := 2.0
 ## 点击框的最小边长与图标外的留白（原版 `MouseHitTest()` 用 `mWidth/mHeight` + `aExtraClickSize`）
 const HIT_MIN_SIZE := 100.0
 const HIT_PADDING := 16.0
-## 头顶拾取光效（原版 `PARTICLE_AWARD_PICKUP_ARROW` 的第一层，箭头贴图 pak 里没有）
+## 头顶拾取光效（原版 `PARTICLE_AWARD_PICKUP_ARROW`）：一圈柔光 + 一个上下浮动的下箭头
 const GLOW_TEXTURE := "res://pak/particles/AwardPickupGlow.png"
 const GLOW_ALPHA_MIN := 0.35
 const GLOW_ALPHA_MAX := 0.7
 const GLOW_PERIOD := 1.0
+## 下箭头（`IMAGE_DOWNARROW`）：原版那个发射器给它染 (1, .9, .4)，y 走 `0 → 10 → 0`
+const ARROW_TEXTURE := "res://pak/particles/DownArrow.png"
+const ARROW_TINT := Color(1.0, 0.9, 0.4)
+const ARROW_GAP := 10.0
+const ARROW_BOB := 10.0
+const ARROW_PERIOD := 1.0
 
 ## 这一件的状态
 enum State { DROPPING, LANDED, FLYING, DONE }
@@ -86,6 +93,10 @@ var _accum := 0.0
 ## 头顶光效
 var _glow: Sprite2D = null
 var _glow_phase := 0.0
+## 头顶下箭头（原版那个上下浮动的发射器）
+var _arrow: Sprite2D = null
+var _arrow_base_y := 0.0
+var _arrow_phase := 0.0
 ## 飞向哪儿（屏幕坐标，通常是棋盘中心）
 var _fly_target := Vector2.ZERO
 
@@ -161,20 +172,34 @@ func _resize_hit_box() -> void:
 	button.offset_bottom = side * 0.5
 
 
-## 头顶光效：一张居中柔光，明暗呼吸（原版那层光效是粒子，箭头贴图 pak 里没有）
+## 头顶光效：一张居中柔光（明暗呼吸）+ 一个下箭头（上下浮动 0→10→0）
+##
+## 照 `AwardPickupArrow.xml` 的两个发射器：光效固定、箭头 1 秒一个来回。
 func _make_glow() -> void:
-	var texture := AssetRegistry.get_texture(GLOW_TEXTURE)
-	if texture == null:
-		return
 	var slot := get_node_or_null(^"IconSlot") as Node2D
 	if slot == null:
 		return
-	_glow = Sprite2D.new()
-	_glow.name = "PickupGlow"
-	_glow.texture = texture
-	_glow.z_index = -1
-	_glow.modulate = Color(1.0, 1.0, 1.0, GLOW_ALPHA_MIN)
-	slot.add_child(_glow)
+	var texture := AssetRegistry.get_texture(GLOW_TEXTURE)
+	if texture != null:
+		_glow = Sprite2D.new()
+		_glow.name = "PickupGlow"
+		_glow.texture = texture
+		_glow.z_index = -1
+		_glow.modulate = Color(1.0, 1.0, 1.0, GLOW_ALPHA_MIN)
+		slot.add_child(_glow)
+	var arrow_texture := AssetRegistry.get_texture(ARROW_TEXTURE)
+	if arrow_texture == null:
+		return
+	_arrow = Sprite2D.new()
+	_arrow.name = "PickupArrow"
+	_arrow.texture = arrow_texture
+	_arrow.modulate = ARROW_TINT
+	_arrow.z_index = 1
+	## 原版的发射点在图上方（`mPosY + mHeight/2 - 60`），这里按图标尺寸顶到图顶外留一点缝
+	var size := _size()
+	_arrow_base_y = -size.y * 0.5 - ARROW_GAP - arrow_texture.get_height() * 0.5
+	_arrow.position = Vector2(0.0, _arrow_base_y)
+	slot.add_child(_arrow)
 #endregion
 
 
@@ -243,6 +268,11 @@ func _tick_flash() -> void:
 		_glow_phase = fmod(_glow_phase + 1.0 / TICK_RATE, GLOW_PERIOD)
 		var swing := 0.5 - 0.5 * cos(_glow_phase / GLOW_PERIOD * TAU)
 		_glow.modulate.a = lerpf(GLOW_ALPHA_MIN, GLOW_ALPHA_MAX, swing)
+	if _arrow != null and is_instance_valid(_arrow):
+		_arrow_phase = fmod(_arrow_phase + 1.0 / TICK_RATE, ARROW_PERIOD)
+		## 原版 `0 EaseInOutWeak 10 EaseInOutWeak 0`：上去再回来
+		var bob := 0.5 - 0.5 * cos(_arrow_phase / ARROW_PERIOD * TAU)
+		_arrow.position.y = _arrow_base_y - ARROW_BOB * bob
 #endregion
 
 
@@ -281,6 +311,9 @@ func _on_button_pressed() -> void:
 	if _glow != null and is_instance_valid(_glow):
 		_glow.queue_free()
 		_glow = null
+	if _arrow != null and is_instance_valid(_arrow):
+		_arrow.queue_free()
+		_arrow = null
 	picked.emit(_def)
 	_start_fly()
 

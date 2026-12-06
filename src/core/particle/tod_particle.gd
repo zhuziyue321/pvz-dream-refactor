@@ -31,6 +31,10 @@ extends Node2D
 ##     整个系统随铺草皮向前移动；
 ##   · `particle_alpha_fade_from`：`ParticleAlpha 1,70 0` 的每颗粒子淡出起点。
 ##
+## 发光类（`Starburst.xml` 那种）再加两个键：
+##   · `additive`：原版 `Additive`，走加色混合；
+##   · `tint`：原版 `ParticleRed/Green/Blue` 折成一个恒色（缺省白）。
+##
 ## 绘制：`draw_set_transform()` + `draw_texture_rect_region()`，挂在实体层（原版板坐标），
 ## `z_index` 默认压在植物 / 僵尸之上（原版 `RENDER_LAYER_TOP`）。
 
@@ -109,6 +113,11 @@ static func spawn(parent: Node, at: Vector2, definition: Dictionary,
 
 func _ready() -> void:
 	z_index = int(_definition.get("z_index", DEFAULT_Z_INDEX))
+	## `Additive`：原版发光粒子（星爆 / 光线）走加色混合
+	if bool(_definition.get("additive", false)):
+		var additive := CanvasItemMaterial.new()
+		additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		material = additive
 	_play_foley()
 	if not _setup_particles():
 		queue_free()
@@ -338,6 +347,8 @@ func _draw() -> void:
 	if _texture == null:
 		return
 	var system_alpha := _alpha * float(_definition.get("alpha", 1.0))
+	## 原版 `ParticleRed/Green/Blue` 只做恒色：这里折成一个 `tint`（缺省白）
+	var tint: Color = _definition.get("tint", Color.WHITE)
 	var particle_fade_from := clampf(
 		float(_definition.get("particle_alpha_fade_from", 1.0)), 0.0, 1.0)
 	for particle: Particle in _particles:
@@ -346,7 +357,8 @@ func _draw() -> void:
 			var life := clampf(float(particle.age) / float(maxi(particle.duration, 1)), 0.0, 1.0)
 			particle_alpha = 1.0 if life <= particle_fade_from else \
 				1.0 - (life - particle_fade_from) / (1.0 - particle_fade_from)
-		var color := Color(1.0, 1.0, 1.0, system_alpha * particle_alpha)
+		var color := tint
+		color.a = system_alpha * particle_alpha
 		draw_set_transform(particle.offset, particle.spin,
 			Vector2(particle.scale, particle.scale))
 		draw_texture_rect_region(_texture,
