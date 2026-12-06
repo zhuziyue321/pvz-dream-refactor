@@ -34,12 +34,17 @@ const MAX_BITES_PER_FRAME := 4
 ## 原版 `Zombie::Animate()` 的咬合时间点：啃食动画（`Zombie_eat`）一圈里
 ## `ShouldTriggerTimedEvent(0.14f / 0.68f)` 各触发一次 `AnimateChewSound()` + `AnimateChewEffect()`。
 ## 伤害仍每 4 tick 结一次 —— 音效 / 碎屑跟动画相位走，别挂到 `_bite()` 上。
+##
+## 这是**普通僵尸**的两个点；撑杆跳的手臂长、动作慢，原版给它的是 0.38 / 0.80，
+## 走数据表 `chew_phases`（见 `Zombie.get_chew_phases()`）。
 const CHEW_EVENT_PHASES: Array[float] = [0.14, 0.68]
 ## 相位一次跨过半圈 = 重播 / 卡顿，这一圈不补音（免得连响好几声）
 const CHEW_PHASE_MAX_STEP := 0.5
 
 ## 当前正在啃的植物（可能已被吃掉，下一次判定会刷掉）
 var target: Plant = null
+## 被策反后正在啃的同类
+var _mind_target: Zombie = null
 
 var _zombie: Zombie = null
 ## 距离下一次判定还差多少秒
@@ -54,14 +59,28 @@ func setup(host: Zombie) -> void:
 	_countdown = 0.0
 
 
+## 冰封时完全不动（`get_chill_speed_factor()` 为 0）；被策反后改啃僵尸
 func _process(delta: float) -> void:
 	if _zombie == null or not _zombie.is_alive():
+		return
+	if _zombie.is_frozen():
+		return
+	## 刚从墓碑里往上爬：这一整段不找目标、不咬（原版 `ZombieNotWalking()` 的 RISING 分支）
+	if _zombie.is_rising():
+		_reset_chew_phase()
+		return
+	if _zombie.is_mind_controlled():
+		_process_mind_control(delta)
 		return
 	## 原版 `CheckIfPreyCaught()` 的 `!mHasHead` 分支：掉头后不再找目标 / 咬植物。
 	## 原版这时 `mIsEating` 不会复位（会卡在啃食动画直到残血流失死亡），本作让它回走路，
 	## 差异记在 `docs/模块/僵尸.md` §6。
 	if not _zombie.has_head():
 		_zombie.stop_eating()
+		_reset_chew_phase()
+		return
+	## 定格（读报看傻 / 舞王指天 / 伴舞升起）：这一拍不找目标也不咬
+	if not _zombie.can_eat():
 		_reset_chew_phase()
 		return
 	## 撑杆跳起跳前不啃植物：那一整段由 `ZombieVaultComponent` 接管
@@ -89,11 +108,19 @@ func _bite() -> void:
 		_zombie.stop_eating()
 		return
 	_zombie.start_eating()
+	## 迷糊菇：第一口咬下去先把这只僵尸策反（原版 `AnimateChewSound()`），植物直接没
+	if target.try_hypnotize(_zombie):
+		target = null
+		return
 	target.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
 	if not target.is_alive():
 		## 这一口咬死了：原版 `EatPlant()` 会 `PlaySample(SOUND_GULP)`，之后再切回走路
 		ZombieChewEffect.gulp()
 		target = null
+		return
+	## 原版 `EatPlant()` 每口都把 `mRecentlyEatenCountdown` 顶回 50：被啃期间植物**全程**定住，
+	## 不能只在咬合音效那两拍续（中间会漏出晃动）。白闪仍归 `ZombieChewEffect`。
+	target.keep_eaten_freeze()
 
 
 ## 啃食动画里的两个咬合点：跨过 0.14 / 0.68 就响一声（原版 `ShouldTriggerTimedEvent`）
@@ -124,7 +151,7 @@ func _advance_chew_events() -> void:
 		advance += 1.0
 	if advance <= 0.0 or advance > CHEW_PHASE_MAX_STEP:
 		return
-	for threshold: float in CHEW_EVENT_PHASES:
+	for threshold: float in _zombie.get_chew_phases():
 		var distance := threshold - previous
 		if distance < 0.0:
 			distance += 1.0
@@ -138,21 +165,84 @@ func _reset_chew_phase() -> void:
 
 
 ## 找同行、与攻击框重叠 ≥ 20 的植物（原版 `FindPlantTarget(ATTACKTYPE_CHEW)`）
+##
+## 叠种（莲叶 / 咖啡豆）时先咬最上面那株（`stack_level` 最大）。
 func _find_prey() -> Plant:
 	var parent := _zombie.get_parent()
 	if parent == null:
 		return null
 	var zombie_rect := _zombie.get_attack_rect()
 	var attack := Rect2(_zombie.position + zombie_rect.position, zombie_rect.size)
+	var best: Plant = null
 	for child: Node in parent.get_children():
 		var plant := child as Plant
 		if plant == null or not plant.is_alive():
 			continue
 		if plant.lane != _zombie.lane:
 			continue
-		if _rect_overlap(attack, plant.get_collision_rect()) >= MIN_OVERLAP:
-			return plant
-	return null
+		if _rect_overlap(attack, plant.get_collision_rect()) < MIN_OVERLAP:
+			continue
+		if best == null or plant.stack_level > best.stack_level:
+			best = plant
+	return best
+
+
+## 被策反后啃僵尸（原版 `Zombie::EatZombie()`）：每 4 tick 一口、每口 4 点
+func _process_mind_control(delta: float) -> void:
+	var interval := EAT_INTERVAL
+	_countdown += delta
+	var bites := 0
+	while _countdown >= interval and bites < MAX_BITES_PER_FRAME:
+		_countdown -= interval
+		bites += 1
+		_bite_zombie()
+	_advance_chew_events()
+
+
+## 咬一口同类：有目标就切啃食动画，没目标回走路
+func _bite_zombie() -> void:
+	var prey := _find_zombie_prey()
+	if prey == null:
+		_zombie.stop_eating()
+		_mind_target = null
+		return
+	_zombie.start_eating()
+	_mind_target = prey
+	prey.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
+	if not prey.is_alive():
+		ZombieChewEffect.gulp()
+		_mind_target = null
+
+
+## 前方（朝右）最近的敌对僵尸
+func _find_zombie_prey() -> Zombie:
+	var parent := _zombie.get_parent()
+	if parent == null:
+		return null
+	var zombie_rect := _zombie.get_attack_rect()
+	var attack := Rect2(_zombie.position + zombie_rect.position, zombie_rect.size)
+	var best: Zombie = null
+	var best_distance := INF
+	for child: Node in parent.get_children():
+		var other := child as Zombie
+		if other == null or other == _zombie or not other.is_alive():
+			continue
+		if not other.is_zombie_side() or other.lane != _zombie.lane:
+			continue
+		if _rect_overlap(attack, other.get_zombie_rect()) < MIN_OVERLAP:
+			continue
+		var distance := absf(other.position.x - _zombie.position.x)
+		if distance < best_distance:
+			best_distance = distance
+			best = other
+	return best
+
+
+## 忘掉当前目标（被策反时清一次）
+func forget_target() -> void:
+	target = null
+	_mind_target = null
+	_reset_chew_phase()
 
 
 ## 原版 `GetRectOverlap()`：两个矩形的重叠量（水平 / 垂直取小，越界按 0 处理）

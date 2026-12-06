@@ -21,19 +21,139 @@ const DEFAULT_SHOOT_FPS := 35.0
 const REANIM_FPS := 12.0
 ## 原版 `Plant::Fire()` 的豌豆口：`GetPeaHeadOffset()`（stem 轨道 37.6/48.7）+ (24, -33)，
 ## 豌豆系三株共用同一套头部骨架 → 板坐标偏移（相对植物原点 = 格子左上）
+##
+## 这是**基准帧**的坐标：实际出膛点每发按茎轨当前姿势换算（`Plant.get_attachment_offset()`），
+## 原版取的是 `GetTrackTransform("anim_stem")` 的 `mTransX/mTransY`，呼吸时会晃 1 px 左右。
 const PEA_MUZZLE := Vector2(61.6, 15.7)
 ## 攻击框：原版 `GetPlantAttackRect(WEAPON_PRIMARY)` 的默认分支 = `Rect(mX + 60, mY, 棋盘余下宽度, 格高)`
 const ATTACK_LEFT := 60.0
+## 原版 `Plant::Fire()` 起手 `mApp->PlayFoley(FoleyType::FOLEY_THROW)`
+##
+## 采样表照 `Sexy.TodLib/TodFoley.cpp` 的四元素写：`{THROW, THROW, THROW, THROW2}`，
+## 即 3/4 `throw.ogg` + 1/4 `throw2.ogg`（不是两段等概率）。
+const THROW_FOLEYS: Array[String] = [
+	"res://pak/sounds/throw.ogg",
+	"res://pak/sounds/throw.ogg",
+	"res://pak/sounds/throw.ogg",
+	"res://pak/sounds/throw2.ogg",
+]
+## 寒冰射手额外播 `FOLEY_SNOW_PEA_SPARKLES`
+const SNOW_PEA_SPARKLES := "res://pak/sounds/snow_pea_sparkles.ogg"
+## `PARTICLE_SNOWPEA_PUFF` 的枪口白雾（`SnowPeaPuff.xml` 第一个发射器）
+##
+## 原版 `ParticleAlpha 0,80 0` 直译是全程 0（不可见），这里按可见语义取 1 → 0，
+## 差异记在 `docs/模块/植物.md`。
+const SNOW_PEA_PUFF := {
+	"texture": "res://pak/particles/SnowPea_puff.png",
+	"cols": 3,
+	"rows": 1,
+	"row": 0,
+	"frames": 3,
+	"count": 1,
+	"duration": 20.0,
+	"system_duration": 20,
+	"scale_track": [[0.2, 0.0, "linear"], [0.4, 0.2], [0.6, 0.8], [0.2, 1.0]],
+	"alpha_track": [[0.7, 0.0, "linear"], [0.0, 0.9]],
+}
+## `SnowPeaPuff.xml` 第二个发射器：8~12 颗小白点（贴图 3 帧、向下 5 px/秒²、随机自转）
+const SNOW_PEA_BITS := {
+	"texture": "res://pak/particles/SnowPea_particles.png",
+	"cols": 3,
+	"rows": 1,
+	"row": 0,
+	"frames": 3,
+	"count_min": 8,
+	"count_max": 12,
+	"duration": 20.0,
+	"system_duration": 20,
+	"radius_min": 0.0,
+	"radius_max": 5.0,
+	"scale_start_min": 0.8,
+	"scale_start_max": 1.2,
+	"scale_min": 0.0,
+	"scale_max": 0.0,
+	"scale_ramp_ticks": 14,
+	"friction_x": 0.1,
+	"friction_y": 0.1,
+	"accel_y": 5.0,
+	"random_launch_spin": true,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+}
+## 枪口白雾相对出膛点的偏移（原版粒子的 `Field Position X [20 40] / Y [-30 20]` 取中值）
+const SNOW_PEA_PUFF_OFFSET := Vector2(30.0, -5.0)
+## 小喷菇孢子的出膛点（原版 `DoSpecial`：`(mX + 40, mY + 40)`）
+const PUFF_MUZZLE := Vector2(40.0, 40.0)
+## 胆小菇害怕范围（原版 `GetOvalRectOverlap(mX + 40, mY + 40, 80, 120, ...)`）
+const SCAREDY_CENTER := Vector2(40.0, 40.0)
+const SCAREDY_OVAL := Vector2(80.0, 120.0)
+## 原版 `FOLEY_PUFF` / `FOLEY_FUME`
+const PUFF_SOUND := "res://pak/sounds/puff.ogg"
+const FUME_SOUND := "res://pak/sounds/fume.ogg"
+## 小喷菇 / 大喷菇的伤害判定范围标记（原版 `GetDamageRangeFlags()` = `GROUND | DOG` = 9）
+const MUSHROOM_DAMAGE_FLAGS := DamageRangeFlags.GROUND | DamageRangeFlags.DOG
+## 大喷菇的气泡（`FumeCloud.xml`）：一团 puff 贴图沿行往前飘，寿命 0.5~0.6 秒
+##
+## 原版是持续发射器（40 tick 里补到 40 颗、X 方向 20~300 的 Position 场），
+## 这里折成**开火那一拍撒一把**、初速 120~300 px/s，视觉上同样是一股气往前推；
+## 差异记在 `docs/模块/植物.md`。
+const FUME_CLOUD := {
+	"texture": "res://pak/particles/PuffShroom_puff1.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count_min": 10,
+	"count_max": 14,
+	"duration": 50.0,
+	"duration_max": 60.0,
+	"system_duration": 60,
+	"scale_min": 0.7,
+	"scale_max": 1.1,
+	"box_x": [-4.0, 12.0],
+	"box_y": [-20.0, 20.0],
+	"speed_min": 120.0,
+	"speed_max": 300.0,
+	"angle_min": 82.0,
+	"angle_max": 98.0,
+	"particle_alpha_fade_from": 0.8,
+	"alpha_fade_from": 0.9,
+}
 
 var _bullet_id: StringName = &"pvz:pea"
 var _burst := 1
 var _burst_interval := 0.25
 var _shoot_fps := DEFAULT_SHOOT_FPS
+## 原版 `GetDamageRangeFlags()`：直线射手只打 `DAMAGES_GROUND`
+var _damage_flags := DamageRangeFlags.GROUND
+## 攻击框起点（相对植物原点）；默认 60
+var _attack_left := ATTACK_LEFT
+## 攻击框宽度；<= 0 = 一直延伸到棋盘右沿
+var _attack_width := 0.0
+## 出膛点（基准帧板坐标偏移）
+var _muzzle := PEA_MUZZLE
+## 出膛点直接按植物原点加偏移（小喷菇不走茎轨）
+var _muzzle_absolute := false
+## 第一次开火到出膛的 tick 数（原版 `mShootingCounter` 的初值：豌豆 32、小喷菇 28、大喷菇 49）
+var _first_shot_ticks := FIRST_SHOT_TICKS
+## 开火音效（空 = `FOLEY_THROW` 两段随机）
+var _foley := ""
+## 雾状喷射（大喷菇）：不出子弹，开火那一拍直接结算一片矩形
+var _fume := false
+var _fume_damage := 20
+## 胆小菇：附近有僵尸就趴下
+var _scaredy := false
+var _scare_state := ScareState.READY
+## 趴下 / 起身的兜底计时（动画缺失时也能走完）
+var _scare_left := 0.0
 ## 距下一次开火判定还有多少秒
 var _reload := 0.0
 ## 本轮的待发子弹（还剩多少秒出膛，按先后顺序）
 var _pending: Array[float] = []
 var _rng := RandomNumberGenerator.new()
+
+## 胆小菇姿势（原版 `STATE_SCAREDYSHROOM_*`）
+enum ScareState { READY, LOWERING, SCARED, RAISING }
 
 
 func setup(host: Plant, def: PlantDef) -> void:
@@ -42,13 +162,25 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_burst = maxi(int(param(&"burst", 1)), 1)
 	_burst_interval = float(param(&"burst_interval", 0.25))
 	_shoot_fps = float(param(&"shoot_fps", DEFAULT_SHOOT_FPS))
+	_damage_flags = int(param(&"damage_flags", DamageRangeFlags.GROUND))
+	_attack_left = float(param(&"attack_left", ATTACK_LEFT))
+	_attack_width = float(param(&"attack_width", 0.0))
+	_first_shot_ticks = maxi(int(param(&"first_shot_ticks", FIRST_SHOT_TICKS)), 0)
+	var raw_muzzle: Variant = param(&"muzzle", null)
+	if raw_muzzle is Vector2:
+		_muzzle = raw_muzzle
+		_muzzle_absolute = true
+	_foley = String(param(&"foley", ""))
+	_fume = bool(param(&"fume", false))
+	_fume_damage = int(param(&"damage", 20))
+	_scaredy = bool(param(&"scaredy", false))
 	_rng.randomize()
 
 
 func _ready() -> void:
-	## 原版 `mLaunchCounter = Rand(0, mLaunchRate)`：出场后随机一段才开始第一次
+	## 原版 `mLaunchCounter = Rand(0, mLaunchRate)`：`Rand(n)` 取 `[0, n)`，出场后随机一段才开始第一次
 	var rate := definition.launch_rate if definition != null else 150
-	_reload = ticks_to_seconds(float(_rng.randi_range(0, maxi(rate, 1))))
+	_reload = ticks_to_seconds(float(_rng.randi_range(0, maxi(rate - 1, 0))))
 	if plant != null and plant.animator != null:
 		plant.animator.animation_finished.connect(_on_animation_finished)
 
@@ -56,6 +188,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	_advance_scaredy(delta)
 	_advance_pending(delta)
 	## 原版两个计数器各走各的：`mLaunchCounter` 不因「还在出膛」而停
 	_reload -= delta
@@ -63,16 +196,65 @@ func _process(delta: float) -> void:
 		_fire_beat()
 
 
+#region 胆小菇
+## 附近有僵尸就趴下（原版 `UpdateScaredyShroom()`）
+##
+## 非 READY 期间每帧把 `mLaunchCounter` 顶回满值 —— 趴着的时候不发孢子，
+## 站起来也从头等一轮，不会「刚抬头就喷」。
+func _advance_scaredy(delta: float) -> void:
+	if not _scaredy:
+		return
+	var near := _has_zombie_nearby()
+	match _scare_state:
+		ScareState.READY:
+			if near:
+				_scare_state = ScareState.LOWERING
+				_scare_left = 0.6
+				play_action(&"scared", false, 10.0 / REANIM_FPS)
+		ScareState.LOWERING:
+			_scare_left -= delta
+			if _scare_left <= 0.0:
+				_scare_state = ScareState.SCARED
+				play_action(&"scaredidle", true, 1.0)
+		ScareState.SCARED:
+			if not near:
+				_scare_state = ScareState.RAISING
+				_scare_left = 0.6
+				play_action(&"grow", false, _rng.randf_range(7.0, 12.0) / REANIM_FPS)
+		ScareState.RAISING:
+			_scare_left -= delta
+			if _scare_left <= 0.0:
+				_scare_state = ScareState.READY
+				plant.play_idle()
+	if _scare_state != ScareState.READY:
+		var rate := definition.launch_rate if definition != null else 150
+		_reload = maxf(_reload, ticks_to_seconds(float(rate)))
+
+
+## 80x120 的椭圆范围（用内接矩形近似）里有没有僵尸；上下各容一行
+func _has_zombie_nearby() -> bool:
+	var oval := Rect2(plant.position + SCAREDY_CENTER - SCAREDY_OVAL * 0.5, SCAREDY_OVAL)
+	for zombie in get_zombies():
+		if absi(zombie.lane - plant.lane) > 1:
+			continue
+		if rect_overlap(oval, zombie.get_zombie_rect()) > 0.0:
+			return true
+	return false
+#endregion
+
+
 #region 内部
 ## 一个开火节拍：先重置倒计时，再找同行前方僵尸（没目标就白等一轮）
 func _fire_beat() -> void:
 	var rate := definition.launch_rate if definition != null else 150
 	_reload = ticks_to_seconds(float(rate - _rng.randi_range(0, 15)))
-	if find_zombie_in_rect(get_attack_rect()) == null:
+	if _scaredy and _scare_state != ScareState.READY:
+		return
+	if find_zombie_in_rect(get_attack_rect(), _damage_flags) == null:
 		return
 	plant.play_shoot(_shoot_fps / REANIM_FPS)
 	for index in _burst:
-		var delay := ticks_to_seconds(float(FIRST_SHOT_TICKS))
+		var delay := ticks_to_seconds(float(_first_shot_ticks))
 		if _burst > 1:
 			delay = ticks_to_seconds(float(BURST_FIRST_SHOT_TICKS)) + index * _burst_interval
 		_pending.append(delay)
@@ -91,31 +273,108 @@ func _advance_pending(delta: float) -> void:
 
 
 ## 出一颗子弹：挂到植物同一层（战场层），同一行里后加的节点画在上面
+##
+## 出膛这一刻照原版 `Plant::Fire()`：算当前豌豆口 → `FOLEY_THROW` → 寒冰再加
+## `FOLEY_SNOW_PEA_SPARKLES` + 枪口白雾 → 生成子弹。双发的第二颗同样走这里。
 func _spawn_bullet() -> void:
 	if not is_active():
 		return
 	var parent := plant.get_parent()
 	if parent == null:
 		return
+	var muzzle := plant.position + (_muzzle if _muzzle_absolute
+			else plant.get_attachment_offset(_muzzle))
+	if _fume:
+		_fire_fume(muzzle)
+		return
+	_play_throw_sound()
+	if _bullet_id == &"pvz:snowpea":
+		_play_snow_pea_flash(parent, muzzle)
 	var bullet := BulletRegistry.spawn(ModLoader.registries, _bullet_id,
-		plant.position + PEA_MUZZLE, Entity.Faction.PLANT, plant)
+		muzzle, Entity.Faction.PLANT, plant)
 	if bullet == null:
 		Log.warn("植物射击：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
 		return
 	bullet.set_cell(plant.lane)
 	parent.add_child(bullet)
+	## 原版双发在第 26 tick 出第一颗、第 25 tick **重起**一次头层 `anim_shooting`
+	## （`mShootingCounter` 走到 25 时又设一遍），所以有第二个前冲；单发不重播。
+	if _burst > 1 and not _pending.is_empty():
+		plant.play_shoot(_shoot_fps / REANIM_FPS)
 
 
-## 射击动作播完回待机（`shooting` 是一次性动画，播完停在末帧）
+## 大喷菇：开火那一拍把攻击框里所有僵尸各打 20（原版 `DoRowAreaDamage(20, 2U)`）
+##
+## 2U = `HITS_SHIELD_AND_BODY`：铁网门和本体各吃满额，所以气泡能穿门。
+func _fire_fume(_muzzle: Vector2) -> void:
+	var parent := plant.get_parent()
+	if parent != null:
+		TodParticle.spawn(parent, _muzzle, FUME_CLOUD)
+	var rect := get_attack_rect()
+	for zombie in get_zombies():
+		if zombie.lane != plant.lane:
+			continue
+		if not zombie.effected_by_damage(_damage_flags):
+			continue
+		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
+			continue
+		zombie.take_damage(DamageKeys.create(_fume_damage, plant,
+				Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_NORMAL))
+	SoundManager.play_foley(AssetRegistry.get_audio(FUME_SOUND))
+
+
+## 开火音效（原版 `FOLEY_THROW` 四元素采样随机；小喷菇 / 大喷菇各用专属音效）
+func _play_throw_sound() -> void:
+	var path := _foley
+	if path.is_empty():
+		path = THROW_FOLEYS[_rng.randi_range(0, THROW_FOLEYS.size() - 1)]
+	## 两段采样在同一个 FoleyType 下共享 0.1 秒限流（`play_foley()` 的 gate_key）
+	SoundManager.play_foley(AssetRegistry.get_audio(path), 0.0, &"foley_throw")
+
+
+## 寒冰射手出膛的冷气：`FOLEY_SNOW_PEA_SPARKLES` + 枪口白雾 + 小白点
+func _play_snow_pea_flash(parent: Node, muzzle: Vector2) -> void:
+	SoundManager.play_foley(AssetRegistry.get_audio(SNOW_PEA_SPARKLES))
+	if parent == null:
+		return
+	var at := muzzle + SNOW_PEA_PUFF_OFFSET
+	TodParticle.spawn(parent, at, SNOW_PEA_PUFF)
+	TodParticle.spawn(parent, at, SNOW_PEA_BITS)
+
+
+## 射击动作播完回待机（`shooting` 是一次性动画，播完停在末帧）；胆小菇的趴下 / 起身也在这里换段
 func _on_animation_finished(anim_name: StringName) -> void:
-	if not is_active() or definition == null:
+	if definition == null:
+		return
+	if _scaredy:
+		if anim_name == definition.get_animation_name(&"scared"):
+			_scare_state = ScareState.SCARED
+			play_action(&"scaredidle", true, 1.0)
+			return
+		if anim_name == definition.get_animation_name(&"grow") \
+				and _scare_state == ScareState.RAISING:
+			_scare_state = ScareState.READY
+			plant.play_idle()
+			return
+	if not is_active():
 		return
 	if anim_name == definition.get_animation_name(PlantDef.ROLE_SHOOT) and _pending.is_empty():
 		plant.play_idle()
 
 
-## 攻击框：从植物右侧 60px 一直延伸到棋盘右沿，高度一格
+## 攻击框：从植物右侧 [param _attack_left] 处起，宽 [param _attack_width]（<=0 到棋盘右沿）
 func get_attack_rect() -> Rect2:
-	return Rect2(plant.position + Vector2(ATTACK_LEFT, 0.0),
-		Vector2(BOARD_WIDTH - ATTACK_LEFT, CELL_HEIGHT))
+	var width := _attack_width if _attack_width > 0.0 else BOARD_WIDTH - _attack_left
+	return Rect2(plant.position + Vector2(_attack_left, 0.0),
+		Vector2(width, CELL_HEIGHT))
+
+
+## 播一个动作（没有该动作时静默返回 false）
+func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+	if definition == null or plant == null:
+		return false
+	var anim_name := definition.get_animation_name(role)
+	if anim_name == &"":
+		return false
+	return plant.play_animation(anim_name, loop, speed)
 #endregion

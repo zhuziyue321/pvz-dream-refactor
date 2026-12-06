@@ -106,6 +106,14 @@ var wave: int = 0
 var first_wave_delay: float = FIRST_WAVE_DELAY_SECONDS
 ## 旗帜波之后用 45 秒当下一波间隔（原版只给坚果保龄球 / Last Stand 用）
 var use_flag_wave_gap: bool = false
+## 是否使用旗帜波（打僵尸整关没有旗帜波，关掉后 `is_flag_wave()` 恒为 false）
+var use_flag_waves: bool = true
+## 是否允许「本波打残 → 提前发下一波」（打僵尸是固定 20 秒窗口，不提前）
+var use_health_skip: bool = true
+## 普通波间隔（秒；特殊关覆盖，比如打僵尸固定 20 秒）
+var wave_interval_seconds: float = WAVE_INTERVAL_SECONDS
+## 普通波间隔的随机浮动（秒；0 = 每波定时）
+var wave_interval_range_seconds: float = WAVE_INTERVAL_RANGE_SECONDS
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
 var elapsed: float = 0.0
 ## 最后一波是否已经发完
@@ -226,6 +234,8 @@ func get_waves_per_flag() -> int:
 func is_flag_wave(wave_index: int) -> bool:
 	if wave_index <= 0:
 		return false
+	if not use_flag_waves:
+		return false
 	if round <= 1 and level == 1:
 		return false
 	var waves_per_flag := get_waves_per_flag()
@@ -298,6 +308,8 @@ func _step(delta: float) -> void:
 ##    (本波血量 <= 门槛 && 下一波不是旗帜波 || 本波血量 <= 0)`
 ## 其中「`mZombieHealthToNextWave == 0` 且是最后一波」那条在原版里恒为假（笔误），不抄。
 func _apply_wave_skip() -> void:
+	if not use_health_skip:
+		return
 	if not _wave_health_provider.is_valid() or wave <= 0:
 		return
 	if _countdown <= SKIP_WAVE_FLOOR_SECONDS:
@@ -342,8 +354,8 @@ func _spawn_next_wave() -> void:
 	if is_flag and use_flag_wave_gap:
 		_countdown = FLAG_GAP_SECONDS
 	else:
-		_countdown = WAVE_INTERVAL_SECONDS \
-			+ _rng.randf_range(0.0, WAVE_INTERVAL_RANGE_SECONDS)
+		_countdown = wave_interval_seconds \
+			+ _rng.randf_range(0.0, wave_interval_range_seconds)
 	_countdown_start = _countdown
 
 

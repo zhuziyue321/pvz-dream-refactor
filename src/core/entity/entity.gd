@@ -10,7 +10,8 @@ extends Node2D
 ##   · 血量：状态本体在 `HealthComponent` 子节点，本类只转发（红线 6）；
 ##   · 伤害：唯一入口 `take_damage()`，管线 = 事件总线（模组）→ `_modify_damage()`（宿主继承）
 ##     → 扣血 → 事件总线 `entity.damaged` → `_on_damaged()`；整次伤害装在一个字典里（键见 `DamageKeys`）；
-##   · 生命周期：`died` / `removed` 两个信号，`die()` → 一次性的 `_on_died()` 收场。
+##   · 生命周期：`died` / `removed` 两个信号，`die(death_method)` → 一次性的 `_on_died()`
+##     → 查 `death_method` 注册表 → 调本类的 `_play_*_death()` 收场（默认 `pvz:default`）。
 ##
 ## 不做什么：行走 / 啃食 / 开火 / 产阳光 / 爆炸 / 睡眠判定一律不在这里 ——
 ## 那是各角色子类与组件的事，基类不认识任何具体玩法。
@@ -68,6 +69,12 @@ var _shadow_night := false
 ##
 ## 只用于事件区分，不参与玩法判定：宿主在 `die()` 之前用 `set_death_cause()` 标记。
 var death_cause: StringName = &""
+
+## 死亡方法（`death_method` 注册表的 id，默认 `pvz:default`）：决定收场演哪一套
+##
+## 结算 / 信号与它无关，只有「怎么消失」看它：`die(DeathMethods.ASH)` 可直接覆盖；
+## 需要先标记再统一 `die()` 的地方用 `set_death_method()`（同 `set_death_cause()` 的用法）。
+var death_method: StringName = DeathMethods.DEFAULT
 
 ## 死亡流程是否已经开始（`die()` 只放行一次）
 var _death_started := false
@@ -350,21 +357,76 @@ func set_death_cause(cause: StringName) -> void:
 	death_cause = cause
 
 
-## 处决 / 主动死亡：把血量一并归零（不留「实体死了但血量还有」），再发实体死亡信号
-func die() -> void:
+## 标记死亡方法（要在 `die()` 之前调；不传参的 `die()` 会用它）
+func set_death_method(method: StringName) -> void:
+	if method != &"":
+		death_method = method
+
+
+## 处决 / 主动死亡：把血量一并归零（不留「实体死了但血量还有」），再按死亡方法收场
+##
+## [param method] 省略时用 `death_method`（默认 `pvz:default`）；传了就覆盖它。
+## 结算 / 信号与死亡方法无关，只有 `_on_died()` 之后的收场演出看它。
+func die(method: StringName = &"") -> void:
 	if _death_started:
 		return
+	if method != &"":
+		death_method = method
 	_death_started = true
 	if health != null and health.is_alive():
 		health.kill()
 	died.emit()
-	CoreEvents.emit(CoreEvents.ENTITY_DIED, {"entity": self, "cause": death_cause})
+	CoreEvents.emit(CoreEvents.ENTITY_DIED, {
+		"entity": self,
+		"cause": death_cause,
+		"death_method": death_method,
+	})
 	_on_died()
 
 
-## 死亡收场（子类覆盖）：默认直接移除；僵尸要先把倒地动画播完
+## 死亡收场：查 `death_method` 注册表并派发到本类的 `_play_*_death()`（子类不要覆盖这里）
+##
+## 找不到登记 / 钩子没实现时退回默认收场并记一条 warn —— 死亡流程不能因此中断。
 func _on_died() -> void:
+	var method := DeathMethods.find(ModLoader.registries, death_method)
+	if method == null:
+		Log.warn("%s：死亡方法 %s 没有登记，按默认收场" % [_log_tag(), String(death_method)])
+	elif method.apply(self):
+		return
+	else:
+		Log.warn("%s：死亡方法 %s 的钩子 %s 没有实现，按默认收场"
+			% [_log_tag(), String(death_method), String(method.hook)])
+	_play_default_death()
+
+
+## 默认收场：植物 / 子弹立刻消失；僵尸覆盖成倒地动画
+func _play_default_death() -> void:
 	_dispose()
+
+
+## 灰烬：默认等同默认收场；僵尸覆盖成炭黑尸体
+func _play_ash_death() -> void:
+	_play_default_death()
+
+
+## 吞噬：被一口吞掉，整只立刻不见（不留尸体、不播倒地）
+func _play_devour_death() -> void:
+	_dispose()
+
+
+## 爆胎：载具轮胎爆掉（演出未接，先退回默认收场）
+func _play_burst_death() -> void:
+	_play_default_death()
+
+
+## 砸击：被重物砸扁（演出未接，先退回默认收场）
+func _play_smash_death() -> void:
+	_play_default_death()
+
+
+## 碾压：被小推车碾过；僵尸覆盖成翻滚
+func _play_crush_death() -> void:
+	_play_default_death()
 
 
 ## 从场上移除：发 `removed` 后 `queue_free()`（幂等，重复调用只生效一次）

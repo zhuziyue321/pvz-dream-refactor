@@ -257,6 +257,13 @@ const EXPLODONATOR_KILLS := 10
 ## 成就「土豆泥」（下标 4）：地雷炸到 ≥1 只（原版 `AchievementId::Spudow`）
 const SPUDOW_ACHIEVEMENT := 4
 
+## 原版 `GetDamageRangeFlags()`：樱桃 `127`（除「只打被魅惑」以外全部）、地雷 `77`（含钻地 / 水下 / 狗）
+const CHERRY_DAMAGE_FLAGS := DamageRangeFlags.ALL
+const MINE_DAMAGE_FLAGS := DamageRangeFlags.GROUND | DamageRangeFlags.SUBMERGED \
+		| DamageRangeFlags.DOG | DamageRangeFlags.UNDERGROUND
+## 原版 `Plant::Animate()` 对樱桃 / 辣椒每 tick 随机 ±1 px 的抖动（`mShakeOffsetX/Y`）
+const SHAKE_PIXELS := 1
+
 ## 待发红灯的部件名（R2GA 场景里 `anim_glow` 轨道那个 `Sprite2D`）
 const GLOW_TRACK := &"Anim_glow"
 
@@ -304,6 +311,11 @@ func setup(host: Plant, def: PlantDef) -> void:
 		_center_offset = Vector2(20.0, 40.0)
 
 
+## 待发地雷的眨眼有独立节拍（首次 `400 + Rand(4000)`、之后 `400 + Rand(400)`），宿主不要插手
+func handles_own_blink() -> bool:
+	return true
+
+
 func _ready() -> void:
 	if _mode == Mode.TIMED:
 		## 原版种下就切到 `anim_explode`（引信点燃那一帧起），同时播「吸气」音
@@ -321,6 +333,7 @@ func _process(delta: float) -> void:
 	if not is_active():
 		return
 	if _mode == Mode.TIMED:
+		_shake_body()
 		_countdown -= delta
 		if _countdown <= 0.0:
 			_explode()
@@ -348,6 +361,19 @@ func _start_fuse() -> void:
 	if not is_active():
 		return
 	play_action(&"explode", false, _fuse_animation_speed())
+
+
+## 引信抖动：原版 `Plant::Animate()` 每 tick 把 `mShakeOffsetX/Y` 随机成 -1/0，
+## `Draw()` 再叠到本体上 —— 樱桃炸弹在烧的 1 秒里整株一直在抖。
+##
+## 只挪动画层（影子留在原地，原版抖的也只有 reanim 本体）；`Animator` 是植物的子节点，偏移不会影响落格。
+func _shake_body() -> void:
+	if plant == null or plant.animator == null:
+		return
+	plant.animator.position = Vector2(
+		float(randi_range(-SHAKE_PIXELS, 0)),
+		float(randi_range(-SHAKE_PIXELS, 0)),
+	)
 
 
 ## 引信动画的播放倍率：把 `explode` 拉满整条引信（1 秒）
@@ -442,6 +468,8 @@ func find_mine_target() -> Zombie:
 	for zombie in get_zombies():
 		if not zombie.has_head():
 			continue
+		if not zombie.effected_by_damage(MINE_DAMAGE_FLAGS):
+			continue
 		if not zombie.is_boss() and zombie.lane != plant.lane:
 			continue
 		if _is_pole_vaulter_in_air(zombie):
@@ -492,9 +520,6 @@ func distance_to_closest_zombie() -> float:
 ## 组件排在 Animator 之后，`AnimationPlayer` 写完的 `visible` 会被这里覆盖。
 func _update_glow(delta: float) -> void:
 	if _glow_sprite == null:
-		return
-	if _blinking:
-		_glow_sprite.visible = false
 		return
 	var glow_rate := maxf(_armed_rate - GLOW_RATE_OFFSET, 1.0)
 	var period := _glow_frame_count() / glow_rate
@@ -560,22 +585,28 @@ func _explode() -> void:
 	if _exploded:
 		return
 	_exploded = true
+	## 抖动收掉，免得炸完的粒子原点跟着偏
+	if plant != null and plant.animator != null:
+		plant.animator.position = Vector2.ZERO
 	var center := plant.position + _center_offset
-	var killed := 0
 	var hits := 0
-	for zombie in get_zombies_in_radius(center, _radius, _row_range):
+	var damage_flags := CHERRY_DAMAGE_FLAGS if _mode == Mode.TIMED else MINE_DAMAGE_FLAGS
+	for zombie in get_zombies_in_radius(center, _radius, _row_range, damage_flags):
 		hits += 1
 		if _mode == Mode.TIMED:
 			## 原版 `KillAllZombiesInRadius(..., theBurn = true)`：烧死而不是平伤
-			if zombie.apply_burn(plant):
-				killed += 1
+			zombie.apply_burn(plant)
 		else:
-			## 原版 `TakeDamage(1800, 18U)`：护盾与本体各吃满额（`DOESNT_LEAVE_BODY` 还没接）
+			## 原版 `GetKilledlZombiesInRadius()`：本体血 ≤ 1800 的先 `DropAllParticles(true)`（打飞头 / 手臂），
+			## 再 `TakeDamage(1800, 18U)`（护盾与本体各吃满额）
+			if zombie.get_health() - _damage <= 0:
+				zombie.drop_all_particles(true)
 			zombie.take_damage(DamageKeys.create(_damage, plant,
 					Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_EXPLOSION))
 	if _mode == Mode.TIMED:
 		_play_explosion(center)
-		_report_explodonator(killed)
+		## 原版数的是**命中数**（`aKilledZombies++` 在扣血前），不是击杀数
+		_report_explodonator(hits)
 	else:
 		_play_mine_explosion(center)
 		_report_spudow(hits)
@@ -672,6 +703,8 @@ func play_action(role: StringName, loop: bool, speed: float = 1.0,
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
 		return false
+	## 起手动作前收掉眨眼（原版 `EndBlink()`），否则眨眼会被待机兜底拉回去
+	plant.end_blink()
 	if blend_seconds <= 0.0:
 		return plant.play_animation(anim_name, loop, speed)
 	if plant.anim_state != null:

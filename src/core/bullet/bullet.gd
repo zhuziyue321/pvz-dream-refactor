@@ -16,7 +16,7 @@ extends Entity
 ##
 ## 效果：`chills` 这类**数据标记**不在这里结算 —— 它们随伤害字典（`DamageKeys`）交给受伤实体
 ## （僵尸的 `_on_damaged()` 认 `chill`），模组因此能在 `entity.damage` 里增删效果。
-## 溅射 / 眩晕等还没接的效果、命中演出（`_after_hit()`）与收场（`_on_died()`）留给子类覆盖。
+## 溅射 / 眩晕等还没接的效果、命中演出（`_after_hit()`）与收场（`_play_default_death()`）留给子类覆盖。
 ## **本类不认识任何具体子弹**。
 ##
 ## 建法：
@@ -257,7 +257,7 @@ func get_collision_rect() -> Rect2:
 			return Rect2(position, Vector2(40.0, 40.0))
 
 
-## 这个目标现在能不能打：活着 + 敌对 + 本次飞行还没打过
+## 这个目标现在能不能打：活着 + 敌对 + 本次飞行还没打过 + 伤害范围位放行
 func can_hit(target: Entity) -> bool:
 	if target == null or not is_alive():
 		return false
@@ -265,7 +265,13 @@ func can_hit(target: Entity) -> bool:
 		return false
 	if not is_hostile_to(target):
 		return false
-	return not _hit_targets.has(target.get_instance_id())
+	if _hit_targets.has(target.get_instance_id()):
+		return false
+	var zombie := target as Zombie
+	if zombie != null and definition != null \
+			and not zombie.effected_by_damage(definition.damage_flags):
+		return false
+	return true
 
 
 ## 命中：自检 → 扣血（子弹本身是这次伤害的直接来源）→ `hit_target` → 子类扩展 → 按穿透决定继续飞还是收场
@@ -333,7 +339,9 @@ func _after_hit(target: Entity) -> void:
 
 #region 收场
 ## 命中 / 过期：先隐藏并停动画，再移除（子类要播命中特效就覆盖这里，播完再 `_dispose()`）
-func _on_died() -> void:
+##
+## 子弹没有别的死法，其它死亡方法也都汇到默认收场。
+func _play_default_death() -> void:
 	visible = false
 	stop_animation()
 	_dispose()

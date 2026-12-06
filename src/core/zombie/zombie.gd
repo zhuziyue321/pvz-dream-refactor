@@ -18,15 +18,23 @@ extends Entity
 
 ## 走进房子（原版 `Board::ZombiesWon()` 的触发点）：由行走组件到 `BOARD_EDGE` 时发一次
 signal reached_house()
+## 护盾被打掉（原版 `TakeDamage()` 的盾归零分支）：读报僵尸据此进入「看傻 → 暴走」
+##
+## [param kind] 盾的种类（`door` / `newspaper`）；[param damage_index] 破盾前的破损档（0/1/2），
+## 掉落粒子按这一档取贴图。只有战斗伤害会发；推车 / 烧死整只收场时直接清血，不走这里。
+signal shield_depleted(kind: StringName, damage_index: int)
 
 ## 原版 `Zombie::PlayDeathAnim()` 的倒地帧率：普通僵尸 `RandRangeFloat(24.0, 30.0)`
 ## （数据表 `death_rate` 覆盖定速类型，见 `ZombieDef.death_rate`）
 const DEATH_ANIM_RATE_MIN := 24.0
 const DEATH_ANIM_RATE_MAX := 30.0
-## 原版 `PlayDeathAnim()` 的 `theBlendTime = 20`：换倒地动作前混 20 个动画帧
+## 原版换动作的 `theBlendTime = 20`：`Reanimation::Update()` 每个逻辑 tick（100 tick/s）
+## 把 `mBlendCounter` 减 1，所以 20 = **0.2 秒**（不是 20 个动画帧）
 ##
-## 不混的话，走路循环到一半直接切倒地第 0 帧，手 / 脚 / 头会在一帧内平移十几像素。
-const DEATH_BLEND_FRAMES := 20.0
+## `PlayDeathAnim()` / `StartEating()` / `StopEating()` → `StartWalkAnim(20)` / 撑杆跳起跳
+## 各级换动作都用这个值。不混的话，循环动画走到一半直接切到另一段第 0 帧，
+## 手 / 脚 / 头会在一帧内平移十几像素（啃食、倒地起手最明显）。
+const TRANSITION_BLEND_SECONDS := 0.2
 ## 原版 `Zombie::UpdateDeath()`：倒地动画播完 `mZombieFade = 100`（tick）后 `DieNoLoot()`；按秒存
 const DEATH_FADE_SECONDS := 1.0
 ## 原版 `DrawReanim()` 的 `alpha = 255 * mZombieFade / 10`：只有最后 10 tick（0.1 秒）在淡出
@@ -65,6 +73,13 @@ const WALK_TICKS_PER_FRAME_FAST := 15.0
 
 ## 原版 `Zombie::ApplyChill(true)`：`mChilledCounter = 1000` tick = 10 秒
 const CHILL_SECONDS := 10.0
+## 原版 `DrawReanim()` 的冰冻染色：整张图先按 `Color(75, 75, 255)` 用普通混合画一遍，
+## 再以同一颜色 additive 画一遍；对不透明像素等价于「源色 × 2 × (75,75,255)/255」，
+## 所以这里给整只一个超亮 modulate（R/G 0.588、B 2.0）一次画出来（与 Dream 同口径）。
+## 差别只在半透明边缘：原版两遍叠加，这里一遍乘法，冰晶 / 掉落防具的边缘会略淡。
+const ICE_TINT := Color(0.5882353, 0.5882353, 2.0)
+## 原版 `ApplyChill()` 首次命中播 `FoleyType::FOLEY_FROZEN`
+const FROZEN_FOLEY := "res://pak/sounds/frozen.ogg"
 ## 原版 `Zombie::GetZombieRect()` 的默认框（相对僵尸原点；其余僵尸类型共用这一份）
 const ZOMBIE_RECT := Rect2(36.0, 0.0, 42.0, 115.0)
 ## 伤害数字的层级偏移：压在本行僵尸之上、下一行实体之下（行步长 50）
@@ -86,6 +101,27 @@ const LOST_ARM_POLE_VAULTER := {
 	"upper_broken": "res://pak/reanim/Zombie_polevaulter_outerarm_upper2.png",
 	"particle": &"Zombie_polevaulter_outerarm_lower",
 }
+## 橄榄球（`Zombie_football_leftarm_*`；原版 `SetupReanimForLostArm()` 的 FOOTBALL 分支）
+const LOST_ARM_FOOTBALL := {
+	"hidden": [&"Zombie_football_leftarm_lower", &"Zombie_football_leftarm_hand"],
+	"upper": &"Zombie_football_leftarm_upper",
+	"upper_broken": "res://pak/reanim/zombie_football_leftarm_upper2.png",
+	"particle": &"Zombie_football_leftarm_hand",
+}
+## 舞王 / 伴舞（原版 `SetupReanimForLostArm()` 的 DANCER / BACKUP_DANCER 分支：
+## 只藏下臂和一只外面的手，大臂不换断口贴图）
+const LOST_ARM_DANCER := {
+	"hidden": [&"Zombie_disco_outerarm_lower", &"Zombie_disco_outerhand_point"],
+	"upper": &"",
+	"upper_broken": "",
+	"particle": &"Zombie_disco_outerarm_lower",
+}
+const LOST_ARM_BACKUP_DANCER := {
+	"hidden": [&"Zombie_disco_outerarm_lower", &"Zombie_disco_outerhand"],
+	"upper": &"",
+	"upper_broken": "",
+	"particle": &"Zombie_disco_outerarm_lower",
+}
 ## 掉头：原版 `SetupReanimForLostHead()` 的 `anim_head` / `anim_hair` / `anim_tongue`
 const LOST_HEAD_PREFIXES: Array[StringName] = [
 	&"Anim_head",
@@ -97,7 +133,14 @@ const GEAR_TRACKS := {
 	&"cone": &"Anim_cone",
 	&"bucket": &"Anim_bucket",
 	&"door": &"Anim_screendoor",
+	&"football": &"Zombie_football_helmet",
+	&"newspaper": &"Zombie_paper_paper",
 }
+## 读报僵尸的报纸破了：藏报纸 / 报纸手，放回被报纸挡住的左小臂（原版 `DetachShield()`）
+const NEWSPAPER_HIDDEN: Array[StringName] = [
+	&"Zombie_paper_paper", &"Zombie_paper_hands", &"Zombie_paper_hands2",
+]
+const NEWSPAPER_NORMAL_ARMS: Array[StringName] = [&"Zombie_paper_leftarm_lower"]
 ## 铁网门掉了要藏的门 / 门手臂（原版 `DetachShield()` → `ShowDoorArms(false)`）
 const DOOR_HIDDEN: Array[StringName] = [
 	&"Anim_screendoor", &"Zombie_innerarm_screendoor",
@@ -115,8 +158,14 @@ const FLAG_HAND_TRACK := &"Zombie_flaghand"
 const VAULT_POLE_TRACKS: Array[StringName] = [
 	&"Zombie_polevaulter_pole", &"Zombie_polevaulter_pole2",
 ]
+## 读报僵尸暴走后的疯脸（原版 `SetImageOverride("anim_head1", IMAGE_REANIM_ZOMBIE_PAPER_MADHEAD)`）
+const MAD_HEAD_TEXTURE := "res://pak/reanim/Zombie_paper_madhead.png"
 ## 撑杆跳起跳动画倍率（原版 `ApplyAnimRate(24.0)` → 24 / 12 fps）
 const JUMP_ANIM_SPEED := 2.0
+## 从墓碑里爬出来的时长（原版 `mPhaseCounter = 150`，1.5 秒）
+const RISE_SECONDS := 1.5
+## 爬出时的起始下沉量（原版 `mAltitude` 从 -200 线性抬到 0）
+const RISE_DEPTH := 200.0
 
 ## 烧死的阈值（原版 `Zombie::ApplyBurn()`）：**总血量**（本体 + 头盔 + 护盾 + 飞行）
 ## ≥ 1800 的僵尸只吃 1800 点伤害，其余无视剩余血量直接烧死
@@ -146,6 +195,13 @@ const CHARRED_ANIMATION := &"ALL_ANIMS"
 const CHARRED_HOLD_SECONDS := 1.2
 const CHARRED_FADE_SECONDS := 0.5
 
+## 原版 `ZOMBIE_MINDCONTROLLED_COLOR`（128,64,192）：被迷糊菇策反后的紫色
+const MIND_CONTROL_TINT := Color(1.0, 0.62, 1.0)
+## 被策反后的走速（原版 `StartMindControlled()` 的 `mVelX = 0.17`）
+const MIND_CONTROL_SPEED := 0.17
+## 策反僵尸走出棋盘右沿的余量（原版 `CheckForBoardEdge()`：`mPosX > BOARD_WIDTH + 40`）
+const MIND_CONTROL_EXIT_X := 840.0
+
 ## 僵尸的当前行为状态（动画与互斥口径；位移 / 啃食由组件推进）
 enum State {
 	WALK,
@@ -153,6 +209,10 @@ enum State {
 	VAULT,
 	MOWERED,
 	DIE,
+	## 定格（读报看傻 / 舞王指天召唤 / 伴舞从地里升起）：不走、不啃，等组件放行
+	STUN,
+	## 从墓碑里往上爬（原版 `PHASE_RISING_FROM_GRAVE`）：不走、不啃，画面整体按高度抬起
+	RISE,
 }
 
 ## 动画状态名（`Entity.anim_state` 的键）：与行为 `State` 同名，但维度不同 ——
@@ -161,6 +221,12 @@ const ANIM_WALK := &"walk"
 const ANIM_EAT := &"eat"
 const ANIM_VAULT := &"vault"
 const ANIM_DIE := &"die"
+## 读报：看傻（once-and-hold）与暴走后的两套动作
+const ANIM_GASP := &"gasp"
+## 舞王 / 伴舞：太空步入场、指天定格、举手循环
+const ANIM_MOONWALK := &"moonwalk"
+const ANIM_POINT := &"point"
+const ANIM_ARMRAISE := &"armraise"
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
@@ -181,6 +247,16 @@ var vault: ZombieVaultComponent = null
 var hit_flash: ZombieHitFlashComponent = null
 ## 临界值组件（本体血量 < 1/3 掉头后的残血流失；阈值 / 进入状态只存组件里）
 var critical: ZombieCriticalValueComponent = null
+## 读报僵尸的报纸行为（只有 `pvz:newspaper` 会建）
+var newspaper: ZombieNewspaperComponent = null
+## 舞王 / 伴舞的循环（按类型建各自的组件）
+var dancer: ZombieDancerComponent = null
+var backup_dancer: ZombieBackupDancerComponent = null
+
+## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
+var summon_service: Callable = Callable()
+## 被迷糊菇策反（原版 `mMindControlled`）：阵营改成植物、朝右走、啃僵尸
+var mind_controlled := false
 
 ## 头盔 / 护盾的血量与上限（原版 `mHelmHealth` / `mShieldHealth`；0 = 已经掉了或本来没有）
 var helmet_health := 0
@@ -190,6 +266,12 @@ var shield_max_health := 0
 
 ## 冰冻剩余秒数（原版 `mChilledCounter`；> 0 时走路 / 啃食 / 动画都砍半）
 var _chill_left := 0.0
+## 从墓碑升起的剩余秒数（原版 `PHASE_RISING_FROM_GRAVE` 的 `mPhaseCounter`）
+var _rise_left := 0.0
+## 从墓碑升起的总时长（算高度曲线用）
+var _rise_total := 0.0
+## 冰封剩余秒数（原版 `mIceTrapCounter`）：大于 0 时完全不动
+var _freeze_left := 0.0
 
 ## 是否已经进屋（信号只发一次）
 var _house_reached := false
@@ -198,6 +280,10 @@ var _has_arm := true
 var _has_head := true
 ## 撑杆跳是否已跳过一次（原版 `PHASE_POLEVAULTER_POST_VAULT`）
 var _vaulted := false
+## 舞蹈 / 召唤定格时禁止行走组件推进（行为状态仍是 WALK，但这一拍不动）
+var _motion_hold := false
+## 读报僵尸：报纸已破、进入暴走（原版 `PHASE_NEWSPAPER_MAD`）
+var _newspaper_mad := false
 ## 是否已被推车碾到（状态单独存一份，避免同一帧多次 `mow_down()`）
 var _mowed := false
 ## 是否已经被烧过（原版 `mZombieBurnt`：同一只只烧一次，活下来的也不再变炭黑）
@@ -255,6 +341,23 @@ func _setup_behavior() -> void:
 		add_child(vault)
 		vault.setup(self)
 
+	if definition.shield_kind == &"newspaper":
+		newspaper = ZombieNewspaperComponent.new()
+		newspaper.name = "NewspaperComponent"
+		add_child(newspaper)
+		newspaper.setup(self)
+
+	if definition.is_dancer():
+		dancer = ZombieDancerComponent.new()
+		dancer.name = "DancerComponent"
+		add_child(dancer)
+		dancer.setup(self)
+	elif definition.is_backup_dancer():
+		backup_dancer = ZombieBackupDancerComponent.new()
+		backup_dancer.name = "BackupDancerComponent"
+		add_child(backup_dancer)
+		backup_dancer.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -277,18 +380,35 @@ func _setup_behavior() -> void:
 func _setup_animation_states() -> void:
 	if anim_state == null:
 		return
+	## 原版 `GetDrawPos()` 的按类型绘制偏移（撑杆跳 -6/-11）：只挪画面，不动逻辑坐标，
+	## 影子是按 `mPos` 另算的，所以挪 Animator 这一个节点就够
+	if animator != null:
+		animator.position = ZombieDef.get_draw_offset(id)
 	anim_state.register(ANIM_WALK, Callable(self, "_state_walk_role"), true,
 			Callable(self, "_walk_anim_speed"))
-	anim_state.register(ANIM_EAT, ZombieDef.ROLE_EAT, true,
+	anim_state.register(ANIM_EAT, Callable(self, "_state_eat_role"), true,
 			Callable(self, "_eat_anim_speed"))
 	anim_state.register(ANIM_VAULT, ZombieDef.ROLE_JUMP, false, JUMP_ANIM_SPEED)
 	anim_state.register(ANIM_DIE, ZombieDef.ROLE_DIE, false,
 			Callable(self, "_die_anim_speed"), &"", true)
+	## 读报：看傻是「播一次停住」（原版 `REANIM_PLAY_ONCE_AND_HOLD`, rate 8）
+	anim_state.register(ANIM_GASP, ZombieDef.ROLE_GASP, false, 8.0 / REANIM_FPS)
+	## 舞王 / 伴舞：入场太空步 24fps、指天 24fps、举手 18fps（原版 `PlayZombieReanim` 的显式速率）
+	anim_state.register(ANIM_MOONWALK, ZombieDef.ROLE_MOONWALK, true, 24.0 / REANIM_FPS)
+	anim_state.register(ANIM_POINT, ZombieDef.ROLE_POINT, false, 24.0 / REANIM_FPS)
+	anim_state.register(ANIM_ARMRAISE, ZombieDef.ROLE_ARMRAISE, true, 18.0 / REANIM_FPS)
 
 
 ## 状态机要的走路角色（撑杆跳过之前 `run`）
 func _state_walk_role() -> StringName:
 	return get_walk_role()
+
+
+## 状态机要的啃食角色：读报暴走后用没有报纸的一支（原版 `anim_eat_nopaper`）
+func _state_eat_role() -> StringName:
+	if _newspaper_mad:
+		return ZombieDef.ROLE_EAT_NOPAPER
+	return ZombieDef.ROLE_EAT
 
 
 ## 僵尸播放器：`ZombieAnimator`（角色别名走 `ZombieDef` + 部件遮罩 + 手动推进）
@@ -322,6 +442,8 @@ func _ready() -> void:
 	if definition != null:
 		play_walk()
 		_install_flag_pole()
+		if dancer != null:
+			dancer.begin()
 
 
 ## 旗帜僵尸：把旗杆场景挂到 `Zombie_flaghand` 上（原版 `AttachReanim`，偏移 0,0）
@@ -335,7 +457,7 @@ func _install_flag_pole() -> void:
 		Log.warn("Zombie：旗杆场景不是 Node2D（%s）" % FLAG_POLE_SCENE)
 
 
-## 冰冻只做计时：速度 / 动画倍率由各组件与 `_walk_anim_speed()` / `_eat_anim_speed()` 现算
+## 冰冻 / 冰封只做计时：速度 / 动画倍率由各组件与 `_walk_anim_speed()` / `_eat_anim_speed()` 现算
 func _process(delta: float) -> void:
 	if state == State.MOWERED:
 		_advance_mowed(delta)
@@ -343,20 +465,37 @@ func _process(delta: float) -> void:
 	if state == State.DIE:
 		_advance_death_fade(delta)
 		return
+	if state == State.RISE:
+		_advance_rise(delta)
+		return
+	if _freeze_left > 0.0:
+		_freeze_left = maxf(_freeze_left - delta, 0.0)
+		if _freeze_left <= 0.0:
+			if animator != null:
+				animator.set_frozen(false)
+			_set_ice_tint(is_chilled())
+			_refresh_anim_speed()
 	if _chill_left <= 0.0:
 		return
 	_chill_left = maxf(_chill_left - delta, 0.0)
-	if _chill_left <= 0.0 and state != State.DIE:
-		_refresh_anim_speed()
+	if _chill_left <= 0.0:
+		_set_ice_tint(is_frozen())
+		if state != State.DIE:
+			_refresh_anim_speed()
 
 
 #region 动画 / 状态
 ## 行走（循环）：默认状态，出场就播；播放倍率按原版走路帧率换算
-func play_walk() -> bool:
+##
+## 从吃 / 跳切回来时混 `TRANSITION_BLEND_SECONDS`（原版 `StartWalkAnim(20)`）：
+## 啃食姿势到走路第 0 帧是一大跳，硬切会看到手脚一帧内平移十几像素。
+## [param blend_seconds] 覆盖混合时长：撑杆跳落地原版传的是 0（`StartWalkAnim(0)`）。
+func play_walk(blend_seconds: float = TRANSITION_BLEND_SECONDS) -> bool:
 	if state == State.DIE:
 		return false
 	state = State.WALK
-	return play_state(ANIM_WALK)
+	return play_state(ANIM_WALK, false, false, AnimationStateMachine.NO_SPEED,
+			blend_seconds)
 
 
 ## 现在走路该播哪个角色：撑杆跳过之前是 `run`（原版 `ZombieInitialize()` 的 `anim_run`），
@@ -364,6 +503,8 @@ func play_walk() -> bool:
 func get_walk_role() -> StringName:
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
 		return ZombieDef.ROLE_RUN
+	if _newspaper_mad:
+		return ZombieDef.ROLE_WALK_NOPAPER
 	return ZombieDef.ROLE_WALK
 
 
@@ -383,11 +524,14 @@ func get_ground_metrics(role: StringName) -> Dictionary:
 
 
 ## 啃食（循环）：啃植物时切过去；伤害结算由 `ZombieEatComponent` 每 4 tick 结一次
+##
+## 走路姿势 → 吃第 0 帧同样混 `TRANSITION_BLEND_SECONDS`（原版 `StartEating()` 的 20）。
 func play_eat() -> bool:
 	if state == State.DIE:
 		return false
 	state = State.EAT
-	return play_state(ANIM_EAT)
+	return play_state(ANIM_EAT, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
 
 
 ## 开始啃（已在啃或已死时忽略）
@@ -406,21 +550,90 @@ func is_eating() -> bool:
 	return state == State.EAT
 
 
-## 现在能不能被行走组件推进：活着、不啃、不在撑杆跳腾空（原版 `ZombieNotWalking()`）
+## 现在能不能被行走组件推进：活着、不啃、不在撑杆跳腾空、不在定格（原版 `ZombieNotWalking()`）
 func can_walk() -> bool:
 	return is_alive() and state != State.EAT and state != State.VAULT \
-			and state != State.MOWERED
+			and state != State.MOWERED and state != State.STUN \
+			and state != State.RISE and not _motion_hold
+
+
+## 现在能不能开始啃：定格（看傻 / 指天 / 从墓碑里爬出来）期间不找目标
+func can_eat() -> bool:
+	return is_alive() and has_head() and state != State.VAULT \
+			and state != State.MOWERED and state != State.STUN \
+			and state != State.RISE
+
+
+## 舞王 / 伴舞的「这一拍站住」：行为状态仍是 WALK，只是行走组件不推进
+func set_motion_hold(value: bool) -> void:
+	_motion_hold = value
+
+
+func is_motion_held() -> bool:
+	return _motion_hold
+
+
+#region 墓碑升起
+## 从墓碑里爬出来（原版 `Zombie::RiseFromGrave()` 的陆地分支）
+##
+## 落点由调用方给（原版 `mPosX = GridToPixelX(col, row) - 25`、`mPosY = GetPosYBasedOnRow(row)`）；
+## 画面整体从地下 200 px 抬到原位（原版 `mAltitude` 从 -200 线性到 0），
+## 期间播正常走路动画但**不推进位移 / 不啃**（`can_walk()` / `can_eat()` 都挡着）。
+## [param seconds] 出土时长；0 = 普通关的 1.5 秒。打僵尸原版是 0.5 秒（`mPhaseCounter = 50`）
+func rise_from_grave(at: Vector2, seconds: float = 0.0) -> void:
+	if state == State.DIE or not is_alive():
+		return
+	var duration := seconds if seconds > 0.0 else RISE_SECONDS
+	position = at
+	_rise_total = duration
+	_rise_left = duration
+	play_walk(0.0)
+	state = State.RISE
+	_apply_rise_offset(RISE_DEPTH)
+
+
+## 正在从墓碑里往上爬
+func is_rising() -> bool:
+	return state == State.RISE
+
+
+## 推进升起：按剩余时间把画面往下压回去，爬完回走路
+func _advance_rise(delta: float) -> void:
+	_rise_left = maxf(_rise_left - delta, 0.0)
+	var progress := _rise_left / maxf(_rise_total, 0.001)
+	_apply_rise_offset(RISE_DEPTH * progress)
+	if _rise_left <= 0.0:
+		state = State.WALK
+		_apply_rise_offset(0.0)
+
+
+## 只挪画面（原版 `mAltitude` 影响 `GetDrawPos()`，不动逻辑坐标 / 影子）
+func _apply_rise_offset(offset: float) -> void:
+	if animator == null:
+		return
+	animator.position = ZombieDef.get_draw_offset(id) + Vector2(0.0, offset)
+#endregion
 
 
 ## 撑杆跳起跳（由 `ZombieVaultComponent` 调）：宿主只切状态 + 播跳跃动画
+##
+## 原版 `PlayZombieReanim("anim_jump", ..., 20, 24.0f)` 也混 20；
+## 腾空期间 `HasShadow()` 为 false（`PHASE_POLEVAULTER_IN_VAULT`），影子要藏起来。
 func start_vault() -> void:
 	if state == State.DIE or _vaulted:
 		return
 	state = State.VAULT
-	play_state(ANIM_VAULT)
+	if shadow != null:
+		shadow.visible = false
+	play_state(ANIM_VAULT, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
 
 
-## 撑杆跳落地：掉杆、藏杆、收回普通攻击框，回到走路
+## 撑杆跳落地：掉杆、藏杆、收回普通攻击框、重抽走路速度，回到走路
+##
+## 原版落地走 `StartWalkAnim(0)`，里面会再调一次 `PickRandomSpeed()`：此时 phase 已是
+## POST_VAULT，走**默认分支** 0.23~0.37（不再是起跳前的 0.66~0.68），所以落地后要重抽。
+## 混 0 秒（原版传的 blend 是 0），影子回到身上。
 func finish_vault() -> void:
 	if _vaulted:
 		return
@@ -429,17 +642,72 @@ func finish_vault() -> void:
 	if zombie_animator != null:
 		zombie_animator.add_hidden_prefixes(VAULT_POLE_TRACKS)
 	ZombieParticles.drop_pole(self)
-	play_walk()
+	if shadow != null:
+		shadow.visible = true
+	if walk != null:
+		walk.roll_default_speed()
+	play_walk(0.0)
 
 
 func has_vaulted() -> bool:
 	return _vaulted
 
 
+#region 夜晚特殊动作
+## 读报僵尸报纸破了：切暴走（走路 / 啃食换成 `*_nopaper`，头部换疯脸）
+func set_newspaper_mad() -> void:
+	_newspaper_mad = true
+	if animator is ZombieAnimator:
+		(animator as ZombieAnimator).set_texture_override(&"Anim_head1",
+				AssetRegistry.get_texture(MAD_HEAD_TEXTURE))
+
+
+func is_newspaper_mad() -> bool:
+	return _newspaper_mad
+
+
+## 读报看傻（原版 `PHASE_NEWSPAPER_MADDENING`）：播一次 `gasp` 停住，等组件看它播完
+func play_gasp() -> bool:
+	state = State.STUN
+	_motion_hold = true
+	return play_state(ANIM_GASP, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+
+
+## 舞王 / 伴舞：太空步入场（24fps，原版 `anim_moonwalk`）
+func play_moonwalk() -> bool:
+	state = State.WALK
+	return play_state(ANIM_MOONWALK, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+
+
+## 舞王 / 伴舞：指天定格（原版 `anim_point`，播一次停住）
+func play_point() -> bool:
+	state = State.STUN
+	_motion_hold = true
+	return play_state(ANIM_POINT, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+
+
+## 舞王 / 伴舞：舞蹈里的走步段（原版 `anim_walk`，18fps 再按 `_ground` 精算）
+func play_dance_walk() -> bool:
+	state = State.WALK
+	return play_state(ANIM_WALK, false, false, AnimationStateMachine.NO_SPEED, 0.1)
+
+
+## 舞王 / 伴舞：舞蹈里的举手段（原版 `anim_armraise`，18fps）
+func play_dance_raise() -> bool:
+	state = State.WALK
+	return play_state(ANIM_ARMRAISE, false, false, AnimationStateMachine.NO_SPEED, 0.1)
+#endregion
+
+
 ## 撑杆跳起跳前用宽框 `Rect(-29, 0, 70, 115)`，落地后与普通僵尸一样
 func get_attack_rect() -> Rect2:
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
 		return definition.vault_rect
+	if definition != null and definition.attack_rect.size != Vector2.ZERO:
+		return definition.attack_rect
 	return ZombieEatComponent.ATTACK_RECT
 
 
@@ -464,9 +732,20 @@ func _walk_anim_speed() -> float:
 	return rate / REANIM_FPS
 
 
-## 啃食动画倍率：原版普通僵尸吃的时候是固定 36 fps（冰冻减半）
+## 啃食动画倍率：原版普通僵尸吃的时候是固定 36 fps（冰冻减半）；
+## 撑杆跳在 `UpdateAnimSpeed()` 里单独一条分支，是 20 fps（数据表 `eat_rate`）
 func _eat_anim_speed() -> float:
-	return EAT_ANIM_RATE * (0.5 if is_chilled() else 1.0) / REANIM_FPS
+	var rate := EAT_ANIM_RATE
+	if definition != null and definition.eat_rate > 0.0:
+		rate = definition.eat_rate
+	return rate * (0.5 if is_chilled() else 1.0) / REANIM_FPS
+
+
+## 啃食动画里的两个咬合时间点：默认 0.14 / 0.68，撑杆跳 0.38 / 0.80（数据表 `chew_phases`）
+func get_chew_phases() -> Array[float]:
+	if definition != null and not definition.chew_phases.is_empty():
+		return definition.chew_phases
+	return ZombieEatComponent.CHEW_EVENT_PHASES
 
 
 ## 倒地动画倍率：原版 `PlayDeathAnim()` 的 `aDeathAnimRate`（默认 24~30 fps）
@@ -481,16 +760,18 @@ func get_death_anim_rate() -> float:
 	return randf_range(DEATH_ANIM_RATE_MIN, DEATH_ANIM_RATE_MAX)
 
 
-## 动画倍率变了（冰冻开始 / 结束）：按当前状态重播一遍，让新倍率生效
+## 动画倍率变了（冰冻开始 / 结束）：按当前状态重算倍率写进播放器，**不重播**
 ##
-## 走 `replay()` 而不是 `play_walk()/play_eat()`：状态名没变，只需要重新解析 Callable 倍率，
-## 不该触发「状态变了」的信号。只动走 / 吃两段：跳跃与倒地中途重播会重新计动画。
+## 原版 `ApplyAnimRate()` 只换 `mAnimRate`，`mAnimTime` 原地继续：走路循环走到一半被冻住，
+## 后面那半圈直接按半速走完。走 `replay()` 会把动画拉回第 0 帧（看着像「减速时闪了一下」），
+## 还会把啃食的咬合相位打乱（`ZombieChewEffect` 那两声音效跟着相位走）。
+## 只动走 / 吃两段：跳跃与倒地中途改倍率会打乱各自的计时。
 func _refresh_anim_speed() -> void:
 	if anim_state == null:
 		return
 	if not (anim_state.is_in_state(ANIM_WALK) or anim_state.is_in_state(ANIM_EAT)):
 		return
-	anim_state.replay()
+	anim_state.refresh_speed()
 #endregion
 
 
@@ -505,9 +786,15 @@ func _refresh_anim_speed() -> void:
 func mow_down() -> bool:
 	if _death_started or _mowed or is_boss():
 		return false
+	set_death_cause(&"mower")
+	_begin_mow()
+	return true
+
+
+## 起翻滚（`mow_down()` 与直接 `die(DeathMethods.CRUSH)` 共用）：停行为 → 打飞盾 / 盔 → 计帧
+func _begin_mow() -> void:
 	_mowed = true
 	state = State.MOWERED
-	set_death_cause(&"mower")
 	if walk != null:
 		walk.passive = true
 	if eat != null:
@@ -521,7 +808,6 @@ func mow_down() -> bool:
 	_mow_elapsed = 0.0
 	_mow_start_pos = position
 	_mow_start_scale = scale
-	return true
 
 
 ## 原版翻滚只改本体 reanim 的 overlay，`mPosX` 不动 —— 影子（`DrawShadow()` 按 `mPosX` 画）
@@ -572,7 +858,11 @@ func _advance_mowed(delta: float) -> void:
 	## `mLoopCount > 0` 才 `DieWithLoot()`（`UpdateMowered()`）。所以这里按**帧数**收尾，
 	## 不是按「最后一帧的起点」——最后 1/8 秒是定格，别提前把僵尸抹掉。
 	if _mow_elapsed >= MOW_FRAME_SECONDS * float(MOW_OFFSETS.size()):
-		die()
+		## 推车那条路还没 `die()`，演完再死；直接 `die(CRUSH)` 进来的已经死过，收场即可
+		if _death_started:
+			_dispose()
+		else:
+			die(DeathMethods.CRUSH)
 
 
 func is_mowed() -> bool:
@@ -582,28 +872,171 @@ func is_mowed() -> bool:
 
 #region 冰冻
 ## 冰冻（原版 `ApplyChill(true)`）：走路 / 啃食速度与动画都砍半，持续 10 秒，重复命中刷新时长
+##
+## 首次命中才做表现（原版只在 `mChilledCounter == 0` 那一支里播 `FOLEY_FROZEN`、
+## 把三层受击计数写成 25）；还在冷状态里再挨一发只刷新时长，不重播音效 / 不重新闪白。
 func apply_chill(seconds: float = CHILL_SECONDS) -> void:
-	var was_chilled := is_chilled()
-	_chill_left = maxf(_chill_left, maxf(seconds, 0.0))
-	if not was_chilled:
-		## 原版 `ApplyChill(true)` 首次命中把三层受击计数都写成 25
-		if hit_flash != null:
-			hit_flash.flash_all()
-		_refresh_anim_speed()
+	if seconds <= 0.0 or not can_be_chilled():
+		return
+	if is_chilled():
+		_chill_left = maxf(_chill_left, seconds)
+		return
+	_chill_left = seconds
+	SoundManager.play_foley(AssetRegistry.get_audio(FROZEN_FOLEY))
+	if hit_flash != null:
+		hit_flash.flash_all()
+	_set_ice_tint(true)
+	_refresh_anim_speed()
+
+
+## 原版 `Zombie::CanBeChilled()`：倒下 / 被碾途中 / 冰车不吃减速。
+##
+## 原版还排除了矿工钻地 / 从墓地升起 / 舞者升起 / 被魅惑 / 僵王（除吐头三阶段）——
+## 这些行为与状态本作还没移植，等对应模块接上再补。
+func can_be_chilled() -> bool:
+	if not is_alive() or state == State.MOWERED or mind_controlled:
+		return false
+	## 数据表的冰车 id 是 `pvz:zomboni`（`Zombie_zamboni` 那套动画）
+	return definition == null or definition.id != &"pvz:zomboni"
+
+
+## 被冰川菇冰封（原版 `Zombie::HitIceTrap()`）：减速 + 冻住 4~6 秒 + 20 伤害
+##
+## 原版：`ApplyChill(true)` → 已在减速中冻 300~400 tick，否则 400~600 tick；水里固定 300；
+## 然后 `TakeDamage(20, 1U)`（不经护盾）。
+func hit_ice_trap() -> void:
+	if not is_alive():
+		return
+	var was_cold := is_chilled() or is_frozen()
+	apply_chill()
+	if not can_be_frozen():
+		return
+	var seconds := 0.0
+	if was_cold:
+		seconds = randf_range(3.0, 4.0)
+	else:
+		seconds = randf_range(4.0, 6.0)
+	_freeze_left = maxf(_freeze_left, seconds)
+	if animator != null:
+		animator.set_frozen(true)
+	_set_ice_tint(true)
+	_refresh_anim_speed()
+	take_damage(DamageKeys.create(20, null, Entity.DamageFlag.BYPASSES_SHIELD,
+			DamageKeys.TYPE_NORMAL))
+
+
+## 能不能被冻成冰块（原版 `CanBeFrozen()`：倒下 / 冰车不行；被策反的也不吃）
+func can_be_frozen() -> bool:
+	if mind_controlled or not is_alive() or state == State.MOWERED:
+		return false
+	return definition == null or definition.id != &"pvz:zomboni"
+
+
+func is_frozen() -> bool:
+	return _freeze_left > 0.0
+
+
+## 被迷糊菇策反：换阵营、掉头朝右，慢慢走、开始啃僵尸（原版 `StartMindControlled()`）
+func start_mind_controlled() -> void:
+	if mind_controlled:
+		return
+	mind_controlled = true
+	set_faction(Entity.Faction.PLANT)
+	_chill_left = 0.0
+	_freeze_left = 0.0
+	if animator != null:
+		animator.set_frozen(false)
+		animator.set_body_tint(MIND_CONTROL_TINT)
+	set_facing(1)
+	if walk != null:
+		walk.speed = MIND_CONTROL_SPEED
+		walk.passive = false
+	if state == State.EAT:
+		stop_eating()
+	if eat != null:
+		eat.forget_target()
+	_refresh_anim_speed()
+
+
+func is_mind_controlled() -> bool:
+	return mind_controlled
+
+
+## 策反僵尸走出右沿：直接消失（原版 `DieNoLoot()`，不掉战利品）
+func leave_field() -> void:
+	set_death_cause(&"mind_control_exit")
+	_dispose()
+
+
+## 锤子命中（打僵尸；原版 `Challenge::WhackAZombieMouseDown()`）：
+## 有头盔先吃 900（路障 370 / 铁桶 1100 都一下打掉，溢出不再伤本体），没有头盔直接死。
+##
+## 返回是否被打死；头盔碎了但还活着时由关卡脚本补金属 / 塑料命中音效。
+func take_hammer_hit() -> bool:
+	if not is_alive() or is_boss():
+		return false
+	if helmet_health > 0:
+		var overflow := _take_helm_damage(900)
+		_play_hit_flash(false, true, false)
+		_show_damage_number(900 - overflow)
+		return false
+	set_death_cause(&"hammer")
+	die()
+	return true
+
+
+## 锤子判定用的框：出土期间画面整体抬高了，框跟着抬（原版 `GetZombieRect()` 含 `mAltitude`）
+func get_hit_rect() -> Rect2:
+	var rect := get_zombie_rect()
+	if animator != null:
+		rect.position.y += animator.position.y - ZombieDef.get_draw_offset(id).y
+	return rect
+
+
+## 锤僵尸里按波次改走路速度（原版 `mVelX = RandRangeFloat(0.5, maxSpeed)`；
+## 动画帧率与位移共用 `walk.speed`，改完立刻重算）
+func set_walk_speed(value: float) -> void:
+	if walk == null:
+		return
+	walk.speed = value
+	## 出土（`State.RISE`）时也播着走路动画，这里不能走 `_refresh_anim_speed()` 的
+	## WALK/EAT 门槛，否则整波的速度覆盖要等下一次状态切换才生效
+	if anim_state != null:
+		anim_state.refresh_speed()
 
 
 func is_chilled() -> bool:
 	return _chill_left > 0.0
 
 
-## 冰冻减速倍率（走路 / 啃食间隔都乘它）
+## 冰冻减速倍率（走路 / 啃食间隔都乘它）；冰封 = 0（完全不动）
 func get_chill_speed_factor() -> float:
+	if is_frozen():
+		return 0.0
 	return 0.5 if is_chilled() else 1.0
+
+
+## 冰冻 / 冰封染色开关（原版 `DrawReanim()` 的 `mChilledCounter > 0` 分支）
+##
+## 只改画面，不参与计时；`_chill_left` / `_freeze_left` 是唯一状态。
+## 被策反的僵尸恢复紫色，不被寒冷染色盖掉。
+func _set_ice_tint(on: bool) -> void:
+	if animator == null:
+		return
+	if on:
+		animator.set_body_tint(ICE_TINT)
+	elif mind_controlled:
+		animator.set_body_tint(MIND_CONTROL_TINT)
+	else:
+		animator.set_body_tint(Color.WHITE)
 
 
 ## 碰撞用的僵尸矩形（原版 `mZombieRect`）：圆心 / 矩形判定都问这里，别在组件里各写一份
 func get_zombie_rect() -> Rect2:
-	return Rect2(position + ZOMBIE_RECT.position, ZOMBIE_RECT.size)
+	var rect := ZOMBIE_RECT
+	if definition != null and definition.zombie_rect.size != Vector2.ZERO:
+		rect = definition.zombie_rect
+	return Rect2(position + rect.position, rect.size)
 #endregion
 
 
@@ -632,24 +1065,12 @@ func apply_burn(source: Node = null) -> bool:
 	if shield_health > 0:
 		shield_health = 0
 		_drop_shield(0)
-	## 烧死顺带清掉冰冻（原版 `RemoveIceTrap()` 一类）
+	## 烧死顺带清掉冰冻（原版 `RemoveIceTrap()` 一类）：炭黑尸体不该留着蓝色调
 	_chill_left = 0.0
+	_set_ice_tint(false)
 	_refresh_anim_speed()
-	## 原版换尸体的同时本体不再画：影子 / 行走 / 啃食 / 受击反馈都停
-	if shadow != null:
-		shadow.visible = false
-	if walk != null:
-		walk.passive = true
-	if eat != null:
-		eat.set_process(false)
-	if vault != null:
-		vault.set_process(false)
-	if hit_flash != null:
-		hit_flash.set_process(false)
-	if animator != null:
-		animator.visible = false
-	_spawn_charred()
-	die()
+	## 换尸体 / 停行为 / 建炭黑全在 `_play_ash_death()` 里：死亡方法只管「演哪一套」
+	die(DeathMethods.ASH)
 	return true
 
 
@@ -735,6 +1156,16 @@ func is_aquatic() -> bool:
 	return definition != null and definition.is_aquatic()
 
 
+## 定点叫一只僵尸（舞王召唤伴舞）：由 `BattleManager` 注入的 `summon_service` 建，
+## 这样召唤出来的伴舞也会进战斗管理器的存活表、参与清场判定
+func request_summon(zombie_id: StringName, lane: int, at: Vector2) -> Zombie:
+	if not summon_service.is_valid():
+		Log.warn("Zombie：没有召唤服务，%s 叫不出 %s" % [String(id), String(zombie_id)])
+		return null
+	var summoned: Variant = summon_service.call(zombie_id, lane, at, from_wave)
+	return summoned as Zombie
+
+
 func is_flying() -> bool:
 	return definition != null and definition.is_flying()
 #endregion
@@ -749,6 +1180,37 @@ func is_below_critical() -> bool:
 ## 是否还有头（原版 `mHasHead`）：掉头后 false —— 不触发待命推车、不判进屋负、开始残血流失
 func has_head() -> bool:
 	return _has_head
+
+
+## 这一发伤害能不能落到它身上（原版 `Zombie::EffectedByDamage()`）
+##
+## 只判本项目已经存在的状态：已死 / 正在倒地、腾空中的撑杆跳（要求 `OFF_GROUND` 位）。
+## 魅惑、蹦极、冰车、巨人这些分支等对应僵尸接进来再补；`ONLY_MINDCONTROLLED` 现在一律不中。
+## 位表见 `DamageRangeFlags`，调用方传数据表里的 `damage_flags`。
+func effected_by_damage(damage_flags: int) -> bool:
+	if not (damage_flags & DamageRangeFlags.DYING) and not is_alive():
+		return false
+	if damage_flags & DamageRangeFlags.ONLY_MINDCONTROLLED:
+		return mind_controlled
+	## 原版：`PHASE_POLEVAULTER_IN_VAULT` 要 `DAMAGES_OFF_GROUND` 才吃伤害
+	if state == State.VAULT and not (damage_flags & DamageRangeFlags.OFF_GROUND):
+		return false
+	return true
+
+
+## 爆炸前把部件全打飞（原版 `Zombie::DropAllParticles(true)`）：只补手臂与头
+##
+## 盾 / 盔 / 杆 / 旗原版也在里面，但那些走各自的死亡流程（掉地演出），
+## 已由 `die()` / `mow_down()` 负责；这里只处理还会留在身体上、炸完就被抹掉的部件。
+func drop_all_particles(has_body: bool = true) -> void:
+	if not has_body or not is_alive():
+		return
+	if definition != null and not definition.can_lose_body_parts():
+		return
+	if _has_arm:
+		_drop_arm()
+	if _has_head:
+		_drop_head()
 
 
 ## 本体直伤（原版 `TakeDamage(..., 9)` = `DAMAGE_BYPASSES_SHIELD | DAMAGE_DOESNT_CAUSE_FLASH`）
@@ -858,7 +1320,10 @@ func _take_shield_damage(amount: int) -> int:
 	var actual := mini(shield_health, amount)
 	shield_health -= actual
 	if shield_health == 0:
+		var kind := definition.shield_kind if definition != null else &""
 		_drop_shield(before)
+		## 先掉盾再发信号：读报组件的「看傻」要在报纸已经消失之后开始
+		shield_depleted.emit(kind, before)
 	elif definition != null:
 		var after := _damage_index(shield_health, shield_max_health)
 		if after != before:
@@ -910,18 +1375,27 @@ func _drop_helm(damage_index: int) -> void:
 	ZombieParticles.drop_gear(self, kind, damage_index)
 
 
-## 铁网门掉落（原版 `DetachShield()` + `DropShield()`）：恢复普通手臂，喷门粒子
+## 护盾掉落（原版 `DetachShield()` + `DropShield()`）：按盾种恢复手臂、喷掉落粒子
 func _drop_shield(damage_index: int) -> void:
 	if definition == null:
 		return
 	var kind := definition.shield_kind
 	var zombie_animator := animator as ZombieAnimator
 	if zombie_animator != null:
-		zombie_animator.remove_shown_prefix(&"Anim_screendoor")
-		zombie_animator.add_hidden_prefixes(DOOR_HIDDEN)
-		for prefix: StringName in DOOR_NORMAL_ARMS:
-			zombie_animator.remove_hidden_prefix(prefix)
-		zombie_animator.set_texture_override(&"Anim_screendoor", null)
+		if kind == &"newspaper":
+			## 报纸 + 拿着报纸的手一起藏，露出被挡住的左小臂（`SetupReanimLayers()` 的默认隐藏）
+			zombie_animator.remove_shown_prefix(&"Zombie_paper_paper")
+			zombie_animator.remove_shown_prefix(&"Zombie_paper_hands")
+			zombie_animator.add_hidden_prefixes(NEWSPAPER_HIDDEN)
+			for prefix: StringName in NEWSPAPER_NORMAL_ARMS:
+				zombie_animator.remove_hidden_prefix(prefix)
+			zombie_animator.set_texture_override(&"Zombie_paper_paper", null)
+		elif kind == &"door":
+			zombie_animator.remove_shown_prefix(&"Anim_screendoor")
+			zombie_animator.add_hidden_prefixes(DOOR_HIDDEN)
+			for prefix: StringName in DOOR_NORMAL_ARMS:
+				zombie_animator.remove_hidden_prefix(prefix)
+			zombie_animator.set_texture_override(&"Anim_screendoor", null)
 	ZombieParticles.drop_gear(self, kind, damage_index)
 
 
@@ -954,6 +1428,15 @@ func _update_damage_states() -> void:
 		_drop_head()
 
 
+## 原版 `DropArm()`：门 / 报纸僵尸永远不许掉胳膊（盾型一直留着，哪怕盾已经掉了）
+func can_drop_arm() -> bool:
+	if definition == null:
+		return false
+	if definition.shield_kind == &"door" or definition.shield_kind == &"newspaper":
+		return false
+	return true
+
+
 ## 原版整数除法口径：`mBodyHealth < mBodyMaxHealth * 分子 / 分母`
 ## （`270 * 2 / 3 = 180` 时 180 不掉、179 才掉，与 `ratio < 2/3` 差一血的部分对齐）
 func is_body_below(numerator: int, denominator: int) -> bool:
@@ -967,14 +1450,17 @@ func is_body_below(numerator: int, denominator: int) -> bool:
 ## 掉胳膊：藏**下臂 + 手**、大臂留着换断口贴图（原版 `SetupReanimForLostArm()`），
 ## 同时喷手臂粒子 + `limbs_pop`（原版同函数尾部 + `DropArm()` 的 `FOLEY_LIMBS_POP`）
 func _drop_arm() -> void:
+	if not can_drop_arm():
+		return
 	_has_arm = false
 	var parts := _lost_arm_parts()
 	var hidden: Array[StringName] = []
 	for prefix: StringName in parts["hidden"]:
 		hidden.append(prefix)
 	_add_hidden_prefixes(hidden)
-	## 大臂不藏，只把贴图换成断口（原版同函数的 `SetImageOverride`）
-	_apply_gear_texture(StringName(parts["upper"]), String(parts["upper_broken"]))
+	## 大臂不藏，只把贴图换成断口（原版同函数的 `SetImageOverride`；舞王没有断口贴图）
+	if StringName(parts["upper"]) != &"":
+		_apply_gear_texture(StringName(parts["upper"]), String(parts["upper_broken"]))
 	ZombieParticles.drop_arm(self, StringName(parts["particle"]))
 
 
@@ -983,6 +1469,12 @@ func _drop_arm() -> void:
 func _lost_arm_parts() -> Dictionary:
 	if definition != null and definition.is_pole_vaulter():
 		return LOST_ARM_POLE_VAULTER
+	if definition != null and definition.is_football():
+		return LOST_ARM_FOOTBALL
+	if definition != null and definition.is_dancer():
+		return LOST_ARM_DANCER
+	if definition != null and definition.is_backup_dancer():
+		return LOST_ARM_BACKUP_DANCER
 	return LOST_ARM_DEFAULT
 
 
@@ -1022,21 +1514,32 @@ func on_reached_house() -> void:
 
 
 #region 收场
-## 倒地：按原版 `PlayDeathAnim()` 切 `death`（24~30 fps、混 20 帧），播完停在末帧，
+## 默认收场：按原版 `PlayDeathAnim()` 切 `death`（24~30 fps、混 0.2 秒），播完停在末帧，
 ## 再按 `UpdateDeath()` 让尸体停 0.9 秒、最后 0.1 秒淡出才移除
-func _on_died() -> void:
+func _play_default_death() -> void:
 	state = State.DIE
 	## 被碾 / 被烧：原版 `DieWithLoot()` 是整只立刻消失（尸体已经换成炭黑的那具了）
 	if _mowed or _burned:
 		_dispose()
 		return
+	## 原版 `Zombie::Die()`：撑杆跳还在 PRE_VAULT 就被打死时，先 `DropZombiePole()` 把杆甩出去、
+	## `DropPole()` 藏杆并回到普通攻击框，再按 `theBlendTime = 0` 进倒地
+	var pole_dropped := false
+	if definition != null and definition.is_pole_vaulter() and not _vaulted:
+		_vaulted = true
+		pole_dropped = true
+		var pole_animator := animator as ZombieAnimator
+		if pole_animator != null:
+			pole_animator.add_hidden_prefixes(VAULT_POLE_TRACKS)
+		ZombieParticles.drop_pole(self)
 	## 原版 `Zombie::HasShadow()`：进入倒地阶段就不再画影子
 	if shadow != null:
 		shadow.visible = false
 	## 倒地是动画状态机的终态（`locked`）：播完停在末帧，普通切换打不动
 	var rate := get_death_anim_rate()
 	var speed := rate / REANIM_FPS
-	if not play_state(ANIM_DIE, false, false, speed, DEATH_BLEND_FRAMES / rate):
+	var blend := 0.0 if pole_dropped else TRANSITION_BLEND_SECONDS
+	if not play_state(ANIM_DIE, false, false, speed, blend):
 		_dispose()
 		return
 	var zombie_animator := animator as ZombieAnimator
@@ -1089,6 +1592,37 @@ func _apply_death_fade() -> void:
 	if zombie_animator == null:
 		return
 	zombie_animator.set_body_alpha(_death_fade_left / DEATH_FADE_ALPHA_SECONDS)
+
+
+## 灰烬：本体与影子整只隐藏，换成炭黑尸体，然后立刻移除（原版 `ApplyBurn()` 的换尸体分支）
+##
+## 掉盔甲 / 清冰冻 / 置 `_burned` 在 `apply_burn()` 里（那是烧的结算）；
+## 这里只管「画面怎么收」，别的来源也可以直接 `die(DeathMethods.ASH)`。
+func _play_ash_death() -> void:
+	state = State.DIE
+	if shadow != null:
+		shadow.visible = false
+	if walk != null:
+		walk.passive = true
+	if eat != null:
+		eat.set_process(false)
+	if vault != null:
+		vault.set_process(false)
+	if hit_flash != null:
+		hit_flash.set_process(false)
+	if animator != null:
+		animator.visible = false
+	_spawn_charred()
+	_dispose()
+
+
+## 碾压：推车那条路（`mow_down()`）先演完翻滚，末尾才 `die(CRUSH)`，到这里只剩收场；
+## 直接 `die(DeathMethods.CRUSH)` 时补一段翻滚再消失（原版 `Squish()` 的载具碾过）
+func _play_crush_death() -> void:
+	if _mowed or is_boss():
+		_dispose()
+		return
+	_begin_mow()
 
 
 func _log_tag() -> String:

@@ -28,6 +28,7 @@ const BULLETS: Array[Dictionary] = [
 		"speed": 3.33,
 		"texture": "res://pak/images/ProjectilePea.png",
 		"flags": {},
+		"damage_flags": 1,              ## 原版 `DAMAGES_GROUND`：打不到腾空 / 钻地 / 气球
 	},
 	{
 		"id": &"pvz:snowpea",
@@ -38,6 +39,7 @@ const BULLETS: Array[Dictionary] = [
 		"speed": 3.33,
 		"texture": "res://pak/images/ProjectileSnowPea.png",
 		"flags": {"chills": true},
+		"damage_flags": 1,
 	},
 	{
 		"id": &"pvz:cabbage",
@@ -74,7 +76,8 @@ const BULLETS: Array[Dictionary] = [
 		"speed": 3.33,
 		"reanim": "res://assets/reanim/projectiles/puff/Puff.tscn",
 		"animation": &"Puff_puff",
-		"lifetime": 0.6,
+		## 原版 `Projectile::CheckForCollision()`：`MOTION_PUFF` 到 75 tick 就消失（3.33 px/tick ≈ 3 格）
+		"lifetime": 0.75,
 		"flags": {},
 	},
 	{

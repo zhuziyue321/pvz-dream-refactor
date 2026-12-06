@@ -54,10 +54,20 @@ signal lawn_mower_triggered(lane: int)
 
 ## 草坪列数（几何口径归地图，原版 9 列：x = 40 + col * 80，第 9 列右沿 = 760）
 const PLANT_COLUMNS := BattleMap.COLUMNS
+## 咬咬碑（原版 `SEED_GRAVEBUSTER`）：只能种在墓碑上，是唯一能种在墓碑上的植物
+const GRAVE_BUSTER_ID := &"pvz:grave_buster"
+## 最后一波之后，墓碑里爬僵尸的延迟（原版 `mRiseFromGraveCounter = 210`）
+const GRAVE_RISE_DELAY := 2.1
 ## 僵尸出生点相对棋盘右沿的偏移（原版 `mPosX = 780 + Rand(40)`，棋盘右沿 800）
 const ZOMBIE_SPAWN_OFFSET_X := -20.0
 ## 一波内每只的入场随机错开（原版 `ZOMBIE_START_RANDOM_OFFSET` = 40）
 const ZOMBIE_SPAWN_RANDOM_OFFSET := 40.0
+## 撑杆跳的专属出生点（原版 `ZombieInitialize()` 的
+## `mPosX = WIDE_BOARD_WIDTH + 70 + Rand(10)` = 870~879，比普通僵尸再远 90）
+##
+## 它跑得比谁都快，原版靠站位拉开起跳时机；相对上面的 780 基准多 90，随机只有 0~10。
+const POLE_VAULTER_SPAWN_EXTRA := 90.0
+const POLE_VAULTER_SPAWN_RANDOM := 10.0
 
 ## 本关定义（参数 + 流程）
 var level: BattleLevel = null
@@ -82,8 +92,16 @@ var _plants: Array[Plant] = []
 var _bowling_nuts: Array[BowlingNut] = []
 ## 场上的僵尸
 var _zombies: Array[Zombie] = []
-## 格子占用：`lane * PLANT_COLUMNS + col` → Plant
+## 格子占用：`lane * PLANT_COLUMNS + col` → 该格植物栈（下标 0 最底下；叠种往上加）
 var _plant_cells: Dictionary = {}
+## 场上的墓碑（格子 key → `GraveStone`；原版 `mGridItems` 里的 GRAVESTONE 那一支）
+var _graves: Dictionary = {}
+## 最后一波发完后、墓碑里爬僵尸的倒计时（原版 `mRiseFromGraveCounter = 210`）
+var _grave_rise_left := -1.0
+## 墓碑僵尸算在哪一波（写进 `Zombie.from_wave`，供「本波还剩多少血」统计）
+var _grave_rise_wave := 0
+## 弹坑：格子 key → `{"left": 剩余秒数, "node": Sprite2D}`（末日菇留 180 秒，期间不能种）
+var _craters: Dictionary = {}
 ## 本场累计出过的僵尸数（清场判定的门槛：从没出过怪就不算「打完」）
 var _spawned_zombies: int = 0
 ## `battle_started` 是否已经发过
@@ -121,6 +139,10 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_plants.clear()
 	_zombies.clear()
 	_plant_cells.clear()
+	_graves.clear()
+	_grave_rise_left = -1.0
+	_grave_rise_wave = 0
+	_craters.clear()
 	_mowers.clear()
 	_mowers_built = false
 	_mower_wave_by_lane.clear()
@@ -185,6 +207,12 @@ func _process(delta: float) -> void:
 		return
 	if seed_bank != null:
 		seed_bank.advance(delta)
+	if _grave_rise_left > 0.0:
+		_grave_rise_left -= delta
+		if _grave_rise_left <= 0.0:
+			_grave_rise_left = -1.0
+			_spawn_zombies_from_graves()
+	_advance_craters(delta)
 #endregion
 
 
@@ -291,10 +319,79 @@ func get_wave_health(wave_number: int) -> int:
 	return total
 
 
-## 某一格上的植物（没有返回 null）
+## 某一格最上面的植物（没有返回 null）
 func get_plant_at(lane: int, col: int) -> Plant:
-	var plant: Plant = _plant_cells.get(cell_key(lane, col)) as Plant
-	return plant if is_instance_valid(plant) else null
+	var stack: Array = _plant_cells.get(cell_key(lane, col), [])
+	for index in range(stack.size() - 1, -1, -1):
+		var plant := stack[index] as Plant
+		if plant != null and is_instance_valid(plant):
+			return plant
+	return null
+
+
+## 某一格的全部植物（从下往上；空数组 = 没有）
+func get_plants_at(lane: int, col: int) -> Array[Plant]:
+	var out: Array[Plant] = []
+	var stack: Array = _plant_cells.get(cell_key(lane, col), [])
+	for item: Variant in stack:
+		var plant := item as Plant
+		if plant != null and is_instance_valid(plant):
+			out.append(plant)
+	return out
+
+
+## 某一格能不能种：弹坑（末日菇留下的）期间不能种
+func is_crater_at(lane: int, col: int) -> bool:
+	return _craters.has(cell_key(lane, col))
+
+
+## 记一个弹坑（末日菇 `mGridItemCounter = 18000`）：同一格重复覆盖计时
+##
+## 弹坑只挡种植，不挡僵尸；画面用 `crater.png`（水面用 `crater_water_night.png`），
+## 最后 5 秒淡出（原版 `crater_fading.png` 的收尾）。
+func add_crater(lane: int, col: int, seconds: float) -> void:
+	if lane < 0 or col < 0:
+		return
+	var key := cell_key(lane, col)
+	var entry: Variant = _craters.get(key, null)
+	if entry is Dictionary:
+		(entry as Dictionary)["left"] = seconds
+		return
+	var sprite := Sprite2D.new()
+	sprite.name = "Crater"
+	var path := "res://pak/images/crater.png"
+	if map != null and map.is_pool_row(lane):
+		path = "res://pak/images/crater_water_night.png"
+	var texture := AssetRegistry.get_texture(path)
+	if texture != null:
+		sprite.texture = texture
+	if map != null:
+		sprite.position = map.get_plant_anchor(col, lane)
+	sprite.z_index = lane * 50 + 5
+	get_battlefield().add_child(sprite)
+	_craters[key] = {"left": seconds, "node": sprite}
+
+
+## 弹坑计时：到点删节点
+func _advance_craters(delta: float) -> void:
+	if _craters.is_empty():
+		return
+	var expired: Array[int] = []
+	for key: Variant in _craters.keys():
+		var entry: Dictionary = _craters[key]
+		entry["left"] = float(entry.get("left", 0.0)) - delta
+		var sprite := entry.get("node") as Sprite2D
+		if sprite != null and is_instance_valid(sprite):
+			var left := float(entry["left"])
+			sprite.modulate.a = clampf(left / 5.0, 0.0, 1.0)
+		if float(entry["left"]) <= 0.0:
+			expired.append(int(key))
+	for key: int in expired:
+		var entry: Dictionary = _craters[key]
+		var sprite := entry.get("node") as Sprite2D
+		if sprite != null and is_instance_valid(sprite):
+			sprite.queue_free()
+		_craters.erase(key)
 
 
 ## 格子 key（暴露给外部做同口径索引）
@@ -327,6 +424,11 @@ func collect_sun(amount: int) -> void:
 ## 本关是不是坚果保龄球（点击草坪 = 发射坚果，不是种植）
 func is_bowling_level() -> bool:
 	return level != null and level.is_bowling
+
+
+## 本关是不是打僵尸（空手点击草坪 = 挥锤；锤子光标与挥击演出在 `battle_screen`）
+func is_whack_level() -> bool:
+	return level != null and level.is_whack_a_zombie
 
 
 ## 坚果保龄球：这一点能不能发射（空串 = 能；否则是给玩家看的原因）
@@ -422,14 +524,31 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		return "这一行还没铺草皮"
 	if col < 0 or col >= PLANT_COLUMNS:
 		return "这里不能种（列号越界）"
-	if get_plant_at(lane, col) != null:
-		return "这一格已经有植物了"
+	if is_crater_at(lane, col):
+		return "这里有一个弹坑"
 	var card := seed_bank.get_card(card_index)
 	if card == null:
 		return "卡片数据缺失"
 	var def := PlantRegistry.find(registries, card.plant_id)
 	if def == null:
 		return "这张卡没有对应的植物"
+	var top := get_plant_at(lane, col)
+	if top != null:
+		## 咖啡豆可以放在任何植物头上（包括莲叶）；莲叶之上可以再放一株；
+		## 其余情况格子已经占了（莲叶本身不能再叠一株莲叶）。
+		if def.behavior == PlantDef.BEHAVIOR_WAKE:
+			return ""
+		if top.is_carrier() and def.behavior != PlantDef.BEHAVIOR_LILY_PAD:
+			return ""
+		return "这一格已经有植物了"
+	## 墓碑（原版 `Board::CanPlantAt()` 的 SEED_GRAVEBUSTER 分支）：咬咬碑只能种在墓碑上；
+	## 反过来，墓碑这一格也只有咬咬碑能种
+	var grave := get_grave_at(lane, col)
+	if def.id == GRAVE_BUSTER_ID:
+		if grave == null:
+			return "咬咬碑只能种在墓碑上"
+	elif grave != null:
+		return "这一格有墓碑，只有咬咬碑能种"
 	if map != null:
 		var in_pool := map.is_pool_row(lane)
 		if in_pool and not def.is_aquatic():
@@ -469,15 +588,17 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		return null
 	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
 	plant.set_shadow_night(is_night_stage())
+	plant.set_stage_night(is_night_stage())
 	if not seed_bank.try_use(card_index):
 		plant.free()
 		return null
+	plant.stack_level = get_plants_at(lane, col).size()
 	plant.set_cell(lane, col)
 	if map != null:
 		plant.position = map.get_plant_anchor(col, lane)
 	get_battlefield().add_child(plant)
 	_plants.append(plant)
-	_plant_cells[cell_key(lane, col)] = plant
+	_register_plant(plant, lane, col)
 	plant.removed.connect(_on_plant_removed.bind(plant))
 	plant_placed.emit(plant)
 	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
@@ -519,12 +640,13 @@ func spawn_plant_at(plant_id: StringName, lane: int, col: int) -> Plant:
 	if plant == null:
 		return null
 	plant.set_shadow_night(is_night_stage())
+	plant.set_stage_night(is_night_stage())
 	plant.set_cell(lane, col)
 	if map != null:
 		plant.position = map.get_plant_anchor(col, lane)
 	get_battlefield().add_child(plant)
 	_plants.append(plant)
-	_plant_cells[cell_key(lane, col)] = plant
+	_register_plant(plant, lane, col)
 	plant.removed.connect(_on_plant_removed.bind(plant))
 	plant_placed.emit(plant)
 	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
@@ -560,6 +682,177 @@ func remove_plant(plant: Plant) -> void:
 #endregion
 
 
+#region 墓碑（夜晚关）
+## 按关卡配置摆墓碑（原版 `Board::AddGraveStones()`）
+##
+## [param entries] 每项 = `{col, count}`：这一列随机挑 [param count] 个空格立墓碑
+## （行由 `_spawn_rng` 挑，同一列不会重叠；行不可用 / 已有墓碑的格子跳过）。
+## 摆出来只是**开始升起**（原版 `mEnableGraveStones` 那一拍），升起动画自己走。
+## 返回实际立起来的数量。
+func spawn_graves(entries: Array[Dictionary]) -> int:
+	if _closing or map == null:
+		return 0
+	var created := 0
+	for entry: Dictionary in entries:
+		var col := int(entry.get("col", -1))
+		var count := int(entry.get("count", 0))
+		if col < 0 or col >= PLANT_COLUMNS or count <= 0:
+			continue
+		var placed := 0
+		var attempts := 0
+		while placed < count and attempts < 60:
+			attempts += 1
+			var lane := _spawn_rng.randi_range(0, get_row_count() - 1)
+			if not _can_add_grave(lane, col):
+				continue
+			_create_grave(lane, col)
+			placed += 1
+			created += 1
+	Log.info("墓碑：本关立起 %d 座（%s）" % [created, str(entries)])
+	return created
+
+
+## 这一格现在能不能立墓碑（原版 `Board::CanAddGraveStoneAt()`：草皮 / 高台 + 没被占）
+func _can_add_grave(lane: int, col: int) -> bool:
+	if map == null or not map.can_use_row(lane):
+		return false
+	return get_grave_at(lane, col) == null and get_plant_at(lane, col) == null
+
+
+func _create_grave(lane: int, col: int) -> GraveStone:
+	var grave := GraveStone.new()
+	grave.name = "GraveStone"
+	grave.position = map.get_plant_anchor(col, lane) + GraveStone.DRAW_OFFSET
+	## 原版 RenderLayer::RENDER_LAYER_GROUND + 5：压在地面上、垫在植物(10)下面
+	grave.z_index = lane * Entity.Z_INDEX_STEP + 5
+	get_battlefield().add_child(grave)
+	## 原版 `mGridCelLook = Rand(NUM_MOUNDS)`：普通墓碑不取第 0 行（那是特殊墓碑）
+	grave.setup(lane, col, _spawn_rng.randi_range(0, GraveStone.LOOK_COLUMNS - 1)
+		+ GraveStone.LOOK_COLUMNS * _spawn_rng.randi_range(1, 3))
+	_graves[cell_key(lane, col)] = grave
+	grave.removed.connect(_on_grave_removed.bind(grave))
+	return grave
+
+
+## 某一格的墓碑（没有返回 null）
+func get_grave_at(lane: int, col: int) -> GraveStone:
+	var grave: GraveStone = _graves.get(cell_key(lane, col)) as GraveStone
+	return grave if is_instance_valid(grave) else null
+
+
+## 场上还立着的墓碑（调试 / 关卡脚本读）
+func get_graves() -> Array[GraveStone]:
+	var out: Array[GraveStone] = []
+	for grave: GraveStone in _graves.values():
+		if is_instance_valid(grave) and not grave.is_dying():
+			out.append(grave)
+	return out
+
+
+## 立刻清掉一座墓碑（关卡脚本 / 清场用；咬咬碑走 `GraveStone.die()` 自己淡出）
+func remove_grave(grave: GraveStone) -> void:
+	if grave == null or not is_instance_valid(grave):
+		return
+	grave.remove_now()
+
+
+func _on_grave_removed(grave: GraveStone) -> void:
+	var key := cell_key(grave.lane, grave.col)
+	if _graves.get(key) == grave:
+		_graves.erase(key)
+
+
+## 最后一波之后从墓碑里爬僵尸（原版 `Board::SpawnZombiesFromGraves()`）
+##
+## 每座**已经立起来**的墓碑冒一只普通 / 路障（按 `pick_weight` 抽），
+## 落点 = 墓碑那一格（原版 `GridToPixelX - 25`），并播 `rise` 抬起动画。
+func _spawn_zombies_from_graves() -> void:
+	var graves := get_graves()
+	if graves.is_empty() or _closing:
+		return
+	var spawned := 0
+	for grave: GraveStone in graves:
+		if not grave.is_risen():
+			continue
+		var zombie_id := _pick_grave_zombie_type()
+		if zombie_id == &"":
+			continue
+		if spawn_zombie_from_grave(zombie_id, grave.lane, grave.col, _grave_rise_wave) != null:
+			spawned += 1
+	Log.info("墓碑：最后一波之后从墓碑里爬出 %d 只僵尸" % spawned)
+	_check_battle_cleared()
+
+
+## 放一只从墓碑里爬出来的僵尸：落点压在墓碑这一格，进场即 `rise`（原版 `Zombie::RiseFromGrave()`）
+func spawn_zombie_from_grave(zombie_id: StringName, lane: int, col: int,
+		wave_number: int = 0, rise_seconds: float = 0.0) -> Zombie:
+	if map == null:
+		return null
+	## 落点照原版 `mPosX = GridToPixelX(col, row) - 25`；y 由 `spawn_summoned_zombie()` 按行算
+	var at := Vector2(map.get_plant_anchor(col, lane).x - 25.0, 0.0)
+	var zombie := spawn_summoned_zombie(zombie_id, lane, at, wave_number)
+	if zombie == null:
+		return null
+	zombie.rise_from_grave(zombie.position, rise_seconds)
+	return zombie
+
+
+## 墓碑僵尸的类型：只在「本关允许 + 有权重」的普通 / 路障里按权重抽
+## （原版 `PickGraveRisingZombieType()`：有墓碑就不放铁桶）
+func _pick_grave_zombie_type() -> StringName:
+	var candidates: Array[StringName] = []
+	var weights: Array[int] = []
+	var total := 0
+	for zombie_id: StringName in [&"pvz:normal", &"pvz:cone"]:
+		if not level.get_allowed_zombies(registries).has(zombie_id):
+			continue
+		var def := ZombieRegistry.find(registries, zombie_id)
+		if def == null or def.pick_weight <= 0:
+			continue
+		candidates.append(zombie_id)
+		weights.append(def.pick_weight)
+		total += def.pick_weight
+	if candidates.is_empty() or total <= 0:
+		return &""
+	var roll := _spawn_rng.randi_range(0, total - 1)
+	for index in candidates.size():
+		roll -= weights[index]
+		if roll < 0:
+			return candidates[index]
+	return candidates[candidates.size() - 1]
+#endregion
+
+
+#region 锤子（打僵尸）
+## 锤子落点判定（原版 `Challenge::WhackAZombieMouseDown()`）：圆心 = 鼠标上方 20 px，半径 45
+##
+## 从场上所有活僵尸里挑**画得最靠上**的一只（原版按 render order 从后往前找）：
+## 命中后调 `Zombie.take_hammer_hit()`（有头盔先吃 900，没有直接死），返回被砸的那只。
+func whack_zombie_at(point: Vector2, radius: float = 45.0) -> Zombie:
+	if _closing:
+		return null
+	var center := point + Vector2(0.0, -20.0)
+	var best: Zombie = null
+	for zombie: Zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
+			continue
+		if not _circle_hits_rect(center, radius, zombie.get_hit_rect()):
+			continue
+		if best == null or zombie.z_index >= best.z_index:
+			best = zombie
+	if best == null:
+		return null
+	best.take_hammer_hit()
+	return best
+
+
+## 圆与矩形是否相交（点到矩形最近点 ≤ 半径）
+static func _circle_hits_rect(center: Vector2, radius: float, rect: Rect2) -> bool:
+	var nearest := center.clamp(rect.position, rect.position + rect.size)
+	return center.distance_to(nearest) <= radius
+#endregion
+
+
 #region 僵尸
 ## 放一只僵尸到某一行：成功返回实体（已入树），失败返回 null
 ##
@@ -582,14 +875,9 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0,
 	zombie.set_shadow_night(is_night_stage())
 	zombie.from_wave = maxi(wave_number, 0)
 	zombie.set_cell(lane)
-	var offset := _spawn_rng.randf_range(0.0, ZOMBIE_SPAWN_RANDOM_OFFSET) + extra_offset_x
+	var offset := _spawn_offset_x(zombie_id) + extra_offset_x
 	zombie.position = get_zombie_spawn_position(lane) + Vector2(offset, 0.0)
-	get_battlefield().add_child(zombie)
-	_zombies.append(zombie)
-	_spawned_zombies += 1
-	zombie.died.connect(_on_zombie_died.bind(zombie))
-	zombie.removed.connect(_on_zombie_removed.bind(zombie))
-	zombie.reached_house.connect(_on_zombie_reached_house.bind(zombie))
+	_register_zombie(zombie)
 	zombie_spawned.emit(zombie)
 	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNED, {
 		"zombie": zombie,
@@ -597,6 +885,50 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0,
 		"zombie_id": zombie_id,
 	})
 	return zombie
+
+
+## 定点召唤一只僵尸（舞王叫伴舞）：位置由召唤者给，不走出场随机错开，但仍进存活表
+##
+## 与 [method spawn_zombie] 共用 [method _register_zombie]：召唤出来的伴舞会参与清场判定，
+## 不会出现「舞王死了、伴舞还活着却已经判胜」。
+func spawn_summoned_zombie(zombie_id: StringName, lane: int, at: Vector2,
+		wave_number: int = 0) -> Zombie:
+	if _closing:
+		return null
+	if lane < 0 or lane >= get_row_count():
+		Log.warn("战斗管理器：召唤僵尸行号越界（%d / 共 %d 行）" % [lane, get_row_count()])
+		return null
+	var zombie := ZombieRegistry.create_zombie(registries, zombie_id)
+	if zombie == null:
+		return null
+	zombie.set_shadow_night(is_night_stage())
+	zombie.from_wave = maxi(wave_number, 0)
+	zombie.set_cell(lane)
+	var y := at.y
+	if map != null:
+		y = map.get_zombie_y(at.x, lane)
+	zombie.position = Vector2(at.x, y)
+	_register_zombie(zombie)
+	zombie_spawned.emit(zombie)
+	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNED, {
+		"zombie": zombie,
+		"lane": lane,
+		"zombie_id": zombie_id,
+		"summoned": true,
+	})
+	return zombie
+
+
+## 入树 + 记账 + 接事件 + 注入召唤服务（普通出场与召唤共用）
+func _register_zombie(zombie: Zombie) -> void:
+	get_battlefield().add_child(zombie)
+	_zombies.append(zombie)
+	_spawned_zombies += 1
+	zombie.died.connect(_on_zombie_died.bind(zombie))
+	zombie.removed.connect(_on_zombie_removed.bind(zombie))
+	zombie.reached_house.connect(_on_zombie_reached_house.bind(zombie))
+	## 业务组件（舞王）只拿一个 Callable，不反向 import BattleManager
+	zombie.summon_service = Callable(self, "spawn_summoned_zombie")
 
 
 ## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）
@@ -609,6 +941,16 @@ func get_zombie_spawn_position(lane: int) -> Vector2:
 	if map != null:
 		y = map.get_zombie_y(x, lane)
 	return Vector2(x, y)
+
+
+## 入场时相对出生点的横向错开（原版 `ZombieInitialize()` 的 `mPosX` 口径）
+##
+## 撑杆跳单独一支：`WIDE_BOARD_WIDTH + 70 + Rand(10)`，比普通僵尸多站 90px、随机只有 10px。
+func _spawn_offset_x(zombie_id: StringName) -> float:
+	if zombie_id == &"pvz:pole_vaulter":
+		return POLE_VAULTER_SPAWN_EXTRA \
+			+ _spawn_rng.randf_range(0.0, POLE_VAULTER_SPAWN_RANDOM)
+	return _spawn_rng.randf_range(0.0, ZOMBIE_SPAWN_RANDOM_OFFSET)
 
 
 ## 让本场小推车从屏幕外依次滚进来（按行从下到上发车，间隔 0.05 秒）
@@ -836,7 +1178,20 @@ func _on_flow_wave_started(wave: int, total: int, is_flag: bool) -> void:
 func _on_flow_all_waves_spawned() -> void:
 	all_waves_spawned.emit()
 	CoreEvents.emit(CoreEvents.BATTLE_ALL_WAVES_SPAWNED, {})
+	## 夜晚关：最后一波之后 2.1 秒，剩下的墓碑各爬一只僵尸（原版 `mRiseFromGraveCounter`）
+	if _is_night_stage_with_graves():
+		_grave_rise_left = GRAVE_RISE_DELAY
+		_grave_rise_wave = flow.wave if flow != null else 0
 	_check_battle_cleared()
+
+
+## 本场是夜晚关且立着墓碑（原版 `StageHasGraveStones()`）
+##
+## 打僵尸自己排「最后一波 = 墓碑齐出」，不能再套这一支（否则 12 波后会凭空多出一轮）。
+func _is_night_stage_with_graves() -> bool:
+	if level != null and not level.rise_zombies_from_graves:
+		return false
+	return not _graves.is_empty() and is_night_stage()
 
 
 func _emit_finished(won: bool) -> void:
@@ -849,11 +1204,24 @@ func _emit_finished(won: bool) -> void:
 
 
 #region 内部：实体事件
+## 登记一株植物到格子的栈里（`stack_level` 由调用方按现有层数先写好）
+func _register_plant(plant: Plant, lane: int, col: int) -> void:
+	var key := cell_key(lane, col)
+	var stack: Array = _plant_cells.get(key, [])
+	stack.append(plant)
+	_plant_cells[key] = stack
+	plant.update_z_index()
+
+
 func _on_plant_removed(plant: Plant) -> void:
 	_plants.erase(plant)
 	var key := cell_key(plant.lane, plant.col)
-	if _plant_cells.get(key) == plant:
+	var stack: Array = _plant_cells.get(key, [])
+	stack.erase(plant)
+	if stack.is_empty():
 		_plant_cells.erase(key)
+	else:
+		_plant_cells[key] = stack
 	plant_removed.emit(plant)
 	CoreEvents.emit(CoreEvents.BATTLE_PLANT_REMOVED, {
 		"plant": plant,
@@ -881,6 +1249,9 @@ func _check_battle_cleared() -> void:
 	if flow == null or not flow.is_running():
 		return
 	if not flow.all_waves_are_spawned:
+		return
+	## 墓碑里还有僵尸没爬出来（原版 `AreAnyZombiesOnScreen()` 把 `mRiseFromGraveCounter` 也算在场）
+	if _grave_rise_left > 0.0:
 		return
 	if _spawned_zombies <= 0:
 		return

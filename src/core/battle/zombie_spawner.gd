@@ -59,6 +59,11 @@ func setup(battle_manager: BattleManager, registries: ModRegistries) -> bool:
 	_registries = registries
 	_rng.randomize()
 	_allowed = manager.level.get_allowed_zombies(registries)
+	## 打僵尸没有常规出怪表：僵尸由关卡脚本从墓碑里一只只放（见 `WhackAZombieDirector`）
+	if manager.is_whack_level():
+		_wave_plan.clear()
+		Log.info("出怪系统：打僵尸关跳过常规出怪表（墓碑放怪由关卡接管）")
+		return true
 	_build_wave_plan()
 	if not manager.wave_started.is_connected(_on_wave_started):
 		manager.wave_started.connect(_on_wave_started)

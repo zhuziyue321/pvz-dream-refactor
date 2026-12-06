@@ -130,6 +130,14 @@ var camera_init_x: float = NAN
 ## 本关允许出现的僵尸（`zombie` 表 id，原版 `gZombieAllowedLevels` 的一行）；
 ## 留空 = 按 `starting_level <= 本关` 兜底（模组关卡不用抄这张表）
 var allowed_zombies: Array[StringName] = []
+## 开场墓碑（原版 `Board::AddGraveStones()`）：夜晚关才有，流程里 `spawn_graves()` 那一步摆出来
+##
+## 每项 = `{col: int, count: int}`：第 `col` 列随机挑 `count` 行立墓碑。
+## 原版冒险 2-1~2-4：
+##   2-1 / 2-2 / 2-3 → 第 6 列 1 座、第 7 列 1 座、第 8 列 2 座（4 座）；
+##   2-4            → 第 5 列 1 座、第 6 列 1 座、第 7 列 2 座、第 8 列 3 座（7 座）。
+## 墓碑挡种植、只有咬咬碑能种在上面；最后一波之后每座还会爬一只僵尸。
+var grave_stones: Array[Dictionary] = []
 
 #region 特殊模式开关（迷你游戏 / 传送带 / 保龄球）
 ## 传送带卡槽（原版 `mSeedBank->mConveyorBelt`）：卡不从阳光买，按时间从右侧滑进来
@@ -154,6 +162,12 @@ var show_shovel: bool = true
 var flag_wave_gap: bool = false
 ## 坚果保龄球模式：手持卡点草坪不是种植，而是沿该行发射一颗保龄坚果
 var is_bowling: bool = false
+## 打僵尸模式：空手点草坪 = 挥锤砸僵尸（`battle_screen` 画锤子光标）；
+## 出怪不走常规出怪表，由关卡脚本每隔几秒从墓碑里放（原版 `WhackAZombieSpawning()`）
+var is_whack_a_zombie: bool = false
+## 最后一波之后，剩下的墓碑是否各爬一只僵尸（原版夜晚关 `mRiseFromGraveCounter`）；
+## 打僵尸自己排最后一波，要关掉
+var rise_zombies_from_graves: bool = true
 #endregion
 
 ## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
@@ -475,6 +489,17 @@ func set_sod_layers(layers: Array[Dictionary], rolls: Array[Dictionary] = []) ->
 ## 铺草皮（原版首周目 1-1：镜头归位后才起卷，2 秒铺完）
 func roll_sod() -> void:
 	await _run_event(BattleEventRollSod.new(), "铺草皮")
+
+
+## 立本关的墓碑（原版 `CutScene` 的 `TimeGraveStoneStart` 那一拍：镜头归位后从土里升起来）
+##
+## 夜晚关排在 `camera_back()` 之后、`set_seed_bank()` / `choose_card()` 之前：
+## 墓碑升起的同时卡槽 / 选卡照常往下走（原版也是并行的，不阻塞过场）。
+## 没有 `grave_stones` 的关调这一步是空操作。
+func spawn_graves() -> void:
+	var event := BattleEventSpawnGraves.new()
+	event.graves = grave_stones
+	await _run_event(event, "设置墓碑")
 
 
 ## 让小推车从屏幕外滚进来（不等到位，流程继续往下走）

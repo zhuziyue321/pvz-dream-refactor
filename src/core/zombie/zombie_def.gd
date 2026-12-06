@@ -22,6 +22,14 @@ const ROLE_RISE := &"rise"
 ## 撑杆跳：起跳前跑（`run`）、腾空（`jump`）；落地后回到 `walk`
 const ROLE_RUN := &"run"
 const ROLE_JUMP := &"jump"
+## 读报僵尸：报纸破了以后没有报纸的两套动作
+const ROLE_WALK_NOPAPER := &"walk_nopaper"
+const ROLE_EAT_NOPAPER := &"eat_nopaper"
+const ROLE_GASP := &"gasp"
+## 舞王 / 伴舞：入场太空步、召唤定格、举手的循环
+const ROLE_MOONWALK := &"moonwalk"
+const ROLE_POINT := &"point"
+const ROLE_ARMRAISE := &"armraise"
 
 ## 默认走路速度区间（原版 `Zombie::PickRandomSpeed()` 的兜底分支 `RandRangeFloat(0.23f, 0.37f)`）
 ##
@@ -41,6 +49,15 @@ const NO_BODY_PARTS_IDS: Array[StringName] = [
 	&"pvz:redeye_gargantuar",
 	&"pvz:bobsled",
 ]
+
+## 原版 `Zombie::GetDrawPos()` 里 `mImageOffsetX/Y` 的按类型再偏移（画的时候整体挪，不影响逻辑坐标）
+##
+## 撑杆跳 `(-6, -11)`：原版 `mZombieType == ZOMBIE_POLEVAULTER` 那一支，让站姿比普通僵尸高一点。
+## 其余类型原版不加偏移，这里也不加（别把这张表当「贴图微调」用）。
+const DRAW_OFFSETS := {
+	&"pvz:pole_vaulter": Vector2(-6.0, -11.0),
+	&"pvz:football": Vector2(0.0, -16.0),
+}
 
 ## 角色 → 依次尝试的动作后缀
 ##
@@ -93,6 +110,14 @@ var ticks_per_frame: int = 0
 ## 0 = 原版默认分支 `RandRangeFloat(24.0, 30.0)`（每次死亡现抽）；
 ## 橄榄球 / 蹦极 24、巨人 14、矿工 18、雪人 14、僵王 18 … 这些定速类型显式写。
 var death_rate: float = 0.0
+## 啃食动画帧率（原版 `Zombie::UpdateAnimSpeed()` 的 `ApplyAnimRate`）
+##
+## 0 = 普通僵尸的 36 fps；撑杆跳 20（`UpdateAnimSpeed()` 里单独一条类型分支）。
+var eat_rate: float = 0.0
+## 啃食动画里的两个咬合时间点（原版 `Zombie::Animate()` 的 `aLeftHandTime` / `aRightHandTime`）
+##
+## 空 = 0.14 / 0.68（普通僵尸的 `Zombie_eat` 骨架）；撑杆跳 0.38 / 0.80（手臂长、动作慢）。
+var chew_phases: Array[float] = []
 ## 头盔血量上限（原版 `mHelmHealth`；0 = 没有头盔：路障 370 / 铁桶 1100）
 var helmet_health: int = 0
 ## 头盔种类（`cone` / `bucket`）：决定藏哪个部件、掉落粒子和破损贴图
@@ -104,6 +129,14 @@ var shield_kind: StringName = &""
 ## 撑杆跳起跳判定框（原版 `mZombieAttackRect = Rect(-29, 0, 70, 115)`）；
 ## `Vector2.ZERO` 尺寸 = 不是撑杆跳，按普通攻击框
 var vault_rect: Rect2 = Rect2()
+## 啃食 / 咬合判定框（原版 `mZombieAttackRect`）；空矩形 = 普通僵尸 `Rect(50, 0, 20, 115)`
+##
+## 读报僵尸读报时是 `Rect(20, 0, 50, 115)`（报纸伸得更远），橄榄球是 `Rect(50, 0, 57, 115)`。
+var attack_rect: Rect2 = Rect2()
+## 受击 / 子弹碰撞框（原版 `mZombieRect`）；空矩形 = 普通僵尸 `Rect(36, 0, 42, 115)`
+##
+## 橄榄球比普通僵尸宽（`Rect(50, 0, 57, 115)`），子弹更容易擦到。
+var zombie_rect: Rect2 = Rect2()
 ## 额外标记：`is_boss` / `is_aquatic` / `is_flying` / `is_pole_vaulter` / `has_flag_pole`
 var flags: Dictionary = {}
 ## 默认隐藏的部件名前缀（原版 render group HIDDEN）
@@ -135,11 +168,15 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 	def.walk_speed_max = maxf(def.walk_speed_max, def.walk_speed_min)
 	def.ticks_per_frame = maxi(int(data.get("ticks_per_frame", 0)), 0)
 	def.death_rate = maxf(float(data.get("death_rate", 0.0)), 0.0)
+	def.eat_rate = maxf(float(data.get("eat_rate", 0.0)), 0.0)
+	def.chew_phases = _to_floats(data.get("chew_phases", []))
 	def.helmet_health = maxi(int(data.get("helmet_health", 0)), 0)
 	def.helmet_kind = StringName(data.get("helmet", ""))
 	def.shield_health = maxi(int(data.get("shield_health", 0)), 0)
 	def.shield_kind = StringName(data.get("shield", ""))
 	def.vault_rect = _to_rect(data.get("vault_rect", []))
+	def.attack_rect = _to_rect(data.get("attack_rect", []))
+	def.zombie_rect = _to_rect(data.get("zombie_rect", []))
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
@@ -153,6 +190,15 @@ static func _to_names(raw: Variant) -> PackedStringArray:
 	if raw is Array:
 		for item: Variant in raw:
 			out.append(String(item))
+	return out
+
+
+## `[0.38, 0.8]` → `Array[float]`；结构不对时返回空数组（= 用默认时间点）
+static func _to_floats(raw: Variant) -> Array[float]:
+	var out: Array[float] = []
+	if raw is Array:
+		for item: Variant in raw:
+			out.append(float(item))
 	return out
 
 
@@ -207,6 +253,23 @@ func is_pole_vaulter() -> bool:
 	return bool(flags.get(&"is_pole_vaulter", false))
 
 
+## 夜晚三种：读报 / 橄榄球 / 舞王（伴舞由舞王召唤，不单独出怪）
+func is_newspaper() -> bool:
+	return id == &"pvz:newspaper"
+
+
+func is_football() -> bool:
+	return id == &"pvz:football"
+
+
+func is_dancer() -> bool:
+	return id == &"pvz:dancer"
+
+
+func is_backup_dancer() -> bool:
+	return id == &"pvz:backup_dancer"
+
+
 ## 原版 `Zombie::CanLoseBodyParts()`：会不会掉胳膊 / 掉头
 ##
 ## 排除冰车 / 蹦极 / 投石车 / 巨人 / 红眼巨人 / 僵王 / 飞行 / 带雪橇的雪橇队；
@@ -244,6 +307,11 @@ func get_board_edge() -> float:
 ## 旗帜僵尸：要往 `Zombie_flaghand` 上挂旗杆（原版 `AttachReanim`）
 func has_flag_pole() -> bool:
 	return bool(flags.get(&"has_flag_pole", false))
+
+
+## 按类型取绘制偏移；没有就是 `Vector2.ZERO`
+static func get_draw_offset(zombie_id: StringName) -> Vector2:
+	return DRAW_OFFSETS.get(zombie_id, Vector2.ZERO)
 
 
 func has_helmet() -> bool:

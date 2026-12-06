@@ -48,6 +48,14 @@ func setup(host: Zombie, def: ZombieDef) -> void:
 	speed = randf_range(def.walk_speed_min, def.walk_speed_max)
 
 
+## 按原版 `PickRandomSpeed()` 的**默认分支**重抽速度（0.23~0.37）
+##
+## 只给「出场之后要换速度段」的类型用：撑杆跳落地时 `StartWalkAnim()` 会再抽一次，
+## 那之后它就是普通僵尸的走速，不再是起跳前的 0.66~0.68。
+func roll_default_speed() -> void:
+	speed = randf_range(ZombieDef.DEFAULT_WALK_SPEED_MIN, ZombieDef.DEFAULT_WALK_SPEED_MAX)
+
+
 ## 平均每 tick 位移（px/tick；实际推进逐帧读动画，这里只给量级 / 回归用）
 ##
 ## 有 `_ground` 轨道：一个循环走完整段位移的距离除以循环时长（= `0.47 × mVelX × 帧数/(帧数-1)`）；
@@ -89,6 +97,12 @@ func _process(delta: float) -> void:
 		return
 	_zombie.position.x += _take_step(delta) * _forward_sign()
 	_follow_row_y(delta)
+	## 被迷糊菇策反：朝右走出棋盘就消失（原版 `mMindControlled` 的右沿处理）
+	if _zombie.is_mind_controlled():
+		if _zombie.position.x >= Zombie.MIND_CONTROL_EXIT_X:
+			passive = true
+			_zombie.leave_field()
+		return
 	## 原版 `CheckForBoardEdge()` 的 `aEdgeX` 按类型取（普通 -100 / 撑杆 -150 / 冰车 -175 …）
 	var edge := BOARD_EDGE
 	if _zombie.definition != null:

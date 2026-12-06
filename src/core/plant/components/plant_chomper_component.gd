@@ -1,47 +1,54 @@
 class_name PlantChomperComponent
 extends PlantBehaviorComponent
-## 大嘴花：照原版 `Plant::UpdateChomper()` 的状态机。
+## 大嘴花：照原版 `Plant::UpdateChomper()` 的四个状态（READY / BITING / DIGESTING / SWALLOWING）。
 ##
-##   READY    ：右侧一格多（`Rect(mX + 80, mY, 40, 格高)`）有僵尸 → 播 `bite`，等 70 tick；
-##   BITING   ：0.7 秒后把目标一口吞掉（原版 `DieWithLoot()`，这里走 `Zombie.die()`），
-##              切 `chew` 循环，开始消化；
-##   DIGESTING：4000 tick（40 秒）后播 `swallow`；
-##   SWALLOWING：`swallow` 播完回 `idle`，重新 READY。
+## 节拍（全部是原版 tick 口径，100 tick/s）：
+##   · 待机：同行前方 `Rect(mX + 80, mY, 40, mHeight)` 里出现目标（还要过
+##     `EffectedByDamage(GROUND | DOG)`、且目标必须还有头）→ 播 `anim_bite`（24 fps）并等 **70 tick**；
+##   · 咬下那一帧（原版 `mStateCountdown == 0`）**重新找一次目标**：咬之前那 0.7 秒里目标可能已走开 /
+##     被别的植物打死，原版此刻找不到就走 `BITING_MISSED`（咬空），找到就吞掉；
+##   · 吞掉之后**等咬合动画播完**（原版 `mLoopCount > 0`）才切 `anim_chew`（15 fps）；
+##   · 消化 **4000 tick**（40 秒）→ `anim_swallow`（12 fps，一次性）→ 回待机；
+##   · 咬空则播完咬合动画直接回待机，**不进消化**（原版 `BITING_MISSED` 分支）。
 ##
-## 原版的额外射程（目标正在啃植物时攻击框左扩 60）也保留：同行僵尸在啃东西时能被咬到。
-## 咬合那一下照原版播 `FOLEY_BIGCHOMP`（咬空的也响）；被咬的如果是巨人 / 冰车那一类，
-## 原版只扣 40 点、另播 `FOLEY_SPLAT`、不吞 —— 这些类型还没落地，等它们的场景接上再补。
-## 没接的细节：头盔 / 护盾 / 长杆 / 报纸的「先掉再吞」、被吞僵尸的掉头演出，
-## 见 `docs/模块/植物.md`。
+## 咬下时的目标是「咬下这一刻」重新找的那一只，不再用 0.7 秒前锁定的那只。
+## 巨人 / 冰车这类原版只咬 40 点、走 `BITING_MISSED` 的特殊种等它们接进来再补分支。
 
-## 咬下去前的前摇（原版 `mStateCountdown = 70`）
+## 原版 `mStateCountdown = 70`：起手到咬下
 const BITE_TICKS := 70
-## 原版 `UpdateChomper()` 咬合时的 `FOLEY_BIGCHOMP`（`TodFoley.cpp` 记的 -2 dB）
-const BITE_FOLEY := "res://pak/sounds/bigchomp.ogg"
-const BITE_FOLEY_VOLUME_DB := -2.0
-## 消化时间（原版 `mStateCountdown = 4000`）
-const CHEW_TICKS := 4000
-## 原版各段动画帧率
+## 原版消化 `mStateCountdown = 4000`
+const DIGEST_TICKS := 4000
+## 原版 `GetPlantAttackRect(WEAPON_PRIMARY)` 的大嘴花分支：`Rect(mX + 80, mY, 40, mHeight)`
+const BITE_RECT := Rect2(Vector2(80.0, 0.0), Vector2(40.0, 80.0))
+## 原版 `FindTargetZombie()`：目标正在啃东西 / 大嘴花自己在咬时，攻击框左扩 60
+const BITE_EXTRA_RANGE := 60.0
+## 原版 `GetDamageRangeFlags()`：`DAMAGES_GROUND | DAMAGES_DOG`
+const BITE_DAMAGE_FLAGS := DamageRangeFlags.GROUND | DamageRangeFlags.DOG
+## 原版 `PlayBodyReanim("anim_bite", ..., 24.0f)` / `anim_chew` 15 / `anim_swallow` 12
 const BITE_ANIM_FPS := 24.0
 const CHEW_ANIM_FPS := 15.0
 const SWALLOW_ANIM_FPS := 12.0
 ## R2GA 转出的 `.tres` 是 reanim 的 12 fps
 const REANIM_FPS := 12.0
-## 攻击框：原版 `Rect(mX + 80, mY, 40, mHeight)`
-const BITE_RECT := Rect2(80.0, 0.0, 40.0, 80.0)
-## 目标正在啃植物时，攻击框再向左扩这么多（原版 `aRect.mX -= 60`）
-const EATING_REACH := 60.0
+## 原版 `FOLEY_BIGCHOMP`：咬下那一下（咬中 / 咬空都响）
+const BIG_CHOMP_SOUND := "res://pak/sounds/bigchomp.ogg"
+## 原版 `FOLEY_SPLAT`：只咬得动 40 点的硬目标（巨人 / 冰车…）
+const SPLAT_SOUND := "res://pak/sounds/splat.ogg"
+## 原版对巨人 / 冰车 / 投石车 / 雪橇队只咬 40 点（否则一口吞）
+const HARD_TARGET_DAMAGE := 40
 
-enum State { READY, BITING, DIGESTING, SWALLOWING }
+enum State { READY, BITING, BITE_SETTLED, DIGESTING, SWALLOWING }
 
-var _state := State.READY
+var _state: State = State.READY
+## 当前阶段的剩余秒数（BITING 是咬下倒计时；BITE_SETTLED 是「咬合动画剩余」；
+## DIGESTING 是消化剩余；SWALLOWING 是吞咽动画剩余）
 var _countdown := 0.0
-var _target: Zombie = null
+## 这一咬有没有咬中（决定咬合动画播完是进消化还是回待机）
+var _bite_hit := false
 
 
 func _ready() -> void:
-	if plant != null and plant.animator != null:
-		plant.animator.animation_finished.connect(_on_animation_finished)
+	_state = State.READY
 
 
 func _process(delta: float) -> void:
@@ -49,77 +56,159 @@ func _process(delta: float) -> void:
 		return
 	match _state:
 		State.READY:
-			var zombie := find_target()
-			if zombie != null:
-				_target = zombie
-				_state = State.BITING
-				_countdown = ticks_to_seconds(BITE_TICKS)
-				play_action(&"bite", false, BITE_ANIM_FPS / REANIM_FPS)
+			if find_target() != null:
+				_start_bite()
 		State.BITING:
 			_countdown -= delta
 			if _countdown <= 0.0:
-				_do_bite()
+				_resolve_bite()
+		State.BITE_SETTLED:
+			_countdown -= delta
+			if _countdown <= 0.0:
+				if _bite_hit:
+					_start_digest()
+				else:
+					_finish_ready()
 		State.DIGESTING:
 			_countdown -= delta
 			if _countdown <= 0.0:
-				_state = State.SWALLOWING
-				play_action(&"swallow", false, SWALLOW_ANIM_FPS / REANIM_FPS)
+				_start_swallow()
 		State.SWALLOWING:
-			pass
+			_countdown -= delta
+			if _countdown <= 0.0:
+				_finish_ready()
 
 
-#region 内部
-## 一口吞：目标还在就处决，然后切消化
-func _do_bite() -> void:
-	## 原版先 `PlayFoley(FOLEY_BIGCHOMP)`，再判目标 —— 咬空也响这一声
-	_play_sound(BITE_FOLEY, BITE_FOLEY_VOLUME_DB)
-	if _target != null and is_instance_valid(_target) and _target.is_alive():
-		_target.die()
-	_target = null
+#region 状态机
+## 起手：播 `anim_bite`（24 fps），70 tick 后咬下
+func _start_bite() -> void:
+	_state = State.BITING
+	_countdown = ticks_to_seconds(float(BITE_TICKS))
+	_bite_hit = false
+	play_action(&"bite", BITE_ANIM_FPS)
+
+
+## 咬下那一帧：重新找目标 → 吞 / 只咬 40 / 咬空；咬合动画播完再决定下一步
+func _resolve_bite() -> void:
+	_play_big_chomp()
+	## 原版这里再调一次 `FindTargetZombie()`：用**此刻**在攻击框里的那一只，
+	## 不沿用起手时锁定的目标（0.7 秒够僵尸走出去，也够别的植物把它打死）
+	var target := find_target(BITE_EXTRA_RANGE)
+	if target != null and not _is_hard_target(target):
+		target.die(DeathMethods.DEVOUR)
+		_bite_hit = true
+	elif target != null:
+		## 原版对巨人 / 冰车 / 投石车 / 雪橇队只咬 40 点（`FOLEY_SPLAT`），然后同样走「咬空」的收场
+		SoundManager.play_foley(AssetRegistry.get_audio(SPLAT_SOUND))
+		target.take_damage(DamageKeys.create(HARD_TARGET_DAMAGE, plant, 0, DamageKeys.TYPE_EAT))
+		_bite_hit = false
+	else:
+		_bite_hit = false
+	_state = State.BITE_SETTLED
+	_countdown = maxf(_action_seconds(&"bite") - ticks_to_seconds(float(BITE_TICKS)), 0.0)
+
+
+## 吞下：消化 40 秒，循环 `anim_chew`（15 fps）
+func _start_digest() -> void:
 	_state = State.DIGESTING
-	_countdown = ticks_to_seconds(CHEW_TICKS)
-	play_action(&"chew", true, CHEW_ANIM_FPS / REANIM_FPS)
+	_countdown = ticks_to_seconds(float(DIGEST_TICKS))
+	play_action(&"chew", CHEW_ANIM_FPS, true)
 
 
-func _play_sound(path: String, volume_db: float = 0.0) -> void:
-	var stream := AssetRegistry.get_audio(path)
-	if stream != null:
-		SoundManager.play_sfx_with_pool(stream, volume_db)
+## 消化完：吞下去（`anim_swallow` 一次性，12 fps），播完回待机
+func _start_swallow() -> void:
+	_state = State.SWALLOWING
+	_countdown = _action_seconds(&"swallow")
+	play_action(&"swallow", SWALLOW_ANIM_FPS)
 
 
-## `swallow` 播完回待机
-func _on_animation_finished(anim_name: StringName) -> void:
-	if definition == null or not is_active() or _state != State.SWALLOWING:
-		return
-	if anim_name != definition.get_animation_name(&"swallow"):
-		return
+## 咬空 / 吞完：回待机
+func _finish_ready() -> void:
 	_state = State.READY
 	plant.play_idle()
+#endregion
 
 
-## 找目标：基础射程优先；没有再考虑「正在啃植物」的同行僵尸（射程左扩 60）
-func find_target() -> Zombie:
-	var zombie := find_zombie_in_rect(Rect2(plant.position + BITE_RECT.position, BITE_RECT.size))
-	if zombie != null:
-		return zombie
-	var wide := Rect2(plant.position + Vector2(BITE_RECT.position.x - EATING_REACH, 0.0),
-		Vector2(BITE_RECT.size.x + EATING_REACH, BITE_RECT.size.y))
+#region 查询
+## 攻击框里的目标：同行、还有头、过伤害范围位，取最靠前（x 最小）的一只
+##
+## 原版 `FindTargetZombie()` 对土豆雷 / 大嘴花 / 缠绕草会跳过 `!mHasHead` 的僵尸 —— 没头的吞不下去。
+func find_target(extra_range: float = 0.0) -> Zombie:
+	## 攻击框是**板坐标**：`BITE_RECT` 记的是相对植物原点的偏移
+	var rect := Rect2(plant.position + BITE_RECT.position, BITE_RECT.size)
+	if extra_range > 0.0:
+		rect.position.x -= extra_range
+		rect.size.x += extra_range
 	var best: Zombie = null
-	for other in get_zombies():
-		if other.lane != plant.lane or not other.is_eating():
+	for zombie in get_zombies():
+		if zombie.lane != plant.lane:
 			continue
-		if rect_overlap(wide, other.get_zombie_rect()) <= 0.0:
+		if not zombie.has_head():
 			continue
-		if best == null or other.position.x < best.position.x:
-			best = other
+		if not zombie.effected_by_damage(BITE_DAMAGE_FLAGS):
+			continue
+		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
+			continue
+		if best == null or zombie.position.x < best.position.x:
+			best = zombie
 	return best
 
 
-func play_action(role: StringName, loop: bool, speed: float = 1.0) -> void:
-	if definition == null or plant == null:
-		return
+## 一口吞不掉的（原版：巨人 / 冰车 / 投石车 / 雪橇队）。现在只有僵王能命中这一支。
+func _is_hard_target(zombie: Zombie) -> bool:
+	return zombie.is_boss()
+#endregion
+
+
+#region 演出
+## 播一段动作动画：速度按「原版 fps × 源帧长」，30 fps 的源也不会播快
+func play_action(role: StringName, fps: float, loop: bool = false) -> bool:
+	if definition == null or plant == null or plant.animator == null:
+		return false
 	var anim_name := definition.get_animation_name(role)
 	if anim_name == &"":
-		return
-	plant.play_animation(anim_name, loop, speed)
+		return false
+	## 起手动作前收掉眨眼（原版 `EndBlink()`），否则眨眼会被待机兜底拉回去
+	plant.end_blink()
+	return plant.play_animation(anim_name, loop, fps * _animation_step(anim_name))
+
+
+## 这段动作播完要多久（取不到就按 0 处理，免得卡在中间态）
+func _action_seconds(role: StringName) -> float:
+	if definition == null or plant == null or plant.animator == null:
+		return 0.0
+	var anim_name := definition.get_animation_name(role)
+	if anim_name == &"":
+		return 0.0
+	var length := plant.animator.get_animation_length(anim_name)
+	if length <= 0.0:
+		return 0.0
+	var speed := _animation_step(anim_name) * _fps_for(role)
+	if speed <= 0.0:
+		return 0.0
+	return length / speed
+
+
+func _fps_for(role: StringName) -> float:
+	match role:
+		&"bite":
+			return BITE_ANIM_FPS
+		&"chew":
+			return CHEW_ANIM_FPS
+		&"swallow":
+			return SWALLOW_ANIM_FPS
+	return REANIM_FPS
+
+
+## 动画的源帧长（秒）；取不到按 12 fps 兜底
+func _animation_step(anim_name: StringName) -> float:
+	var animation := plant.animator.get_animation(anim_name) if plant.animator != null else null
+	if animation == null or animation.step <= 0.0:
+		return 1.0 / REANIM_FPS
+	return animation.step
+
+
+## 原版 `mApp->PlayFoley(FoleyType::FOLEY_BIGCHOMP)`
+func _play_big_chomp() -> void:
+	SoundManager.play_foley(AssetRegistry.get_audio(BIG_CHOMP_SOUND))
 #endregion

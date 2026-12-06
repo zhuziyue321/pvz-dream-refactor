@@ -43,13 +43,16 @@ static func ticks_to_seconds(ticks: float) -> float:
 	return ticks / TICKS_PER_SECOND
 
 
-## 本株还能不能干活（还活着、还没被释放）
+## 本株还能不能干活（还活着、还没被释放、没在白天睡觉）
 func is_active() -> bool:
-	return plant != null and is_instance_valid(plant) and plant.is_alive()
+	return plant != null and is_instance_valid(plant) and plant.is_alive() \
+			and not plant.is_asleep()
 
 
 #region 场上查询
-## 同层里还活着的僵尸（父节点里的兄弟）
+## 同层里还活着的、仍然属于僵尸阵营的僵尸（父节点里的兄弟）
+##
+## 被迷糊菇策反的僵尸已经换成植物阵营，植物这边不再把它当目标（原版 `mMindControlled` 排除）。
 func get_zombies() -> Array[Zombie]:
 	var out: Array[Zombie] = []
 	if plant == null or not is_instance_valid(plant):
@@ -59,18 +62,37 @@ func get_zombies() -> Array[Zombie]:
 		return out
 	for child: Node in parent.get_children():
 		var zombie := child as Zombie
-		if zombie != null and zombie.is_alive():
+		if zombie != null and zombie.is_alive() and zombie.is_zombie_side():
 			out.append(zombie)
 	return out
 
 
+## 同一格里压在本株下面的那株（叠种：咖啡豆下面睡着的蘑菇）
+func get_plant_under() -> Plant:
+	if plant == null or not is_instance_valid(plant):
+		return null
+	var parent := plant.get_parent()
+	if parent == null:
+		return null
+	for child: Node in parent.get_children():
+		var other := child as Plant
+		if other != null and other != plant and other.is_alive() \
+				and other.lane == plant.lane and other.col == plant.col \
+				and other.stack_level == plant.stack_level - 1:
+			return other
+	return null
+
+
 ## 在 [param rect]（板坐标）里找同行、最靠前（x 最小）的僵尸；没有返回 null
 ##
-## 原版 `Plant::FindTargetZombie()` 取攻击框里 `mX` 最小的那只（先打到最前面）。
-func find_zombie_in_rect(rect: Rect2) -> Zombie:
+## 原版 `Plant::FindTargetZombie()` 取攻击框里 `mX` 最小的那只（先打到最前面），
+## 并且要过 `EffectedByDamage(damage_flags)`：豌豆只打地面、大嘴花连水下、地雷连钻地。
+func find_zombie_in_rect(rect: Rect2, damage_flags: int = DamageRangeFlags.ALL) -> Zombie:
 	var best: Zombie = null
 	for zombie in get_zombies():
 		if zombie.lane != plant.lane:
+			continue
+		if not zombie.effected_by_damage(damage_flags):
 			continue
 		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
 			continue
@@ -83,9 +105,12 @@ func find_zombie_in_rect(rect: Rect2) -> Zombie:
 ##
 ## [param row_range] = 0 只打同行，1 = 上下各扩一行；判定用「圆心到僵尸矩形的距离 ≤ 半径」。
 ## 行过滤照原版：`row_range == 0` 时僵王不受行限制（原版 `(!IsBoss || rowDist != 0)` 那个条件）。
-func get_zombies_in_radius(center: Vector2, radius: float, row_range: int) -> Array[Zombie]:
+func get_zombies_in_radius(center: Vector2, radius: float, row_range: int,
+		damage_flags: int = DamageRangeFlags.ALL) -> Array[Zombie]:
 	var out: Array[Zombie] = []
 	for zombie in get_zombies():
+		if not zombie.effected_by_damage(damage_flags):
+			continue
 		if not (zombie.is_boss() and row_range == 0) \
 				and absi(zombie.lane - plant.lane) > row_range:
 			continue
@@ -93,6 +118,11 @@ func get_zombies_in_radius(center: Vector2, radius: float, row_range: int) -> Ar
 			continue
 		out.append(zombie)
 	return out
+
+
+## 这个组件自己管眨眼（地雷待发有独立节拍）：宿主 `Plant` 的通用眨眼计时就跳过
+func handles_own_blink() -> bool:
+	return false
 
 
 ## 矩形重叠量（原版 `GetRectOverlap()`：水平 / 垂直取小，越界按 0 处理）

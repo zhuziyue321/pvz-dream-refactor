@@ -90,7 +90,56 @@ func setup(def: PlantDef) -> bool:
 	if not _setup_scene(def.scene_path, "PlantAnimator", true):
 		return false
 	definition = def
+	_rng.randomize()
+	_idle_speed = _resolve_idle_speed(def)
+	## 整株绘制倍率（极少数偏大的植物，见 `PlantDef.draw_scale`）
+	set_draw_scale(def.draw_scale)
 	return true
+
+
+## 单场景待机倍率：原版非豌豆系是 `RandRangeFloat(10, 15)`，`params.idle_rate` 可定死
+##
+## 倍率口径按**这条动画自己的 `step`** 反算（`fps × step`），
+## 所以 12 fps 转出的 `.tres` 是 `fps / 12`，30 fps 的樱桃炸弹是 `fps / 30`（12 fps → 0.4），
+## 不会因为源帧率不同而整体播快。
+func _resolve_idle_speed(def: PlantDef) -> float:
+	var fps := float(def.get_param(&"idle_rate", 0.0))
+	if fps <= 0.0:
+		fps = _rng.randf_range(10.0, 15.0)
+	return fps * _animation_step(def.get_animation_name(PlantDef.ROLE_IDLE))
+
+
+## 某条动画的源帧长（秒）；取不到按 12 fps 兜底
+func _animation_step(anim_name: StringName) -> float:
+	if anim_name == &"":
+		return 1.0 / REANIM_FPS
+	var animation := get_animation(anim_name)
+	if animation == null or animation.step <= 0.0:
+		return 1.0 / REANIM_FPS
+	return animation.step
+
+
+## 本实例的待机播放倍率（状态机 `ROLE_IDLE` 的倍率就是它）
+func get_idle_speed() -> float:
+	return _idle_speed
+
+
+## 是否分层实例（战斗里的豌豆系）；单场景返回 false
+func is_layered() -> bool:
+	return _layered
+
+
+## 豌豆口这类挂在茎上的点，按茎轨**当前**姿势换算（原版 `GetPeaHeadOffset()` 取 `mTransX/mTransY`）
+##
+## [param point] 是茎轨在基准帧下的坐标（`PEA_MUZZLE` 那个常量）；
+## 单场景 / 没有茎轨时原样返回。
+func map_through_stem(point: Vector2) -> Vector2:
+	if not _layered or _body_layer == null:
+		return point
+	var stem := _body_layer.get_sprite(STEM_TRACK)
+	if stem == null:
+		return point
+	return stem.transform * _stem_base.affine_inverse() * point
 
 
 ## 分层装法：身体 + 头 + 眨眼三层叠播（原版豌豆系的三个 reanim 实例）
@@ -127,6 +176,9 @@ func setup_layered(def: PlantDef) -> bool:
 	_layered = true
 	_rng.randomize()
 	_idle_speed = _rng.randf_range(IDLE_RATE_MIN, IDLE_RATE_MAX) / REANIM_FPS
+	## 整株绘制倍率：分层实例缩的是三层各自的场景根（本节点只管镜像，见 `set_facing_left()`）
+	for layer: ReanimAnimator in [_body_layer, _head_layer, _blink_layer]:
+		layer.set_draw_scale(def.draw_scale)
 	## 子层先推进（priority 0），本节点后贴头 / 眨眼（见 `_process`）
 	process_priority = 10
 	_blink_countdown = _roll_blink_delay()
@@ -238,6 +290,17 @@ func set_flash(amount: float) -> void:
 	for layer in [_body_layer, _head_layer, _blink_layer]:
 		if layer != null:
 			layer.set_flash(amount)
+
+
+## 被啃定身：原版只把**身体** reanim 的 `mAnimRate` 归零，头照常（射击不受影响）
+func set_frozen(frozen: bool) -> void:
+	if not _layered:
+		super(frozen)
+		return
+	if _body_layer != null:
+		_body_layer.set_frozen(frozen)
+	if _blink_layer != null:
+		_blink_layer.set_frozen(frozen)
 #endregion
 
 
@@ -275,9 +338,16 @@ func _play_head_idle(at_seconds: float) -> bool:
 
 
 ## 头层播射击（原版 `mAnimRate = 35`，一次性）；身体层不动
+##
+## 原版 `FindTargetAndFire()` 起手先 `EndBlink()`：正在眨眼的闭眼层要当场收掉，
+## 否则闭眼会叠在射击动作上（眨眼只 3 帧，但正好卡在开火那一拍很显眼）。
 func _play_shoot_layers(speed: float) -> bool:
 	if _head_layer == null:
 		return false
+	if _blinking:
+		_blinking = false
+		_blink_layer.stop()
+		_blink_layer.hide_sprites()
 	if not _head_layer.play(_shoot_anim, false, speed):
 		Log.warn("PlantAnimator：%s 没有射击动画 %s"
 			% [String(definition.id), String(_shoot_anim)])

@@ -259,6 +259,10 @@ var _tutorial_advice: TutorialAdvice = null
 var _zombie_preview: ZombiePreview = null
 ## 坚果保龄球发射红线（首周目 1-5 要等戴夫说到保龄球才显示）
 var _bowling_stripe: TextureRect = null
+## 打僵尸：墓碑放怪 / 锤子命中
+var _whack: WhackAZombieDirector = null
+## 打僵尸：锤子光标（UILayer，屏幕坐标）
+var _hammer: HammerCursor = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 ## 教程等待条件用的计数：捡起的卡 / 收走的阳光
@@ -321,6 +325,7 @@ func _ready() -> void:
 	_create_bullet_collision()
 	_connect_sun_requests()
 	_create_hand()
+	_create_whack_system()
 	_create_placement_preview()
 	_create_operation_hints()
 	_create_debug_overlay()
@@ -782,7 +787,8 @@ func _on_sun_spawn_requested(payload: Dictionary) -> void:
 		return
 	var raw_position: Variant = payload.get("position", Vector2.ZERO)
 	var at: Vector2 = raw_position if raw_position is Vector2 else Vector2.ZERO
-	_sun_spawner.spawn_from_plant(at, int(payload.get("value", Sun.DEFAULT_VALUE)))
+	_sun_spawner.spawn_from_plant(at, int(payload.get("value", Sun.DEFAULT_VALUE)),
+		float(payload.get("scale", Sun.DEFAULT_SCALE)))
 
 
 func _exit_tree() -> void:
@@ -809,6 +815,62 @@ func _create_hand() -> bool:
 	_hand.item_cleared.connect(_on_hand_item_cleared)
 	_hand.item_triggered.connect(_on_hand_item_triggered)
 	return true
+
+
+## 打僵尸：墓碑放怪机关 + 锤子光标
+##
+## 机关挂在本场景下（只跑逻辑，不画东西）；光标挂 `UILayer`，与手持物同一套屏幕坐标。
+## 光标显示条件每帧现问 `_can_show_hammer()`：拿着卡片 / 铲子时让位，空手才露锤子。
+func _create_whack_system() -> void:
+	if _manager == null or _level_def == null or not _level_def.is_whack_a_zombie:
+		return
+	_whack = WhackAZombieDirector.new()
+	_whack.name = "WhackAZombieDirector"
+	add_child(_whack)
+	if not _whack.setup(_manager, self):
+		_whack.queue_free()
+		_whack = null
+		return
+	_hammer = HammerCursor.new()
+	_hammer.name = "HammerCursor"
+	_ui_layer.add_child(_hammer)
+	_hammer.setup(_can_show_hammer)
+	_whack.cursor = _hammer
+
+
+## 锤子光标现在该不该露：操作已放开、空手、没被选卡 / 暂停 / 图鉴 / 设置挡着
+func _can_show_hammer() -> bool:
+	if not _operation_allowed or _leaving or _level_finished:
+		return false
+	if _hand != null and _hand.has_item():
+		return false
+	return _chooser == null and not _pause_dialog.visible and _almanac == null \
+		and not SettingsPanel.is_open()
+
+
+## 打僵尸：空手点草坪 = 挥锤（原版 `Board::MouseDown()` 的 `CURSOR_TYPE_HAMMER` 分支）
+##
+## 用 `_unhandled_input`：卡槽 / 阳光 / 面板先吃掉的点击不落到草坪上，不会再补一锤。
+func _unhandled_input(event: InputEvent) -> void:
+	if _whack == null or not _operation_allowed or _leaving or _level_finished:
+		return
+	var button := event as InputEventMouseButton
+	if button == null or button.button_index != MOUSE_BUTTON_LEFT or not button.pressed:
+		return
+	if _hand != null and _hand.has_item():
+		return
+	if _chooser != null or _pause_dialog.visible or _almanac != null or SettingsPanel.is_open():
+		return
+	var map := _manager.get_map() if _manager != null else null
+	if map == null:
+		return
+	var point := get_viewport().get_mouse_position()
+	if not map.get_board_rect().has_point(point):
+		return
+	if _hammer != null:
+		_hammer.play_swing()
+	_whack.whack_at(point - map.get_battle_origin())
+	accept_event()
 
 
 ## 建「目标格子半透明幽灵」：挂进草坪层（与植物同一套 800x600 坐标），换卡 / 收起由卡的回调驱动
@@ -919,6 +981,13 @@ func _clear_zombie_preview() -> void:
 		_zombie_preview.clear()
 		_zombie_preview.queue_free()
 	_zombie_preview = null
+
+
+## 立本关的墓碑（`BattleEventSpawnGraves`）：交给管理器摆，升起动画自己走，不阻塞流程
+func spawn_graves(entries: Array[Dictionary]) -> void:
+	if _leaving or _manager == null:
+		return
+	_manager.spawn_graves(entries)
 
 
 ## 选卡：弹原版 `SeedChooserScreen`，等玩家把卡槽填满后确认（`Let's Rock!`）
@@ -1256,6 +1325,8 @@ func _pick_level_loot(loot: String) -> LootDef:
 ## 胜利后锁住草坪操作：手上拿着的卡 / 铲子放下，目标格幽灵与 HUD 铲子一起收回
 func _lock_after_win() -> void:
 	set_operation_allowed(false)
+	if _whack != null:
+		_whack.stop()
 	if _hand != null:
 		_hand.clear()
 	_clear_placement_preview()
@@ -2680,6 +2751,10 @@ func _stop_battle() -> bool:
 		return false
 	_release_pause()
 	_leaving = true
+	if _whack != null:
+		_whack.stop()
+	if _hammer != null:
+		_hammer.visible = false
 	if _timeline != null:
 		_timeline.stop()
 	if _manager != null:

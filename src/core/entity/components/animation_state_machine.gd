@@ -165,11 +165,26 @@ func play(state: StringName, force: bool = false, restart: bool = false,
 	return true
 
 
-## 重播当前状态（倍率按登记值现算）：冰冻开始 / 结束、速度变化用
+## 重播当前状态（倍率按登记值现算）：需要从第 0 帧重来的时候用
 func replay(speed: float = NO_SPEED) -> bool:
 	if _current == &"":
 		return false
 	return play(_current, false, true, speed)
+
+
+## 倍率变了但动作不变（冰冻开始 / 结束、速度变化）：只写播放器倍率，**不重播**
+##
+## 原版 `Zombie::ApplyAnimRate()` 改的是 `mAnimRate`，`mAnimTime` 原地继续；
+## 走 `replay()` 会把走 / 吃拉回第 0 帧，看着就是「减速那一下动画跳了一下」。
+func refresh_speed() -> bool:
+	if _current == &"" or _animator == null:
+		return false
+	var raw: Variant = _states.get(_current)
+	if raw == null:
+		return false
+	var entry: Dictionary = raw
+	_animator.set_play_rate(float(_resolve(entry.get("speed", 1.0))))
+	return true
 
 
 ## 外部直接播了别的动画（`Entity.play_animation()`）：状态机不再认自己记的那一段

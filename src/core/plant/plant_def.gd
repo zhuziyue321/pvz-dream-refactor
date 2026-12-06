@@ -33,7 +33,22 @@ const BEHAVIOR_BOMB := &"bomb"
 const BEHAVIOR_MINE := &"mine"
 ## 吞食：咬死近身僵尸后嚼 `params.chew_time` 秒（大嘴花）
 const BEHAVIOR_CHOMPER := &"chomper"
-
+## 坚果：只有血量 + 三段裂纹脸 / 大碎屑（坚果墙）
+const BEHAVIOR_NUT := &"nut"
+## 跳砸：找身边僵尸 → 抬头看 → 起跳压下来（窝瓜）
+const BEHAVIOR_SQUASH := &"squash"
+## 全屏冰冻：引信到点冻住全部僵尸后自己消失（冰川菇）
+const BEHAVIOR_FREEZE_BOMB := &"freeze_bomb"
+## 末日爆炸：大范围烧死 + 原地留弹坑（末日菇）
+const BEHAVIOR_DOOM := &"doom"
+## 莲叶：水上载体，别的植物可以叠在它上面
+const BEHAVIOR_LILY_PAD := &"lily_pad"
+## 咬咬碑：落地 → 咀嚼 → 咬掉本格墓碑后消失
+const BEHAVIOR_GRAVE_BUSTER := &"grave_buster"
+## 迷糊菇：被僵尸吃掉时把那只僵尸策反（本身没有每帧行为）
+const BEHAVIOR_HYPNOSIS := &"hypnosis"
+## 咖啡豆：叫醒同一格下面睡着的蘑菇后消失
+const BEHAVIOR_WAKE := &"wake"
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 
@@ -84,6 +99,12 @@ var animations: Array[StringName] = []
 ## `Plant::DrawSeedType()` 的逐植物特判决定（土豆地雷 `anim_armed`、阳光菇 `anim_bigidle`、
 ## 咖啡豆 `anim_idle` ×0.8、爆炸坚果叠红色）。场上实体照样从 `idle` 起步，这里只影响卡面。
 var card_pose: StringName = &""
+## 整株绘制倍率（1.0 = 按 reanim 原尺寸画，见 `ReanimAnimator.DRAW_SCALE_PIVOT`）
+##
+## 原版 `Plant::Draw()` 不做额外缩放，这条只为「原版贴图在 Godot 里量出来明显偏大」的个别
+## 植物准备 —— 口径对齐 `../Dream`：那边是给 `BodyCorrect` 手工挂 scale（土豆地雷 0.8、
+## 大喷菇 0.9）。卡面 / 手持幽灵 / 场上共用这一份倍率，三处不会打架。
+var draw_scale: float = 1.0
 ## 额外标记（`is_mushroom` / `is_aquatic`）
 var flags: Dictionary = {}
 
@@ -103,6 +124,7 @@ static func from_dict(data: Dictionary) -> PlantDef:
 	def.scene_path = String(data.get("scene", ""))
 	def.animations.assign(data.get("animations", []))
 	def.card_pose = StringName(data.get("card_pose", ""))
+	def.draw_scale = maxf(float(data.get("draw_scale", 1.0)), 0.01)
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()

@@ -54,6 +54,11 @@ var lifetime: float = 0.0
 var star_angles: PackedFloat32Array = PackedFloat32Array()
 ## 效果标记：`splash` / `chills` / `burns` / `stuns` / `butters` / `pierces` / `hits_plants`
 var flags: Dictionary = {}
+## 伤害范围位（`DamageRangeFlags`）：哪些状态的僵尸吃这一发（原版 `Projectile::GetDamageFlags()`）
+##
+## 豌豆 / 寒冰 / 双发是 `DAMAGES_GROUND`（1）—— 打不到腾空的撑杆跳、钻地、气球；
+## 没写走 `ALL`（还没接的特殊位移交给 `Zombie.effected_by_damage()` 兜）。
+var damage_flags: int = DamageRangeFlags.ALL
 
 
 static func from_dict(data: Dictionary) -> BulletDef:
@@ -84,6 +89,7 @@ static func from_dict(data: Dictionary) -> BulletDef:
 	var raw_flags: Variant = data.get("flags", {})
 	if raw_flags is Dictionary:
 		def.flags = (raw_flags as Dictionary).duplicate()
+	def.damage_flags = int(data.get("damage_flags", DamageRangeFlags.ALL))
 	return def
 
 

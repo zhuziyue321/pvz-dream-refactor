@@ -33,6 +33,11 @@ const MINIGAME_LEVELS: Dictionary = {
 		"adventure_level": 0,
 		"display_name": "坚果保龄球",
 	},
+	&"pvz:minigame_15_whack_a_zombie": {
+		"script": "res://src/core/battle/levels/minigame_15_whack_a_zombie.gd",
+		"adventure_level": 0,
+		"display_name": "打僵尸",
+	},
 }
 
 

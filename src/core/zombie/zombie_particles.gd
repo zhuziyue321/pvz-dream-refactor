@@ -90,6 +90,124 @@ const ARM := {
 }
 
 
+## `particles/Dust_Foot.xml` 逐字段翻译（撑杆跳跑动扬尘；6~8 颗、0.2 秒）
+##
+## 原版用 `Field Position X 0 EaseOut [10 20] / Y 0 EaseOut [-10 0]` 让尘土往右上方飘，
+## 这里没有 Position 场，折成「角度 100~110°、速度 10~22」的初速（方向 x 正 / y 略负）。
+## `ParticleAlpha [.4 .6],20 0` 的起始随机值也折成固定 0.5（`alpha_track`）。
+const DUST_FOOT := {
+	"texture": "res://pak/particles/Dust_puffs.png",
+	"cols": 3,                   ## ImageFrames 3
+	"rows": 1,
+	"row": 0,
+	"frames": 3,
+	"count_min": 6,              ## SpawnMinActive [6 8]
+	"count_max": 8,
+	"duration": 20,              ## ParticleDuration 20
+	"system_duration": 20,
+	"box_x": [0.0, 10.0],        ## EmitterBoxX [0 10]
+	"box_y": [0.0, 4.0],         ## EmitterBoxY [0 4]
+	"scale_start_min": 0.2,      ## ParticleScale [.2 .3] [.6 .8],70
+	"scale_start_max": 0.3,
+	"scale_min": 0.6,
+	"scale_max": 0.8,
+	"scale_ramp_ticks": 14.0,    ## 70% of 20 tick
+	"alpha_track": [[0.5, 0.0], [0.0, 0.2]],
+	"tint": Color(0.5, 0.4, 0.1),## ParticleRed .5 / Green .4 / Blue .1
+	"random_angle": false,
+	"angle_min": 100.0,
+	"angle_max": 110.0,
+	"speed_min": 10.0,
+	"speed_max": 22.0,
+	"friction_x": 0.0,
+	"friction_y": 0.0,
+	"accel_x": 0.0,
+	"accel_y": 0.0,
+	"random_launch_spin": true,  ## RandomLaunchSpin 1
+	"spin_min": -200.0,          ## ParticleSpinSpeed [-200 200]
+	"spin_max": 200.0,
+}
+
+## 扬尘的出生点（原版 `mX + 81, mY + 106`，相对僵尸原点）
+const DUST_FOOT_OFFSET := Vector2(81.0, 106.0)
+
+## 伴舞从地里升起：`particles/DancerRise.xml` 的「土块飞溅」一支
+##
+## 原版同一系统里还有一簇大土块（`DIRTBIG`，2 秒后落定）；这里只保留飞溅那支，
+## 大土块在草坪上滞留 2 秒会盖住僵尸，视觉噪音比原版大。
+const DANCER_RISE := {
+	"texture": "res://pak/images/dirtsmall.png",
+	"cols": 8,                   ## ImageFrames 8
+	"rows": 2,
+	"row": 1,                    ## ImageRow 1
+	"frames": 8,
+	"count_min": 10,             ## SpawnRate 50,70 0,90 → 首批约 10~14
+	"count_max": 14,
+	"duration_min": 30,          ## ParticleDuration [30 40]
+	"duration_max": 40,
+	"system_duration": 40,
+	"box_x": [-25.0, 25.0],      ## EmitterBoxX
+	"box_y": [-30.0, 0.0],       ## EmitterBoxY
+	"speed_min": 100.0,          ## LaunchSpeed [100 200]
+	"speed_max": 200.0,
+	"random_angle": true,        ## LaunchAngle [120 240]
+	"angle_min": 120.0,
+	"angle_max": 240.0,
+	"friction_x": 0.02,          ## Field Friction .02
+	"friction_y": 0.02,
+	"accel_x": 0.0,
+	"accel_y": 5.0,              ## Field Acceleration Y 5
+	"random_launch_spin": true,  ## RandomLaunchSpin 1
+	"spin_min": -1720.0,         ## ParticleSpinSpeed [-1720 1720]
+	"spin_max": 1720.0,
+	"scale_min": 0.7,            ## ParticleScale [.7 .9]
+	"scale_max": 0.9,
+	"particle_alpha_fade_from": 0.7,  ## ParticleAlpha 1,70 0
+}
+## 升起时的音效（原版 `FOLEY_GRAVESTONE_RUMBLE`）
+const GRAVESTONE_RUMBLE_FOLEY := "res://pak/sounds/gravestone_rumble.ogg"
+
+
+## 升起时在「僵尸脚下 + (60, 110)」撒一把土（原版 `PARTICLE_DANCER_RISE` 的出生点）
+static func dancer_rise(parent: Node, at: Vector2, z_index_: int) -> void:
+	if parent == null:
+		return
+	var definition: Dictionary = DANCER_RISE.duplicate()
+	definition["z_index"] = z_index_ - 1
+	TodParticle.spawn(parent, at, definition, GRAVESTONE_RUMBLE_FOLEY)
+
+## `particles/TallNutBlock.xml` 逐字段翻译（撑杆跳撞高坚果那一下的星星）
+const TALL_NUT_BLOCK := {
+	"texture": "res://pak/particles/Star40.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 6,                  ## SpawnMinActive 6 / SpawnMaxLaunched 6
+	"duration": 20,              ## ParticleDuration [20 20]
+	"system_duration": 200,      ## SystemDuration 200
+	"radius_min": 10.0,          ## EmitterRadius [10 50]
+	"radius_max": 50.0,
+	"speed_min": 100.0,          ## LaunchSpeed [100 100]
+	"speed_max": 100.0,
+	"random_angle": true,        ## LaunchAngle 恒 0 → 圆发射器随机方向
+	"angle_min": 0.0,
+	"angle_max": 0.0,
+	"scale_min": 0.2,            ## ParticleScale [.2 .4]
+	"scale_max": 0.4,
+	"alpha_track": [[1.0, 0.0], [0.0, 0.4]],  ## ParticleAlpha 1,40 0
+	"alpha_fade_from": 0.8,      ## SystemAlpha 1,80 0
+	"tint": Color(1.0, 0.9, 0.0),## ParticleRed 1 / Green .9 / Blue 0
+	"friction_x": 0.0,           ## Field Friction X/Y 0
+	"friction_y": 0.0,
+	"accel_x": 0.0,              ## Field Acceleration Y 0
+	"accel_y": 0.0,
+	"random_launch_spin": true,  ## RandomLaunchSpin 1
+	"spin_min": -1400.0,         ## ParticleSpinSpeed [-1400 1400]
+	"spin_max": 1400.0,
+}
+
+
 ## `particles/ZombieTrafficCone.xml` / `ZombiePail.xml` / `ZombieDoor.xml`
 ## 的共同骨架（三者只有角度 / 寿命 / 落地高度 / 贴图不同）
 const GEAR := {
@@ -124,6 +242,12 @@ const REANIM_TEXTURES := {
 		"res://pak/reanim/Zombie_bucket3.png"],
 	&"door": ["res://pak/reanim/Zombie_screendoor1.png", "res://pak/reanim/Zombie_screendoor2.png",
 		"res://pak/reanim/Zombie_screendoor3.png"],
+	&"football": ["res://pak/reanim/Zombie_football_helmet.png",
+		"res://pak/reanim/Zombie_football_helmet2.png",
+		"res://pak/reanim/Zombie_football_helmet3.png"],
+	&"newspaper": ["res://pak/reanim/Zombie_paper_paper1.png",
+		"res://pak/reanim/Zombie_paper_paper2.png",
+		"res://pak/reanim/Zombie_paper_paper3.png"],
 	&"pole": ["res://pak/reanim/Zombie_polevaulter_pole.png"],
 }
 
@@ -132,6 +256,8 @@ const TRACKS := {
 	&"cone": &"Anim_cone",
 	&"bucket": &"Anim_bucket",
 	&"door": &"Anim_screendoor",
+	&"football": &"Zombie_football_helmet",
+	&"newspaper": &"Zombie_paper_paper",
 	&"pole": &"Zombie_polevaulter_pole",
 }
 
@@ -154,6 +280,36 @@ static func drop_pole(zombie: Zombie) -> void:
 ## 掉头：喷一颗头 + `limbs_pop`（原版 `Zombie::DropHead()` 末尾）
 static func drop_head(zombie: Zombie) -> void:
 	_spawn(zombie, HEAD, HEAD_TRACK, HEAD_FALLBACK)
+
+
+## 撑杆跳跑动时脚下的尘土（原版 `PARTICLE_DUST_FOOT`，`UpdateZombieWalking()` 每圈
+## 0.16 / 0.67 各撒一把，位置 `(mX + 81, mY + 106)`；不挂在僵尸身上，落地就不动）
+##
+## z 排在僵尸下一层（原版传的是 `mRenderOrder - 1`）：压着植物、压在僵尸身后。
+static func dust_foot(zombie: Zombie) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	var definition: Dictionary = DUST_FOOT.duplicate()
+	definition["z_index"] = zombie.z_index - 1
+	TodParticle.spawn(parent, zombie.position + DUST_FOOT_OFFSET, definition)
+
+
+## 撑杆跳撞上高坚果 / 巨型坚果的那一下（原版 `PARTICLE_TALL_NUT_BLOCK`，在
+## `(植物 mX + 60, 植物 mY - 20)` 炸一把星星，z 压在本行僵尸之上 = `mRenderOrder + 1`）
+##
+## [param at] 已经是草坪层坐标（调用方拿植物的 `position` 算）
+static func tall_nut_block(zombie: Zombie, at: Vector2) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	var definition: Dictionary = TALL_NUT_BLOCK.duplicate()
+	definition["z_index"] = zombie.z_index + 1
+	TodParticle.spawn(parent, at, definition)
 
 
 ## 掉胳膊：喷一条手臂 + `limbs_pop`（原版 `SetupReanimForLostArm()` 尾部；
@@ -203,6 +359,19 @@ static func _gear_definition(kind: StringName, damage_index: int) -> Dictionary:
 			definition["system_duration"] = 40
 			definition["alpha_fade_from"] = 0.6
 			definition["ground_y"] = 30.0
+		&"football":
+			## `ZombieHelmet.xml`：50 tick、落地 90、反弹 .3、自转 -200~-400
+			definition["angle_min"] = 120.0
+			definition["angle_max"] = 180.0
+			definition["system_duration"] = 50
+			definition["alpha_fade_from"] = 0.8
+			definition["ground_y"] = 90.0
+		&"newspaper":
+			## `ZombieNewspaper.xml`：40 tick、无落地约束、自转 -200~-400
+			definition["angle_min"] = 120.0
+			definition["angle_max"] = 180.0
+			definition["system_duration"] = 40
+			definition["alpha_fade_from"] = 0.6
 	return definition
 
 

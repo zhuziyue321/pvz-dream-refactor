@@ -34,8 +34,29 @@ const FLASH_PEAK_TICKS := 100.0
 const FLASH_GRAYNESS_PER_TICK := 3.0
 ## additive 强度的上限口径（原版灰度是 0~255）
 const FLASH_FULL_GRAYNESS := 255.0
+## 原版 `UpdateSunShroom()`：`FOLEY_PLANTGROW`
+const GROW_SOUND := "res://pak/sounds/plantgrow.ogg"
+## 原版 `UpdateProductionPlant()` 冒阳光那一下：`FOLEY_SPAWN_SUN`
+##
+## 查 `Sexy.TodLib/TodFoley.cpp` 的映射表，`FOLEY_SPAWN_SUN` 挂的就是 `SOUND_THROW`
+## （和射手开火同一个采样，不是缺失素材）。
+const SPAWN_SUN_SOUND := "res://pak/sounds/throw.ogg"
+## 原版 `PlayBodyReanim("anim_grow", ..., 12.0f)` / `anim_bigidle` 12~15 fps
+const GROW_ANIM_FPS := 12.0
+const BIG_IDLE_RATE_MIN := 12.0
+const BIG_IDLE_RATE_MAX := 15.0
+## R2GA 转出的 `.tres` 是 reanim 的 12 fps
+const REANIM_FPS := 12.0
 
 var _sun_value := 25
+## 长大后的面值（阳光菇 15 → 25）
+var _big_sun_value := 25
+## 距长大还有多少秒（<= 0 = 不会长大）
+var _grow_left := 0.0
+var _grown := true
+var _growing := false
+## 生长动画的兜底计时（动画缺失时也能长大）
+var _grow_anim_left := 0.0
 var _countdown := 0.0
 ## 现在有多亮（单位 tick，0~100）；原版 `mEatenFlashCountdown`
 var _flash_ticks := 0.0
@@ -45,6 +66,9 @@ var _rng := RandomNumberGenerator.new()
 func setup(host: Plant, def: PlantDef) -> void:
 	super.setup(host, def)
 	_sun_value = maxi(int(param(&"sun_value", 25)), 1)
+	_big_sun_value = maxi(int(param(&"big_sun_value", _sun_value)), 1)
+	_grow_left = float(param(&"grow_time", 0.0))
+	_grown = _grow_left <= 0.0
 	_rng.randomize()
 
 
@@ -53,11 +77,21 @@ func _ready() -> void:
 	var first := _rng.randi_range(FIRST_PRODUCE_MIN_TICKS,
 		mini(FIRST_PRODUCE_MAX_TICKS, maxi(rate, FIRST_PRODUCE_MIN_TICKS)))
 	_countdown = ticks_to_seconds(float(first))
+	if plant != null and plant.animator != null:
+		plant.animator.animation_finished.connect(_on_animation_finished)
 
 
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	if _growing:
+		_advance_grow_anim(delta)
+		return
+	if not _grown:
+		_grow_left -= delta
+		if _grow_left <= 0.0:
+			_start_grow()
+			return
 	_countdown -= delta
 	_update_flash(delta)
 	if _countdown > 0.0:
@@ -81,11 +115,60 @@ func _update_flash(delta: float) -> void:
 
 
 #region 内部
+## 到点长大：播 `grow`（原版 `UpdateSunShroom()` 的 SMALL → GROWING），期间停产出
+func _start_grow() -> void:
+	_growing = true
+	_grow_anim_left = 1.0
+	plant.set_flash(0.0)
+	SoundManager.play_foley(AssetRegistry.get_audio(GROW_SOUND))
+	if not play_action(&"grow", false, GROW_ANIM_FPS / REANIM_FPS):
+		_finish_grow()
+
+
+## 生长动画兜底：动画缺失 / 信号丢了也能在 1 秒后长大
+func _advance_grow_anim(delta: float) -> void:
+	_grow_anim_left -= delta
+	if _grow_anim_left <= 0.0:
+		_finish_grow()
+
+
+## 长成：换 `bigidle` 循环，面值升到 25
+func _finish_grow() -> void:
+	if not _growing:
+		return
+	_growing = false
+	_grown = true
+	_sun_value = _big_sun_value
+	## 之后 `play_idle()`（含眨眼回待机）都站大形态
+	plant.idle_role = &"bigidle"
+	play_action(&"bigidle", true, _rng.randf_range(BIG_IDLE_RATE_MIN, BIG_IDLE_RATE_MAX) / REANIM_FPS)
+
+
+func _on_animation_finished(anim_name: StringName) -> void:
+	if not _growing or definition == null:
+		return
+	if anim_name == definition.get_animation_name(&"grow"):
+		_finish_grow()
+
+
+## 播一个动作（没有该动作时静默返回 false）
+func play_action(role: StringName, loop: bool, speed: float = 1.0) -> bool:
+	if definition == null or plant == null:
+		return false
+	var anim_name := definition.get_animation_name(role)
+	if anim_name == &"":
+		return false
+	return plant.play_animation(anim_name, loop, speed)
+
+
 ## 冒一颗：位置是板坐标（阳光层的局部坐标与之一致），生成与入账归战斗场景
 func _produce() -> void:
+	## 原版 `UpdateProductionPlant()`：先 `PlayFoley(FOLEY_SPAWN_SUN)` 再生成
+	SoundManager.play_foley(AssetRegistry.get_audio(SPAWN_SUN_SOUND), 0.0, &"foley_spawn_sun")
 	CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
 		"position": plant.position + SUN_OFFSET,
 		"value": _sun_value,
+		"scale": 1.0 if _grown else 0.5,
 		"plant": plant,
 	})
 #endregion

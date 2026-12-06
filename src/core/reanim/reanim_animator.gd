@@ -43,6 +43,12 @@ void fragment() {
 """
 ## 上面 shader 的 uniform 名
 const FLASH_PARAM := &"hit_flash"
+## 整株绘制倍率的缩放锚点（reanim 坐标 = 格子左上起算；取格子底边中点）
+##
+## 原版没有绘制倍率这一档（`Plant::Draw()` 1:1 画 reanim），倍率只给「原版贴图搬过来
+## 明显偏大」的个别植物用（`PlantDef.draw_scale`，参照 `../Dream` 的 `BodyCorrect` 手工缩放）。
+## 锚点定在底边中点是为了**底边不动、只往里收**：缩放后落位 / 影子 / 碰撞框都不用重调。
+const DRAW_SCALE_PIVOT := Vector2(40.0, 80.0)
 
 ## 生成场景的根（挂在本节点下，名字统一叫 `Body`）
 var _body: Node2D = null
@@ -58,6 +64,8 @@ var _current_name: StringName = &""
 var _manual_advance := false
 ## 是否被定格（`set_frozen()`；被啃的植物停摆用）
 var _frozen := false
+## 最近一次设定的播放倍率：解冻时按它恢复（原版改的是 `mAnimRate`，不是「回到 1.0」）
+var _speed := 1.0
 ## 换动作时的姿势混合：总时长 / 剩余（秒），对应原版 `Reanimator::PlayReanim` 的 `theBlendTime`
 var _blend_total := 0.0
 var _blend_left := 0.0
@@ -78,6 +86,12 @@ var _log_name := "ReanimAnimator"
 var _flash := 0.0
 ## 整层共用的闪白材质（植物 / 子弹一路够用；僵尸按身体 / 头盔 / 盾分三路，见子类）
 var _flash_layer_material: ShaderMaterial = null
+## 整株绘制倍率（1.0 = 按 reanim 原尺寸，见 `DRAW_SCALE_PIVOT`）
+var _draw_scale := 1.0
+## 场景根自己的位置（R2GA 场景一般是 0；缩放的位移补偿要叠在它上面，不能覆盖）
+var _body_base_position := Vector2.ZERO
+## 当前是否镜像（`set_facing_left()`；缩放与镜像都写在场景根 `scale.x` 上，必须一起算）
+var _face_left := false
 
 ## 循环口径的本地副本缓存：`{源 Animation: {LOOP_LINEAR / LOOP_NONE: Animation}}`
 ##
@@ -115,6 +129,8 @@ func _setup_scene(scene_path: String, label: String, manual_advance: bool = fals
 	_body = instance as Node2D
 	_body.name = "Body"
 	add_child(_body)
+	_body_base_position = _body.position
+	_apply_body_transform()
 	_manual_advance = manual_advance
 	_collect_nodes(_body)
 	if _players.is_empty():
@@ -193,8 +209,10 @@ func play(anim_name: StringName, loop: bool = true, speed: float = 1.0,
 		if animation != null:
 			## 循环口径按实例换副本，不写共享资源（否则卡面一播静态就把全场待机停住）
 			_apply_loop_variant(player, anim_name, animation, loop)
-		player.play(anim_name, -1.0, speed)
+		## 定格期间换动作也保持静止（原版 `mAnimRate = 0` 是挂在 reanim 上的，换层也不解除）
+		player.play(anim_name, -1.0, 0.0 if _frozen else speed)
 		_current_name = anim_name
+		_speed = speed
 		if start_time > 0.0 and animation != null and animation.length > 0.0:
 			player.seek(fmod(start_time, animation.length), true)
 		if _manual_advance:
@@ -214,7 +232,23 @@ func set_frozen(frozen: bool) -> void:
 		return
 	_frozen = frozen
 	for player: AnimationPlayer in _players:
-		player.speed_scale = 0.0 if frozen else 1.0
+		player.speed_scale = 0.0 if frozen else _speed
+
+
+## 只改播放倍率、**不动播放进度**（原版 `Zombie::ApplyAnimRate()`）
+##
+## 原版换的是 `mAnimRate`，`mAnimTime` 原地继续 —— 走路循环走到一半被冰冻，帧率当场砍半、
+## 姿势不跳。所以「倍率变了」不许走 `play()`：`play()` 会把动画拉回第 0 帧，
+## 表现就是「减速那一下动画重新起步」。
+func set_play_rate(rate: float) -> void:
+	_speed = maxf(rate, 0.0)
+	for player: AnimationPlayer in _players:
+		player.speed_scale = _speed
+
+
+## 现在是不是被定格的（`Plant.keep_eaten_freeze()` 每口续期前判一次，避免重复写）
+func is_frozen() -> bool:
+	return _frozen
 
 
 ## 播到第 0 帧后定格：卡面这类只要**静态姿势**的地方用
@@ -380,8 +414,33 @@ func get_ground_offset_x() -> float:
 
 ## 朝左/朝右：整株 / 整只镜像（reanim 只画朝右一套）
 func set_facing_left(face_left: bool) -> void:
-	if _body != null:
-		_body.scale.x = -1.0 if face_left else 1.0
+	_face_left = face_left
+	_apply_body_transform()
+
+
+## 整株绘制倍率（`PlantDef.draw_scale`；1.0 = 原样）
+##
+## 缩的是场景根 `Body`（＝整棵 reanim），不碰任何动画轨道 —— 动画每帧写的都是子节点。
+## 位移补偿按 `DRAW_SCALE_PIVOT` 折算，所以缩完**底边位置不变**，落位不用跟着改。
+func set_draw_scale(value: float) -> void:
+	_draw_scale = maxf(value, 0.01)
+	_apply_body_transform()
+
+
+## 当前整株绘制倍率
+func get_draw_scale() -> float:
+	return _draw_scale
+
+
+## 场景根的镜像 + 整株倍率：两者共用 `scale.x`，必须一处写，否则互相覆盖
+func _apply_body_transform() -> void:
+	if _body == null:
+		return
+	var direction := -1.0 if _face_left else 1.0
+	_body.scale = Vector2(_draw_scale * direction, _draw_scale)
+	_body.position = _body_base_position + Vector2(
+			(1.0 - _draw_scale) * DRAW_SCALE_PIVOT.x * direction,
+			(1.0 - _draw_scale) * DRAW_SCALE_PIVOT.y)
 
 
 ## 整只淡出（原版 `Zombie::DrawReanim()` 把 `mZombieFade` 折算成整层 alpha）：
@@ -389,6 +448,13 @@ func set_facing_left(face_left: bool) -> void:
 func set_body_alpha(alpha: float) -> void:
 	if _body != null:
 		_body.modulate.a = clampf(alpha, 0.0, 1.0)
+
+
+## 整只染色（原版 `mBodyReanim->mColorOverride`）：同样乘在场景根上，压不到动画每帧写的
+## `self_modulate`。只改 RGB，alpha 仍归 `set_body_alpha()` 管 —— 倒地淡出时染色不能被重置
+func set_body_tint(color: Color) -> void:
+	if _body != null:
+		_body.modulate = Color(color.r, color.g, color.b, _body.modulate.a)
 
 
 ## 白闪强度（0 = 原样，1 = 最亮）：原版 `mExtraAdditiveColor` 的 additive 提亮
@@ -516,6 +582,11 @@ func _begin_blend(seconds: float) -> void:
 	if seconds <= 0.0 or not _manual_advance or _current_name == &"":
 		return
 	for sprite: Sprite2D in _sprites:
+		## `_ground` 不参与混合：它是行走用的空轨道，位移由行走组件读它的逐帧位置算出来。
+		## 原版 `GetTrackVelocity("_ground")` 读的是**原始轨道**（不经 `BlendTransform`），
+		## 混进来会让起步 / 换动作的那几帧多滑一段（吃 → 走的第一帧尤其明显）。
+		if sprite == _ground_sprite:
+			continue
 		## 原版 `Reanimation::StartBlend()` 只给「当前不是空白帧」的轨道记混合起点：
 		## 这一帧不显示的部件坐标是没有意义的（例如戴夫 `talk_handing` 里藏起来的外手
 		## 烘在屏幕外 -575），拿它去插值会让手从屏幕外滑进来。只在两边都亮着时混合。
