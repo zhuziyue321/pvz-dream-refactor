@@ -141,6 +141,8 @@ var _shovel_held := false
 var _shovel_enabled := true
 ## 选卡界面是否占着卡槽位置（期间卡片与铲子都不画）
 var _chooser_mode := false
+## 失败过场是否在进行（原版 `CutScene::StartZombiesWon()`：只收菜单木牌与铲子，卡槽照画）
+var _zombies_won_mode := false
 ## 卡槽栏是否已经落到屏幕上（原版过场里它一直在屏幕上方，见 `introduce_seed_bank()`）
 var _seed_bank_revealed := false
 ## 卡槽栏没落下时也单独画铲子（1-5 首周目铲子教学：教完才把传送带放下来）
@@ -249,12 +251,21 @@ func set_chooser_mode(active: bool) -> void:
 	_apply_chooser_state()
 
 
+## 失败过场（原版 `CutScene::StartZombiesWon()`）：`mMenuButton->mBtnNoDraw = true`、
+## `mShowShovel = false`，卡槽与阳光数照画 —— 与选卡那种「卡片一起收」不同
+func set_zombies_won_mode(active: bool) -> void:
+	if _zombies_won_mode == active:
+		return
+	_zombies_won_mode = active
+	_apply_chooser_state()
+
+
 ## 把「选卡界面占屏」这一状态贴到卡槽卡片 / 铲子 / 菜单木牌上
 func _apply_chooser_state() -> void:
 	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
 		_seed_bank_ui.set_packets_visible(not _chooser_mode)
 	if _menu_button != null:
-		_menu_button.visible = not _chooser_mode
+		_menu_button.visible = not _chooser_mode and not _zombies_won_mode
 	_sync_shovel_visible()
 
 
@@ -561,7 +572,7 @@ func toggle_shovel() -> void:
 ## 例外：1-5 首周目铲子教学期间 `_shovel_independent = true`，卡槽藏着也先画铲子。
 func _sync_shovel_visible() -> void:
 	_shovel_button.visible = _shovel_enabled and not _chooser_mode \
-		and (_seed_bank_revealed or _shovel_independent)
+		and not _zombies_won_mode and (_seed_bank_revealed or _shovel_independent)
 
 
 ## 原版 `Board::DrawShovel()`：铲子拿在手上时底板上那块图标不画（光标已经带着铲子了）

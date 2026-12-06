@@ -57,6 +57,34 @@ const SFX_AWOOGA := "res://pak/sounds/awooga.ogg"
 const SFX_SIREN := "res://pak/sounds/siren.ogg"
 const SFX_HUGE_WAVE := "res://pak/sounds/hugewave.ogg"
 const SFX_FINAL_WAVE := "res://pak/sounds/finalwave.ogg"
+## 失败过场音效（原版 `SOUND_LOSEMUSIC` / `SOUND_CHOMP` ×2 / `SOUND_SCREAM`）
+const SFX_LOSE_MUSIC := "res://pak/sounds/losemusic.ogg"
+const SFX_CHOMP := "res://pak/sounds/chomp.ogg"
+const SFX_SCREAM := "res://pak/sounds/scream.ogg"
+## 失败血字动画：原版 `REANIM_ZOMBIESWON`（`pak/reanim/ZombiesWon.reanim`，R2GA 烤成一条 1 秒整轴）
+##
+## pak 里是 `ZombiesWon.jpg` + 同名 `_` 灰度蒙版，运行时不拼：蒙版已烘进 alpha 放
+## `assets/reanim/effects/zombies_won/ZombiesWon.png`（与泳池水面同一套做法）。
+const ZOMBIES_WON_SCENE := "res://assets/reanim/effects/zombies_won/ZombiesWon.tscn"
+const ZOMBIES_WON_ANIMATION := &"ALL_ANIMS"
+## 原版 `mAnimRate = 12`，reanim 数据是 24fps → 半速（12 帧血字放大正好 1 秒）
+const ZOMBIES_WON_ANIM_SPEED := 0.5
+## 失败过场时间轴（原版 `CutScene.cpp` 的 `LostTime*`，单位秒 = tick / 1000）
+const ZOMBIES_WON_PAN_START := 1.5          # LostTimePanRightStart
+const ZOMBIES_WON_PAN_SECONDS := 2.0        # LostTimePanRightEnd - Start
+const ZOMBIES_WON_CHOMP_FIRST := 5.1        # LostTimeBrainGraphicStart - 900
+const ZOMBIES_WON_CHOMP_SECOND := 5.6       # LostTimeBrainGraphicStart - 400
+const ZOMBIES_WON_SPLASH_AT := 6.0          # LostTimeBrainGraphicStart
+const ZOMBIES_WON_SHAKE_START := 7.0        # LostTimeBrainGraphicStart + 1000
+const ZOMBIES_WON_SHAKE_END := 8.0          # LostTimeShakeBrainGraphicEnd
+const ZOMBIES_WON_END := 11.0               # LostTimeEnd
+## 全屏压暗：原版两条 `fullscreen` 轨道各把 alpha 拉到 0.5（12 帧 @12fps ≈ 0.92 秒），
+## 叠两层后画面剩 0.25 → 等效 0.75 的黑。这里用一张全屏 `ColorRect` 一次淡到位。
+const ZOMBIES_WON_FADE_ALPHA := 0.75
+const ZOMBIES_WON_FADE_SECONDS := 0.9167
+## 压暗在 `FADE_Z_INDEX`(4095 胜利白场) 之下、血字之上；都压在 HUD / 手持物之上
+const ZOMBIES_WON_FADE_Z_INDEX := 4093
+const ZOMBIES_WON_SPLASH_Z_INDEX := 4094
 ## 手持植物卡时，跟手预览相对鼠标的偏移（照原版 `CursorObject`）
 ##
 ## 原版 `CursorObject::Update()` 把光标框摆在鼠标 `(-25, -35)`，`Draw()` 里植物再落在框内
@@ -246,6 +274,11 @@ var _arrow_plant_id: StringName = &""
 var _arrow_sun: Sun = null
 ## 教程「种草」闪烁期是否已开（见 `set_tutorial_sod_flash()`）
 var _sod_flash_phase := false
+
+## 失败过场是否已经起过（`_on_battle_ended` 可能被补发，只起一次）
+var _zombies_won_started := false
+## 失败过场最后压在画面上的黑场（结算面板下面那层）
+var _zombies_won_fade: ColorRect = null
 ## 教程教的是哪张卡：草皮闪烁判「手里拿的是不是它」（= 原版 `mTutorialState` 里那一步的对象）
 var _tutorial_packet_plant_id: StringName = &""
 
@@ -1587,12 +1620,13 @@ func finish_level() -> void:
 ## 战斗结束回调（`BattleManager.battle_ended`；战利品动画播完之后的唯一出口）
 ##
 ## 这里只回答「进哪个新场景」：颁奖屏（独立场景）/ 下一关 / 主菜单；
-## 输的那一路仍是本场景的文字结算面板（原版是 `DoGameOver`），失败不进新场景。
+## 输的那一路先播 11 秒失败过场再弹文字结算面板（原版 `DoGameOver()` + `GameOverDialog`，
+## 见 `模块/失败过场.md`），不切场景。
 func _on_battle_ended(payload: Dictionary) -> void:
 	if _leaving:
 		return
 	if not bool(payload.get("won", false)):
-		_show_result("僵尸吃掉了你的脑子……")
+		_play_zombies_won_cutscene()
 		return
 	var result: Dictionary = payload.get("result", {})
 	if not bool(result.get("ok", false)):
@@ -1877,6 +1911,143 @@ func _show_result(text: String) -> void:
 	_result_panel.show()
 	_set_modal(true)
 	_result_button.grab_focus()
+#endregion
+
+
+#region 失败过场（僵尸吃掉了你的脑子）
+## 整段照 `stabledecompile-master/Lawn/CutScene.cpp`：
+##
+##   `StartZombiesWon()` 停音乐换 `losemusic`、收菜单木牌与铲子、把手放下、开门内景；
+##   `UpdateZombiesWon()` 用 `LostTime*` 排时间轴 —— 1.5s 镜头右移拍房子（2s）、
+##   5.1s / 5.6s 两口啃食、6s 血字从中心爆到满屏 + 压暗 + 尖叫、7~8s 抖、
+##   11s 收字并弹 `GameOverDialog`（本作对应结算面板）。
+##
+## 原版过场里 `CutScene::Update()` 不碰 `Board`，棋盘与僵尸全部冻住：
+## 这里用整棵树暂停等价处理，过场自己的节点挂 `PROCESS_MODE_ALWAYS` 照跑；
+## 面板上「返回主菜单」走 `_stop_battle()` → `_release_pause()` 解除暂停。
+func _play_zombies_won_cutscene() -> void:
+	if _leaving or _zombies_won_started:
+		return
+	_zombies_won_started = true
+	_play_sfx(SFX_LOSE_MUSIC)
+	if _hud != null:
+		_hud.set_zombies_won_mode(true)
+		_hud.clear_shovel()
+	if _hand != null:
+		_hand.clear()
+	## 原版 `DrawHouseDoorBottom()` / `DrawHouseDoorTop()`：只在 `SCENE_ZOMBIES_WON` 里画
+	if _map != null:
+		_map.set_house_door_open(true)
+	get_tree().paused = true
+
+	await _wait_unpaused(ZOMBIES_WON_PAN_START)
+	if not is_instance_valid(self) or _leaving:
+		return
+	## 1500 → 3500 tick：棋盘被推到 `BOARD_OFFSET`，镜头右移拍房子。
+	## 镜头默认随树暂停，这段补间要自己跑完，临时改成 ALWAYS。
+	_camera.process_mode = Node.PROCESS_MODE_ALWAYS
+	_camera.move_entry()
+	await _wait_unpaused(ZOMBIES_WON_PAN_SECONDS)
+	if not is_instance_valid(self) or _leaving:
+		return
+	## 补间与计时器同帧起跑，落地那一帧可能差一点：直接写死终点再恢复跟随暂停
+	_camera.global_position = _camera.get_entry_position()
+	_camera.process_mode = Node.PROCESS_MODE_INHERIT
+
+	await _wait_unpaused(ZOMBIES_WON_CHOMP_FIRST - ZOMBIES_WON_PAN_START - ZOMBIES_WON_PAN_SECONDS)
+	if not is_instance_valid(self) or _leaving:
+		return
+	_play_sfx(SFX_CHOMP)
+	await _wait_unpaused(ZOMBIES_WON_CHOMP_SECOND - ZOMBIES_WON_CHOMP_FIRST)
+	if not is_instance_valid(self) or _leaving:
+		return
+	_play_sfx(SFX_CHOMP)
+	await _wait_unpaused(ZOMBIES_WON_SPLASH_AT - ZOMBIES_WON_CHOMP_SECOND)
+	if not is_instance_valid(self) or _leaving:
+		return
+
+	var splash := _spawn_zombies_won_splash()
+	_start_zombies_won_darken()
+	_play_sfx(SFX_SCREAM)
+	await _wait_unpaused(ZOMBIES_WON_SHAKE_START - ZOMBIES_WON_SPLASH_AT)
+	if not is_instance_valid(self) or _leaving:
+		return
+	## 放大走完就定格（原版 `PLAY_ONCE_AND_HOLD`）：血字满屏停住，只留抖动
+	if splash != null and is_instance_valid(splash):
+		splash.set_frozen(true)
+	await _shake_zombies_won(splash, ZOMBIES_WON_SHAKE_END - ZOMBIES_WON_SHAKE_START)
+	if not is_instance_valid(self) or _leaving:
+		return
+
+	await _wait_unpaused(ZOMBIES_WON_END - ZOMBIES_WON_SHAKE_END)
+	if not is_instance_valid(self) or _leaving:
+		return
+	## 原版 `SetFramesForLayer("anim_screen")`：把血字那一层切空，露出结算对话框
+	if splash != null and is_instance_valid(splash):
+		splash.queue_free()
+	_show_result("僵尸吃掉了你的脑子……")
+
+
+## 过场里的等待：`process_always = true`，整棵树暂停时照走
+func _wait_unpaused(seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	await get_tree().create_timer(seconds, true).timeout
+
+
+## 血字 `REANIM_ZOMBIESWON`：摆在棋盘原点（原版 `AddReanimation(-BOARD_OFFSET, 0, ...)`，
+## 棋盘同时被推到 +BOARD_OFFSET，两者抵消 = 屏幕左上角）；`z_index` 走屏幕演出层
+func _spawn_zombies_won_splash() -> ReanimAnimator:
+	var animator := ReanimAnimator.new()
+	animator.name = "ZombiesWon"
+	if not animator.setup_scene(ZOMBIES_WON_SCENE, "ZombiesWon"):
+		animator.free()
+		Log.warn("战斗场景：失败血字动画取不到（%s）" % ZOMBIES_WON_SCENE)
+		return null
+	animator.z_index = ZOMBIES_WON_SPLASH_Z_INDEX
+	animator.process_mode = Node.PROCESS_MODE_ALWAYS
+	var origin := Vector2.ZERO
+	if _map != null:
+		origin = _map.get_battle_origin()
+	animator.position = origin
+	_ui_layer.add_child(animator)
+	animator.play(ZOMBIES_WON_ANIMATION, false, ZOMBIES_WON_ANIM_SPEED)
+	return animator
+
+
+## 全屏压暗（原版两条 `fullscreen` 轨道各淡到 alpha 0.5，叠起来等效 0.75）
+func _start_zombies_won_darken() -> void:
+	if _zombies_won_fade != null and is_instance_valid(_zombies_won_fade):
+		return
+	var rect := ColorRect.new()
+	rect.name = "ZombiesWonFade"
+	rect.z_index = ZOMBIES_WON_FADE_Z_INDEX
+	rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.process_mode = Node.PROCESS_MODE_ALWAYS
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ui_layer.add_child(rect)
+	_zombies_won_fade = rect
+	var tween := rect.create_tween()
+	tween.tween_property(rect, "color:a", ZOMBIES_WON_FADE_ALPHA, ZOMBIES_WON_FADE_SECONDS)
+
+
+## 原版 `SetShakeOverride("ZombiesWon", 1)`：每逻辑帧把血字在 ±1px 里抖
+## （`mShakeX/Y = RandRangeFloat(-1, 1)`，7s 起抖、8s 停回原位）
+func _shake_zombies_won(splash: Node2D, seconds: float) -> void:
+	if splash == null or not is_instance_valid(splash) or seconds <= 0.0:
+		await _wait_unpaused(seconds)
+		return
+	var base := splash.position
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		if not is_instance_valid(splash):
+			return
+		splash.position = base + Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
+		## 整棵树暂停时 `process_frame` 照发（暂停只停节点 `_process`）
+		await get_tree().process_frame
+	if is_instance_valid(splash):
+		splash.position = base
 #endregion
 
 

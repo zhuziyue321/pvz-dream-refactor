@@ -86,6 +86,7 @@ process_mode = 3
 
 [node name="ResultPanel" type="PanelContainer" parent="UILayer/Overlay"]
 visible = false
+process_mode = 3
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5

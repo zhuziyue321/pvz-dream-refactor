@@ -96,6 +96,37 @@ const DEFAULT_SOD_ROLLS: Array[Dictionary] = [{
 const TINT_INTRO_TIME := 0.8
 #endregion
 
+#region 失败门内景（原版 `Board::DrawHouseDoorBottom()` / `DrawHouseDoorTop()`）
+## 判负过场里把「门里」露出来：先在地形之后画门内景，等实体画完再叠门框 ——
+## 进门的僵尸于是被门框挡住，看起来就是走进屋里。原版只在 `SCENE_ZOMBIES_WON` 里画。
+## 坐标逐张照 `Board.cpp` 的两处 `DrawImage()`，口径是原版 800x600 棋盘。
+## 屋顶（5 / 6）只有门框没有门内景，月夜屋顶按原版取 `background6_` 那张。
+const HOUSE_DOOR_ART := {
+	&"pvz:front_day": {
+		"bottom": {"path": "res://pak/images/background1_gameover_interior_overlay.png", "position": Vector2(-126.0, 225.0)},
+		"top": {"path": "res://pak/images/background1_gameover_mask.png", "position": Vector2(-130.0, 202.0)},
+	},
+	&"pvz:front_night": {
+		"bottom": {"path": "res://pak/images/background2_gameover_interior_overlay.png", "position": Vector2(-125.0, 196.0)},
+		"top": {"path": "res://pak/images/background2_gameover_mask.png", "position": Vector2(-128.0, 207.0)},
+	},
+	&"pvz:backyard": {
+		"bottom": {"path": "res://pak/images/background3_gameover_interior_overlay.png", "position": Vector2(-171.0, 241.0)},
+		"top": {"path": "res://pak/images/background3_gameover_mask.png", "position": Vector2(-172.0, 234.0)},
+	},
+	&"pvz:fog": {
+		"bottom": {"path": "res://pak/images/background4_gameover_interior_overlay.png", "position": Vector2(-172.0, 246.0)},
+		"top": {"path": "res://pak/images/background4_gameover_mask.png", "position": Vector2(-173.0, 133.0)},
+	},
+	&"pvz:roof": {
+		"top": {"path": "res://pak/images/background5_gameover_mask.png", "position": Vector2(-220.0, 81.0)},
+	},
+	&"pvz:moon_roof": {
+		"top": {"path": "res://pak/images/background6_gameover_mask.png", "position": Vector2(-220.0, 81.0)},
+	},
+}
+#endregion
+
 ## 本次装配的场景数据（未激活时为 null）
 var setting: BattleSceneSetting = null
 ## 本关允许种 / 出怪的行；空 = 全部行（1-1 首周目只有中间一行铺草皮）
@@ -128,6 +159,10 @@ var _origin := Vector2.ZERO
 var _cells: Dictionary = {}
 ## 雾层（只有 `setting.is_fog` 时存在）
 var _fog_overlay: ColorRect = null
+
+## 失败过场门内景两层（`Terrain` 之后 / `Lawn` 之后各一层；平时为 null）
+var _door_bottom: Control = null
+var _door_top: Control = null
 ## 草皮的父画布：和底图同在 `BackgroundLayer`(-10)，压在底图之上、卡槽栏(-1)之下。
 ##
 ## 草皮是**底图的一部分**（原版 `Board::DrawBackdrop()` 里和背景一起画），不能挂在
@@ -601,6 +636,60 @@ func set_fog_alpha(alpha: float) -> void:
 
 
 #region 布局
+## 失败过场开关：`true` 叠「门内景 + 门框」，`false` 拆掉两层
+##
+## 原版 `Board::DrawHouseDoorBottom()` 在地形之后画门内景、`DrawHouseDoorTop()` 在实体之后
+## 画门框，都只在 `SCENE_ZOMBIES_WON` 里。这里照同一套层级插进本节点的孩子里：
+## 下层插在 `Lawn` 之前，上层插在 `Effects` 之前。
+func set_house_door_open(open: bool) -> void:
+	if not open:
+		for layer: Control in [_door_bottom, _door_top]:
+			if layer != null and is_instance_valid(layer):
+				layer.queue_free()
+		_door_bottom = null
+		_door_top = null
+		return
+	if _door_bottom != null or _door_top != null:
+		return
+	var art: Dictionary = HOUSE_DOOR_ART.get(setting.id if setting != null else &"", {})
+	if art.is_empty():
+		## 模组自建场景没有这套老美术：静默跳过，过场其余部分照走
+		Log.info("BattleMap：该场景没有失败门内景，跳过")
+		return
+	_door_bottom = _make_door_layer("HouseDoorBottom", art.get("bottom", {}))
+	if _door_bottom != null:
+		add_child(_door_bottom)
+		move_child(_door_bottom, lawn.get_index())
+	_door_top = _make_door_layer("HouseDoorTop", art.get("top", {}))
+	if _door_top != null:
+		add_child(_door_top)
+		move_child(_door_top, effects.get_index())
+	relayout()
+
+
+## 一层门内景：一个 800x600 的画布 + 原版那张 1:1 贴图
+func _make_door_layer(node_name: String, spec: Dictionary) -> Control:
+	if spec.is_empty():
+		return null
+	var path := String(spec.get("path", ""))
+	var texture := AssetRegistry.get_texture(path)
+	if texture == null:
+		Log.warn("BattleMap：失败门内景贴图取不到（%s）" % path)
+		return null
+	var layer := Control.new()
+	layer.name = node_name
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var art := TextureRect.new()
+	art.name = "Art"
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.texture = texture
+	art.position = spec.get("position", Vector2.ZERO)
+	art.size = texture.get_size()
+	layer.add_child(art)
+	_place_layer(layer)
+	return layer
+
+
 ## 重算棋盘原点：800x600 在视口里居中（4:3 = (0,0)，16:9 的 1066x600 = (133,0)），
 ## 底图按 1:1 画在棋盘左沿再往左 [constant BACKGROUND_OFFSET_X]
 func relayout() -> void:
@@ -615,6 +704,9 @@ func relayout() -> void:
 			background.size = texture.get_size()
 	_place_layer(terrain)
 	_place_layer(lawn)
+	## 门内景跟着棋盘走（下层在草坪下、上层在实体上）
+	_place_layer(_door_bottom)
+	_place_layer(_door_top)
 	## 草皮画布跟着棋盘走（它在 BackgroundLayer 里，坐标仍是原版 800x600）
 	_place_layer(_sod_root)
 	## 天气层盖满整个视口（浓雾要罩住两侧的场景，不只棋盘）

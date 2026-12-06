@@ -141,6 +141,14 @@ func move_back_ori() -> void:
 	await move_to(get_home_position(), BACK_SECONDS)
 
 
+## 失败过场：镜头右移回「拍房子」停靠点（原版 `AnimateBoard()` 1500→3500 把棋盘推到
+## `BOARD_OFFSET`，`CutScene::UpdateZombiesWon()` 那一段）。与 `move_back_ori()` 对称：
+## 先把停靠点改掉，补间跑完（或中途被掐）都停在 ENTRY。
+func move_entry() -> void:
+	_dock = Dock.ENTRY
+	await move_to(get_entry_position())
+
+
 func move_to(target: Vector2, duration: float = MOVE_SECONDS) -> void:
 	if _move_tween != null and _move_tween.is_valid():
 		_move_tween.kill()
