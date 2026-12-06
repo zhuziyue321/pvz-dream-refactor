@@ -51,15 +51,15 @@ static func adventure_reward(level: int, is_replay: bool, finished_adventure: bo
 ## 返回 `[{"kind": "gold"|"diamond", "count": n}, …]`；空数组 = 这件奖励不散币。
 ## 原版那几支：钱袋 5 金币（25）、奖杯 1 钻石（100）、第 50 关首通的银向日葵 3 钻石（300）、
 ## 金向日葵 5 钻石（500）—— 与 `LootDef.coins` 的面值一一对上（散币只做表现，入账仍走 `coins`）。
-static func fan_out(award: Award) -> Array[Dictionary]:
+static func fan_out(award: LootDef.Award) -> Array[Dictionary]:
 	match award:
-		Award.MONEY_BAG:
+		LootDef.Award.MONEY_BAG:
 			return [{"kind": "gold", "count": 5}]
-		Award.TROPHY:
+		LootDef.Award.TROPHY:
 			return [{"kind": "diamond", "count": 1}]
-		Award.SILVER_SUNFLOWER:
+		LootDef.Award.SILVER_SUNFLOWER:
 			return [{"kind": "diamond", "count": 3}]
-		Award.GOLD_SUNFLOWER:
+		LootDef.Award.GOLD_SUNFLOWER:
 			return [{"kind": "diamond", "count": 5}]
 		_:
 			return []
