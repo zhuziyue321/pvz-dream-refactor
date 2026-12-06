@@ -2,9 +2,11 @@ class_name Coin
 extends Node2D
 ## 一枚钱：金币 / 银币 / 钻石（原版 `Coin` 里 `IsMoney()` 的那三支）。
 ##
-## 本作只接「钱不落草坪」的两种来源，运动照原版：
+## 三种来源，运动都照原版 `CoinMotion`：
 ##   · `COIN_MOTION_FROM_PRESENT`（`Coin::FanOutCoins()`）：点开奖励时向上扇开，
 ##     `5 * (sinθ, cosθ)` 每 tick、摩擦 ×0.95，`mCoinAge >= 80` 转收集；
+##   · `COIN_MOTION_COIN`（僵尸掉钱，`Board::DropLootPiece()`）：往上抛、`velY += 0.15` 落下，
+##     落地停在草坪上停 750 tick（钻石 1500）、最后 15 tick 淡掉，点一下才收（原版也这样）；
 ##   · `COIN_MOTION_LAWNMOWER_COIN`（小推车换钱）：原版 `Collect()` 当场进收集，不扇开。
 ##
 ## 收集（`Coin::UpdateCollected()` 的钱那一支）：飞向钱袋右下角的 `(49, 558)`，
@@ -12,13 +14,15 @@ extends Node2D
 ## 发 [signal scored] 交给宿主记账、自己消失。飞行中也还能点（原版钱在收集前一直可点）。
 ##
 ## 坐标：挂在战斗场景的 `UILayer`（屏幕坐标），节点原点 = 这枚币的中心；
-## 钱袋落点由宿主按棋盘原点换算好传进来（[method setup]）。
+## 钱袋落点、草坪高度、左右边界都由宿主按棋盘原点换算好传进来（[method setup] / [method setup_ground]）。
 ##
 ## 视觉：金 / 银币是**静态贴图 + 背后 `CoinGlow`**（原版 `Coin::Draw()` 就是这么画，
 ## 金币没有旋转动画）；钻石用 R2GA 转出来的 `Diamond.tscn` 循环播（原版是挂件动画）。
 
 ## 飞进钱袋、算进账：参数是这枚币的面值
 signal scored(value: int)
+## 没人点、自己淡掉了（原版 `Die()`，这一枚不算钱）
+signal expired
 
 ## 原版逻辑帧率（100 tick/秒）
 const TICK_RATE := 100.0
@@ -36,6 +40,25 @@ const SCALE_PER_PX := 0.05
 const SCALE_MIN := 0.5
 const ALPHA_PER_PX := 0.035
 const ALPHA_MIN := 0.35
+
+## 落草坪后的重力（原版 `COIN_MOTION_COIN` 每 tick `mVelY += 0.15`）
+const GROUND_GRAVITY := 0.15
+## 撞到左右边反弹的速度区间（原版 `±(0.4 + Rand(0.4))`）
+const WALL_BOUNCE_MIN := 0.4
+const WALL_BOUNCE_MAX := 0.8
+## 落地后多久自己淡掉（原版 `GetDisappearTime()`：750 tick，钻石 1500）
+const DISAPPEAR_TICKS := 750
+const DISAPPEAR_DIAMOND_TICKS := 1500
+## 淡出用多少 tick（原版 `StartFade()` 把 `mFadeCount` 置 15）
+const FADE_TICKS := 15
+## 落地的闷响（原版 `FOLEY_MONEYFALLS`，只有金币播）
+const LAND_SOUND := "res://pak/sounds/moneyfalls.ogg"
+## 拾取箭头（原版 `PARTICLE_COIN_PICKUP_ARROW` = `CoinPickupArrow.xml`，
+## 只给 2-1 的第一枚钱；色 `(1, .9, .4)`，1 秒里 0 → 10 → 0 上下浮动）
+const ARROW_TEXTURE := "res://pak/particles/DownArrow.png"
+const ARROW_TINT := Color(1.0, 0.9, 0.4)
+const ARROW_BOB := 10.0
+const ARROW_PERIOD_TICKS := 100.0
 
 ## 压在战利品（4093）之上，仍让开白场（4095）
 const Z_INDEX := 4094
@@ -55,7 +78,7 @@ const HIT_MIN_SIZE := 60.0
 enum Type { GOLD, SILVER, DIAMOND }
 
 ## 这一枚的状态
-enum State { FAN, FLY, DONE }
+enum State { FAN, FALL, IDLE, FLY, DONE }
 
 ## 面值（原版 `Coin::GetCoinValue()`：金币 5 / 银币 1 / 钻石 100）
 const VALUES: Dictionary = {
@@ -79,37 +102,81 @@ var _state: State = State.FAN
 var _accum := 0.0
 ## 贴图尺寸（缩放 / 淡出按它算基准）
 var _size := Vector2(45.0, 45.0)
+## 落地高度 / 左右边界（屏幕坐标，宿主换算好传进来）
+var _ground_y := 0.0
+var _bounds := Rect2()
+## 落地后还剩多少 tick 就淡出（原版 `mDisappearCounter`）
+var _disappear_left := 0.0
+## 淡出还剩多少 tick（原版 `mFadeCount`；> 0 时只走淡出，不再动）
+var _fade_left := 0
+## 要不要挂拾取箭头（原版 `mNeedsBouncyArrow`）
+var _needs_arrow := false
+var _arrow: Sprite2D = null
+## `_ready()` 之前就装配好了（落草坪 / 推车那些一进场就该跑）
+var _armed := false
 
 
 func _ready() -> void:
 	z_index = Z_INDEX
 	_button.pressed.connect(_on_button_pressed)
-	_button.disabled = true
-	set_process(false)
+	_button.disabled = not _armed
+	set_process(_armed)
 
 
 #region 装配
-## 装配一枚（**在 `add_child()` 之前调**）
+## 装配一枚「点开奖励扇出来」的币（**在 `add_child()` 之前调**）
 ##
 ## [param type] 币种；[param bank_target] 收走时飞向哪（屏幕坐标，钱袋角落）。
 func setup(type: Type, bank_target: Vector2) -> void:
 	_type = type
 	_value = int(VALUES.get(type, 1))
 	_target = bank_target
-	match type:
+	_build_visual()
+
+
+## 装配一枚「掉在草坪上」的币（原版 `COIN_MOTION_COIN`，**在 `add_child()` 之前调**）
+##
+## [param ground_y] 落地高度（屏幕坐标，宿主已按棋盘 80~521 钳过）；
+## [param bounds] 左右的中心点允许范围（屏幕坐标；撞边按原版反弹）；
+## [param with_arrow] 要不要挂拾取箭头（原版只给 2-1 的第一枚钱）。
+func setup_ground(type: Type, ground_y: float, bounds: Rect2, with_arrow := false) -> void:
+	_type = type
+	_value = int(VALUES.get(type, 1))
+	_build_visual()
+	_ground_y = ground_y
+	_bounds = bounds
+	## 原版：`mVelY = -3 - Rand(2)`、`mVelX = -0.5 + Rand(1)`
+	_velocity = Vector2(randf_range(-0.5, 0.5), -3.0 - randf_range(0.0, 2.0))
+	## 原版 `GetDisappearTime()`：钻石 / 挂了拾取箭头的钱停 1500 tick，其余 750
+	_disappear_left = float(DISAPPEAR_DIAMOND_TICKS if type == Type.DIAMOND or with_arrow \
+		else DISAPPEAR_TICKS)
+	_needs_arrow = with_arrow
+	_state = State.FALL
+	_armed = true
+
+
+## 建外观并记下尺寸
+func _build_visual() -> void:
+	match _type:
 		Type.GOLD:
 			_make_coin(GOLD_TEXTURE)
 		Type.SILVER:
 			_make_coin(SILVER_TEXTURE)
 		Type.DIAMOND:
 			_make_diamond()
+	_fit_button()
+
+
+## 点击框：最小 60x60（原版钱的 `MouseHitTest()` 用 60x60 框 + `aExtraClickSize`）
+func _fit_button() -> void:
 	var button := get_node_or_null(^"Button") as Button
-	if button != null:
-		var side := maxf(maxf(_size.x, _size.y), HIT_MIN_SIZE)
-		button.offset_left = -side * 0.5
-		button.offset_top = -side * 0.5
-		button.offset_right = side * 0.5
-		button.offset_bottom = side * 0.5
+	if button == null:
+		return
+	var side := maxf(maxf(_size.x, _size.y), HIT_MIN_SIZE)
+	button.offset_left = -side * 0.5
+	button.offset_top = -side * 0.5
+	button.offset_right = side * 0.5
+	button.offset_bottom = side * 0.5
 
 
 ## 金币 / 银币：静态贴图 + 背后一圈柔光（原版 `IMAGE_REANIM_COINGLOW` + `*_DOLLAR`）
@@ -153,6 +220,7 @@ func _make_diamond() -> void:
 func launch(velocity: Vector2) -> void:
 	_velocity = velocity
 	_state = State.FAN
+	_armed = true
 	_button.disabled = false
 	set_process(true)
 
@@ -160,6 +228,7 @@ func launch(velocity: Vector2) -> void:
 ## 小推车换钱：原版 `COIN_MOTION_LAWNMOWER_COIN` 构造里直接 `Collect()`，不扇开
 func collect_now() -> void:
 	_state = State.FLY
+	_armed = true
 	_button.disabled = true
 	set_process(true)
 	_start_collect()
@@ -177,6 +246,11 @@ func get_type() -> Type:
 
 func get_state() -> State:
 	return _state
+
+
+## 已经落地停在草坪上了（原版 `mHitGround`）
+func has_hit_ground() -> bool:
+	return _state == State.IDLE or _state == State.FLY
 #endregion
 
 
@@ -193,16 +267,77 @@ func _process(delta: float) -> void:
 
 func _tick() -> void:
 	_age += 1
+	## 原版 `Coin::Update()`：`mFadeCount != 0` 时只走淡出，压过抛落 / 收集
+	if _fade_left > 0:
+		_fade_left -= 1
+		modulate.a = float(_fade_left) / float(FADE_TICKS)
+		if _fade_left <= 0:
+			_expire()
+		return
 	match _state:
 		State.FAN:
 			position += _velocity
 			_velocity *= FAN_FRICTION
 			if _age >= FAN_TICKS:
 				_start_collect()
+		State.FALL:
+			_fall_step()
+		State.IDLE:
+			_idle_step()
 		State.FLY:
 			_fly_step()
 		_:
 			pass
+
+
+## 原版 `UpdateFall()` 的非 `FROM_PRESENT` 分支：抛物线落下，撞墙反弹
+func _fall_step() -> void:
+	if position.y + _velocity.y < _ground_y:
+		position += _velocity
+		_velocity.y += GROUND_GRAVITY
+		if _bounds.size.x > 0.0:
+			if position.x > _bounds.end.x:
+				position.x = _bounds.end.x
+				_velocity.x = -(WALL_BOUNCE_MIN + randf() * (WALL_BOUNCE_MAX - WALL_BOUNCE_MIN))
+			elif position.x < _bounds.position.x:
+				position.x = _bounds.position.x
+				_velocity.x = WALL_BOUNCE_MIN + randf() * (WALL_BOUNCE_MAX - WALL_BOUNCE_MIN)
+		return
+	## 落地：钉在草坪高度，金币补一声闷响（原版 `PlayGroundSound()` 只给金币）
+	position.y = _ground_y
+	position.x = round(position.x)
+	_state = State.IDLE
+	_bob_arrow()
+	if _type == Type.GOLD:
+		SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(LAND_SOUND))
+	if _needs_arrow:
+		_add_pickup_arrow()
+
+
+## 停在草坪上：原地数 tick，到点淡出（原版 `GetDisappearTime()`）
+func _idle_step() -> void:
+	_bob_arrow()
+	_disappear_left -= 1.0
+	if _disappear_left <= 0.0:
+		_start_fade()
+
+
+## 原版 `StartFade()`：最后 15 tick 线性淡掉，淡完直接消失（不给钱）
+func _start_fade() -> void:
+	if _fade_left > 0:
+		return
+	_fade_left = FADE_TICKS
+	_button.disabled = true
+
+
+## 淡完 / 超时收走：原版 `Die()`（这一枚不算钱）
+func _expire() -> void:
+	if _state == State.DONE:
+		return
+	_state = State.DONE
+	set_process(false)
+	expired.emit()
+	queue_free()
 
 
 ## 原版 `UpdateCollected()` 的钱那一支：指数逼近钱袋，缩 / 淡按剩余距离
@@ -227,10 +362,35 @@ func _score() -> void:
 #endregion
 
 
+#region 拾取箭头
+## 原版 `PARTICLE_COIN_PICKUP_ARROW`：一枚染成 (1, .9, .4) 的下箭头，挂在币中心上下浮动
+func _add_pickup_arrow() -> void:
+	if _arrow != null and is_instance_valid(_arrow):
+		return
+	var texture := AssetRegistry.get_texture(ARROW_TEXTURE)
+	if texture == null:
+		return
+	_arrow = Sprite2D.new()
+	_arrow.name = "PickupArrow"
+	_arrow.texture = texture
+	_arrow.modulate = ARROW_TINT
+	_arrow.z_index = 1
+	add_child(_arrow)
+
+
+## y 走 `0 → 10 → 0`（1 秒一个来回，缓入缓出）
+func _bob_arrow() -> void:
+	if _arrow == null or not is_instance_valid(_arrow):
+		return
+	var phase := fmod(float(_age % int(ARROW_PERIOD_TICKS)) / ARROW_PERIOD_TICKS, 1.0)
+	_arrow.position.y = ARROW_BOB * 0.5 * (1.0 - cos(TAU * phase))
+#endregion
+
+
 #region 点击
-## 原版钱在收集前一直可点：点一下跳过剩余扇开时间，直接飞钱袋
+## 原版钱在收走前一直可点：点一下立刻飞钱袋（扇开中 / 草坪上都算）
 func _on_button_pressed() -> void:
-	if _state != State.FAN:
+	if _state != State.FAN and _state != State.FALL and _state != State.IDLE:
 		return
 	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(PICK_SOUND))
 	_start_collect()
@@ -241,5 +401,8 @@ func _start_collect() -> void:
 		return
 	_state = State.FLY
 	_button.disabled = true
+	_fade_left = 0
+	modulate.a = 1.0
+	_velocity = Vector2.ZERO
 	## 原版转收集那一拍还会让钱袋亮一次（`Board::ShowCoinBank()`），宿主在 `scored` 里做
 #endregion

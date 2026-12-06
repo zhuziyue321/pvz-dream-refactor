@@ -109,6 +109,26 @@ const COIN_BANK_BOARD_POS := Vector2(79.0, 580.0)
 const COIN_SETTLE_MAX_WAIT := 3.0
 ## 小推车折的币从车头偏 (40, 40) 冒出来（原版 `Board::Update()` 的 `mScoreNextMowerCounter` 段）
 const MOWER_COIN_OFFSET := Vector2(40.0, 40.0)
+## 僵尸掉钱（原版 `Board::DropLootPiece()`）：`Rand(30000)` 落在按僵尸价值放大的区间里
+const ZOMBIE_COIN_DROP_RANGE := 30000
+## 累计概率阈值（原版 `aChocolateChance + 250` / `+ 2500`；本作没有禅境花园 / 巧克力 / 商店升级，
+## 所以盆栽与巧克力两支恒为 0，「钻石」那一支退回金币）
+const ZOMBIE_COIN_GOLD_CHANCE := 250
+const ZOMBIE_COIN_SILVER_CHANCE := 2500
+## 首周目第 11 关（2-1）第 6 波后的第一枚钱必掉（原版把 `aDropHit` 直接写 1000）
+const ZOMBIE_COIN_FIRST_LEVEL := 11
+const ZOMBIE_COIN_FIRST_WAVE := 5
+const ZOMBIE_COIN_FIRST_HIT := 1000
+## 钱从僵尸胸前偏左冒出来（原版 `AddCoin(aCenterX - 40, aCenterY, ...)`）
+const ZOMBIE_COIN_OFFSET := Vector2(-40.0, 0.0)
+## 掉在草坪上时落点高度的上下限（原版 `mGroundY` 钳在 80~521）
+const COIN_GROUND_Y_MIN := 80.0
+const COIN_GROUND_Y_MAX := 521.0
+## 落地高度 = 出生点 + 45 + Rand(20)（原版 `COIN_MOTION_COIN`）
+const COIN_GROUND_DROP := 45.0
+const COIN_GROUND_JITTER := 20
+## 小烦恼关（原版 `IsLittleTroubleLevel()`：冒险第 25 关 / 挑战「小烦恼」）只有 1/4 掉
+const LITTLE_TROUBLE_LEVEL := 25
 ## 点开后棋盘淡出的总时长（原版 `mBoardFadeOutCounter = 600` tick）
 const LOOT_FADE_SECONDS := 6.0
 ## 淡出里「转白」的那一段（原版 `DrawFadeOut()` 只取 counter 200..0）
@@ -180,6 +200,8 @@ var _level_is_replay := false
 var _level_coins := 0
 ## 还在飞向钱袋、尚未记账的币数（结算前要等它们落袋）
 var _coins_in_flight := 0
+## 本关已经掉过僵尸钱（原版 `mDroppedFirstCoin`：2-1 那枚「必掉」只给一次）
+var _first_coin_dropped := false
 ## 最后一只僵尸倒下的位置（棋盘坐标；战利品就掉在那里，原版掉最后一只僵尸处）
 var _last_zombie_death := Vector2.ZERO
 ## 场上还没被点开的战利品（退出关卡时要一起清掉）
@@ -962,6 +984,11 @@ func _on_coin_scored(value: int) -> void:
 	_add_coins(value)
 
 
+## 一枚币没人点、自己淡掉了（[signal Coin.expired]）：销在途计数，不记账
+func _on_coin_expired() -> void:
+	_coins_in_flight = maxi(_coins_in_flight - 1, 0)
+
+
 ## 等飞向钱袋的币全部落袋（结算前调，免得这几枚记在本关合计之外）
 func _wait_coins_settled() -> void:
 	if _coins_in_flight <= 0:
@@ -1111,11 +1138,86 @@ func _wait_loot_picked(drop: LootDrop) -> void:
 		_loot_drop = null
 
 
-## 记下最后一只僵尸的位置（战利品就掉在那里）
+## 记下最后一只僵尸的位置（战利品就掉在那里），顺手判一次「僵尸掉钱」
 func _on_zombie_died_for_loot(zombie: Zombie) -> void:
 	if zombie == null or not is_instance_valid(zombie):
 		return
 	_last_zombie_death = zombie.position
+	_drop_zombie_coin(zombie)
+
+
+#region 僵尸掉钱
+## 僵尸倒地掉钱（原版 `Zombie::DropLoot()` → `Board::DropLootPiece()`）
+##
+##   · 被小推车碾的不掉（原版陆地车走 `MowDown()`，只有水池车吃钱）；
+##   · 战利品已经掉出来了就不再掉（原版 `HasLevelAwardDropped()`）；
+##   · 首周目前 10 关不掉（`CanDropLoot()`：冒险要打到第 11 关 / 已经通关过）；
+##   · 「小烦恼」关只有 1/4（`IsLittleTroubleLevel() && Rand(4) != 0`），坚果保龄球整关不掉；
+##   · `Rand(30000)` 的落点按僵尸价值 `mZombieValue` 放大：金色 250、银色 2500；
+##   · 首周目 2-1 第 6 波后掉的第一枚固定成 1000（必出银子）。
+##
+## 掉出来的钱先抛上草坪再落下，落地后停 7.5 秒（钻石 15 秒）没人点就自己淡掉。
+func _drop_zombie_coin(zombie: Zombie) -> void:
+	if _leaving or zombie.is_mowed():
+		return
+	if _level_loot != null or _level_finished:
+		return
+	if not _can_drop_loot():
+		return
+	var level := int(_entry.get("level", 0))
+	if not _entry.has("challenge_index") and level == LITTLE_TROUBLE_LEVEL and randi() % 4 != 0:
+		return
+	if _manager != null and _manager.is_bowling_level():
+		return
+	## 原版 `aDropHit` 按 `theDropFactor`（僵尸价值）放大阈值
+	var value := maxi(zombie.get_value(), 1)
+	var first := _is_first_zombie_coin(level)
+	var hit := ZOMBIE_COIN_FIRST_HIT if first else randi() % ZOMBIE_COIN_DROP_RANGE
+	var type := Coin.Type.GOLD
+	if hit < ZOMBIE_COIN_GOLD_CHANCE * value:
+		type = Coin.Type.GOLD
+	elif hit < ZOMBIE_COIN_SILVER_CHANCE * value:
+		type = Coin.Type.SILVER
+	else:
+		return
+	var rect := zombie.get_zombie_rect()
+	var center := rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.25)
+	var board_at := center + ZOMBIE_COIN_OFFSET
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	var ground := clampf(board_at.y + COIN_GROUND_DROP
+		+ float(randi() % COIN_GROUND_JITTER),
+		COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
+	var half := 22.5
+	var coin := AssetRegistry.instantiate(COIN_SCENE) as Coin
+	if coin == null:
+		Log.error("战斗场景：金币场景实例化失败（%s）" % COIN_SCENE)
+		return
+	coin.setup_ground(type, origin.y + ground,
+		Rect2(origin.x + half, 0.0, BattleMap.BOARD_SIZE.x - half * 2.0, 1.0), first)
+	coin.scored.connect(_on_coin_scored)
+	coin.expired.connect(_on_coin_expired)
+	_ui_layer.add_child(coin)
+	coin.position = origin + board_at
+	_coins_in_flight += 1
+	_first_coin_dropped = true
+	Log.info("战斗场景：僵尸掉钱（%s / 价值 %d / 判定 %d）"
+		% ["金币" if type == Coin.Type.GOLD else "银币", value, hit])
+
+
+## 2-1 那枚「必掉」的资格：首周目、正在打的第 11 关、第 6 波之后、还没掉过
+func _is_first_zombie_coin(level: int) -> bool:
+	if _first_coin_dropped or _entry.has("challenge_index"):
+		return false
+	if level != ZOMBIE_COIN_FIRST_LEVEL or _flow == null:
+		return false
+	if _flow.wave <= ZOMBIE_COIN_FIRST_WAVE:
+		return false
+	var profile := UserManager.get_current_profile()
+	if profile != null and profile.finished_adventure > 0:
+		return false
+	return not AdventureProgress.is_replay(level)
 #endregion
 
 
@@ -1156,7 +1258,7 @@ func _fade_out_level() -> void:
 ## 200 tick 后开换、每 40 tick 一辆；首周目 1~10 关不换（`CanDropLoot()` 卡第 11 关）；
 ## 重打给银币（1），首通给金币（5）。币从车头 `+(40, 40)` 冒出来，直接进收集飞向钱袋。
 func _convert_mowers_to_coins() -> void:
-	if _manager == null or not _can_drop_mower_coins():
+	if _manager == null or not _can_drop_loot():
 		return
 	var type := Coin.Type.SILVER if _level_is_replay else Coin.Type.GOLD
 	var bank := _coin_bank_target()
@@ -1177,8 +1279,8 @@ func _convert_mowers_to_coins() -> void:
 		await _wait(MOWER_COIN_INTERVAL)
 
 
-## 这一关给不给推车换钱（原版 `CanDropLoot()`：冒险要打过第 11 关 / 已经通关过）
-func _can_drop_mower_coins() -> bool:
+## 这一关给不给掉钱（原版 `CanDropLoot()`：冒险要打过第 11 关 / 已经通关过）
+func _can_drop_loot() -> bool:
 	if _entry.has("challenge_index"):
 		return true
 	var profile := UserManager.get_current_profile()
