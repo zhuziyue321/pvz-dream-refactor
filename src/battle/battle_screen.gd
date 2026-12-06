@@ -1717,6 +1717,10 @@ func _on_packet_rejected(index: int, reason: String) -> void:
 ## 铲子拿起 / 放下：拿起时把手持物换成铲子（光标由 HUD 画），放下时清掉
 func _on_shovel_toggled(held: bool) -> void:
 	if held and not _operation_allowed:
+		## 过场里铲子已经画出来、但操作还锁着（1-5 进关那一刻）：
+		## HUD 先把「拿在手上」切了，这里回滚，别留一个拿不起来的光标
+		if _hud != null:
+			_hud.clear_shovel()
 		return
 	if held:
 		_shovel_take_count += 1
@@ -2033,6 +2037,16 @@ func set_operation_allowed(allowed: bool, reveal_seed_bank: bool = true) -> void
 func _reveal_seed_bank() -> void:
 	if _hud != null:
 		_hud.introduce_seed_bank()
+
+
+## 只把铲子单独画出来（卡槽继续藏着、玩家操作照旧锁着）
+##
+## 原版 1-5 一进关 HUD 上就有铲子（`Board::DrawShovel()` 只看关卡 unlocked），
+## 但过场里板子是锁的、卡槽也还没落下；所以这一步只动 HUD 的「独立显示」开关，
+## 真正放玩家动手仍然走 `set_operation_allowed(true, false)`。幂等。
+func reveal_shovel() -> void:
+	if _hud != null:
+		_hud.set_shovel_independent(true)
 
 
 ## 小推车入场（车由 BattleManager 建好，这里只发「滚进来」指令）

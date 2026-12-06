@@ -104,6 +104,10 @@ func _init() -> void:
 func run_flow(host: Node) -> void:
 	_host = host
 	## 镜头已由 `starts_at_camera_home` 停在草坪，这里不再从房子滑回来
+	## 进关就画铲子（原版 HUD 一进关就有这把铲子；卡槽仍藏着、板子仍锁着）
+	await reveal_shovel()
+	if _is_cancelled():
+		return
 	if not is_cleared():
 		## 开局就把 3 株豌豆射手种上：原版进关草坪上已经有它们，戴夫 7 句是绕着这几株说的，
 		## 不能等开场白播完再「凭空冒出来」。

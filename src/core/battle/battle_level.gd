@@ -383,6 +383,14 @@ func allow_operation(show_seed_bank: bool = true) -> void:
 	await _run_event(event, "允许操作")
 
 
+## 进关就把铲子画出来（卡槽不落下、玩家还不能动手）
+##
+## 原版 1-5 一进关 HUD 上就有铲子：过场里草坪左边站着戴夫，右边铲子已经在那儿；
+## 卡槽要等「开手」那一拍才谈得上。这里只画，不给操作。
+func reveal_shovel() -> void:
+	await _run_event(BattleEventRevealShovel.new(), "显示铲子")
+
+
 ## 本关播不播「准备…安放…植物」（原版 `CutScene::StartLevelIntro()` 的 `mReadySetPlantTime > 0`）
 ##
 ## 原版置 0 的两类：
