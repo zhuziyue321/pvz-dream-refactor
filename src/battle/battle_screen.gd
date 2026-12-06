@@ -461,10 +461,6 @@ func _setup_level() -> bool:
 		return false
 	if not _create_map():
 		return false
-	## 关卡专属底图 / 可玩行 / 草皮揭示层（1-1 首周目：未铺草皮 + 只中间一行；
-	## 揭示层只搭不起播，由流程在「展示僵尸 → 相机归位」后调 `play_sod_reveal()`）
-	if _map != null:
-		_map.apply_level_variant(_level_def, int(_entry.get("round", 1)))
 	return true
 
 
@@ -2157,6 +2153,21 @@ func play_camera_back() -> void:
 	if not _leaving and _camera != null:
 		await _camera.move_back_ori()
 	_clear_zombie_preview()
+
+
+## 套用关卡级地图变体（未铺草皮底图 / 能种的行 / 草皮层）
+##
+## 流程第一步 `set_map_variant()` 走到这里（`BattleEventSetMapVariant`）；变体口径见
+## `BattleLevel.set_map_variant()`。二周目整份忽略：原版只有首周目前四关是未铺草皮地图
+## （`IsFirstTimeAdventureMode()`），二周目起满 5 行草皮、底图也不换。
+func apply_map_variant(variant: Dictionary) -> void:
+	if _leaving or variant.is_empty():
+		return
+	if _map == null or not is_instance_valid(_map):
+		return
+	if int(_entry.get("round", 1)) > 1:
+		return
+	_map.apply_variant(variant)
 
 
 ## 铺草皮（1-1 首周目）：草皮从左往右滚开，2 秒铺完（草皮卷 / 泥点 / digger 音由地图起）

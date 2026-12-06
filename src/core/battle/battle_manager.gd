@@ -417,7 +417,7 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		return reason
 	if lane < 0 or lane >= get_row_count():
 		return "这里不能种（行号越界）"
-	## 本关没铺草皮的行不能种（原版 1-1 首周目只有中间一行，见 `BattleLevel.playable_rows`）
+	## 本关没铺草皮的行不能种（原版 1-1 首周目只有中间一行，见 `BattleMap.apply_variant()`）
 	if map != null and not map.can_use_row(lane):
 		return "这一行还没铺草皮"
 	if col < 0 or col >= PLANT_COLUMNS:
@@ -764,6 +764,9 @@ func _ensure_mowers() -> void:
 ##
 ## 车出生在视野外（`LawnMower.get_offscreen_x()`，按视口左沿算），随后的
 ## `play_lawn_mower_intro()` 再把它滚到待命位。
+##
+## 可玩行读地图（关卡流程第一步 `set_map_variant()` 已经套好，二周目是空表 = 满 5 辆），
+## 不读关卡脚本：地形只有地图一份事实。
 func _create_mowers() -> void:
 	_mowers.clear()
 	if scene == null or not scene.has_lawn_mower or level == null:
@@ -772,7 +775,9 @@ func _create_mowers() -> void:
 	if rows <= 0:
 		return
 	var lanes: Array[int] = []
-	var playable := level.get_playable_rows(round_index)
+	var playable: Array[int] = []
+	if map != null:
+		playable = map.get_playable_rows()
 	if playable.is_empty():
 		for row in range(rows):
 			lanes.append(row)

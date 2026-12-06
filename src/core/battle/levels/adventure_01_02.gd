@@ -19,27 +19,6 @@ func _init() -> void:
 	wave_count = 6
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 2 关一行；权重 0 的只由固定规则放）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag"]
-	## 首周目只有中间三行铺了草皮（原版 1-2 在 1-1 的中间行上再铺两行）
-	playable_rows = [1, 2, 3]
-	background_override = "res://pak/images/background1unsodded.jpg"
-	## 中间一行 1-1 已铺好（固定满宽），本关把三行草皮从左往右铺开
-	##（原版 `DrawImageF(IMAGE_SOD1ROW, 239-220, 265)` + `IMAGE_SOD3ROW, 235-220, 149`）
-	sod_layers = [
-		{
-			"texture": "res://assets/image/background/sod1row.png",
-			"position": Vector2(19.0, 265.0),
-		},
-		{
-			"texture": "res://assets/image/background/sod3row.png",
-			"position": Vector2(15.0, 149.0),
-			"reveal": true,
-		},
-	]
-	## 原版 1-2 两卷草皮（上下各一）+ 对应泥点
-	sod_rolls = [
-		{"offset": Vector2(0.0, -102.0), "particle": Vector2(35.0, 246.0)},
-		{"offset": Vector2(0.0, 111.0), "particle": Vector2(35.0, 459.0)},
-	]
 	## 原版本关通关奖励是樱桃炸弹种子包（掉落系统未接，`gain()` 只记日志）
 	complete_loot = "cherry_bomb_seed_packet"
 
@@ -54,6 +33,32 @@ func get_first_wave_delay(round_index: int = 1) -> float:
 func run_flow(host: Node) -> void:
 	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
+
+	## 首周目地图：未铺草皮底图 + 中间三行可种。1-1 铺好的中间一行是固定满宽层，
+	## 本关只把上三行从左往右铺开（原版 `IMAGE_SOD1ROW` + `IMAGE_SOD3ROW`）。
+	## 两卷草皮上下各一 + 对应泥点（原版 `CutScene` 的 `AddReanimation` 坐标）。
+	await set_map_variant({
+		"playable_rows": [1, 2, 3],
+		"background": "res://pak/images/background1unsodded.jpg",
+		"sod_layers": [
+			{
+				"texture": "res://assets/image/background/sod1row.png",
+				"position": Vector2(19.0, 265.0),
+			},
+			{
+				"texture": "res://assets/image/background/sod3row.png",
+				"position": Vector2(15.0, 149.0),
+				"reveal": true,
+			},
+		],
+		"sod_rolls": [
+			{"offset": Vector2(0.0, -102.0), "particle": Vector2(35.0, 246.0)},
+			{"offset": Vector2(0.0, 111.0), "particle": Vector2(35.0, 459.0)},
+		],
+	})
+	if _is_cancelled():
+		return
+
 	await preview_zombie(zombie_list)
 	if _is_cancelled():
 		return

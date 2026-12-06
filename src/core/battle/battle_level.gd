@@ -21,19 +21,24 @@ extends RefCounted
 ## 流程只有两种写法，按「这一关有没有演出」一刀切：
 ##   1. **正常冒险关（没有任何特殊演出）**：不覆写 `run_flow()`。
 ##      基类默认就是 `await run_common_flow(host)`：预览僵尸 → 选卡 → 小推车 →
-##      准备安放植物 → 开战 → 结算（1-3、1-6~5-10 都是这样）。
+##      准备安放植物 → 开战 → 结算（1-6~5-10 都是这样）。
 ##   2. **有演出 / 教程 / 特殊节奏的关（含迷你游戏）**：整个覆写 `run_flow()`，
 ##      一步一步自己排，**不要调 `run_common_flow()`**（它自带开战与结算，混着用会跑两遍）。
 ##      先 `bind_host(host)`，再逐个 `await` 单步方法，演出夹在中间：
 ##
 ##   func run_flow(host: Node) -> void:
 ##       bind_host(host)
+##       await set_map_variant({...})  ## 只在首周目是未铺草皮地图的前四关才要
 ##       await preview_zombie()
 ##       await choose_card()
 ##       await wait_seconds(2.0)     ## 教程 / 演出就写在这里
 ##       await init_lawn_mover()
 ##       await start_battle()
 ##       await gain(complete_loot)
+##
+## 关卡专属地图（未铺草皮底图 / 能种的行 / 草皮层）也走流程第一步 `set_map_variant()`，
+## `_init()` 只留节奏参数与「进关就该在那儿」的静态状态。
+## 只为套地图变体而在流程开头插一脚的关（1-3）套完照旧 `await run_common_flow(host)`。
 ##
 ## 节奏参数（场景 / 波数 / 首波 / 周目换算 / 迷你 boss）仍写在字段与方法上，
 ## 由 `configure_flow()` 灌进 `BattleFlow`（战斗段执行器），关卡脚本不自己数倒计时。
@@ -105,25 +110,6 @@ var camera_init_x: float = NAN
 ## 本关允许出现的僵尸（`zombie` 表 id，原版 `gZombieAllowedLevels` 的一行）；
 ## 留空 = 按 `starting_level <= 本关` 兜底（模组关卡不用抄这张表）
 var allowed_zombies: Array[StringName] = []
-## 本关只开放哪几行（原版前四关逐关铺草皮：1-1 只中间一行）；空 = 全部行
-var playable_rows: Array[int] = []
-## 关卡专属底图（原版 `IMAGE_BACKGROUND1UNSODDED`；空 = 用场景底图）
-var background_override: String = ""
-## 草皮层（原版 `Board::Draw()` 的逐关 unsodded 分支）：
-## 每层 = {texture: String, position: Vector2, reveal: bool, width: float, src_x: float}
-##   · `reveal = false`：进关就是满宽（继承上一关已经铺好的草皮）；
-##   · `reveal = true`：按 [member sod_reveal_seconds] 从左往右铺开；
-##   · `width` 缺省 = 贴图宽；`src_x > 0` 时从源图该 x 起裁（1-4 用正常底图揭开最后两行）。
-## 空表 = 本关没有未铺草皮演出。
-##
-## 填了层表只代表「地图进关时是未铺草皮的样子」；真正起播要在 `run_flow()` 里
-## 调 `roll_sod()`（原版排在过场预览、镜头归位之后），否则草坪永远停在未铺状态。
-var sod_layers: Array[Dictionary] = []
-## 铺草过程中的草皮卷 + 泥点（原版 `CutScene::Update()` 的 TimeRollSodStart 分支）：
-## 每项 = {offset: Vector2, particle: Vector2}；空表 = 1-1 的单卷口径（见 [method get_sod_rolls]）
-var sod_rolls: Array[Dictionary] = []
-## 草皮铺开的秒数（原版 `TimeRollSodStart=6000..End=8000`，2 秒）
-var sod_reveal_seconds: float = 2.0
 
 #region 特殊模式开关（迷你游戏 / 传送带 / 保龄球）
 ## 传送带卡槽（原版 `mSeedBank->mConveyorBelt`）：卡不从阳光买，按时间从右侧滑进来
@@ -289,27 +275,6 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 #endregion
 
 
-#region 单关地形（原版前四关逐关铺草皮）
-## 本周目实际能种 / 出怪的行；空 = 全部行（二周目起给满草皮）
-func get_playable_rows(round_index: int = 1) -> Array[int]:
-	if round_index > 1:
-		return []
-	return playable_rows.duplicate()
-
-
-## 铺草时的草皮卷布局；关卡没填 = 1-1 的单卷口径
-## （原版 `CutScene` 对 1-1 只加一个 `REANIM_SODROLL` + 一份 `PARTICLE_SOD_ROLL` 于 35,348）
-func get_sod_rolls() -> Array[Dictionary]:
-	if not sod_rolls.is_empty():
-		return sod_rolls
-	var fallback: Array[Dictionary] = [{
-		"offset": Vector2.ZERO,
-		"particle": Vector2(35.0, 348.0),
-	}]
-	return fallback
-#endregion
-
-
 #region 关卡流程（run_flow + 一步一个事件）
 ## 本关流程 —— **顺序结构的协程**，由 `BattleTimelineRunner` 注入宿主后 await。
 ##
@@ -407,6 +372,29 @@ func wait_seconds(seconds: float = 1.0) -> void:
 ## 相机归位（展示僵尸之后）
 func camera_back() -> void:
 	await _run_event(BattleEventCameraBack.new(), "相机归位")
+
+
+## 套上本关的地图变体（前四关首周目：未铺草皮底图 + 能种的行 + 草皮层）
+##
+## 排在 `run_flow()` 的**第一步**（`bind_host()` 之后、`preview_zombie()` 之前）：
+## 原版这层是 `Board::DrawBackdrop()` 的静态分支，进关第一帧就该是「未铺草皮的样子」。
+## 二周目由宿主整份忽略（`IsFirstTimeAdventureMode()` 只覆盖首周目前四关）。
+##
+## 每项都可省：
+##   · `playable_rows: Array[int]` —— 能种 / 出怪的行，空 = 全部行；
+##   · `background: String` —— 未铺草皮底图（`res://pak/images/background1unsodded.jpg`）；
+##   · `sod_layers: Array[Dictionary]` —— 草皮层 `{texture, position, reveal, width, src_x}`：
+##     `reveal = false` 进关满宽；`reveal = true` 按 `sod_seconds` 从 0 铺到 `width`（缺省 = 贴图宽）；
+##     `src_x > 0` 从源图该 x 起裁（1-4 用正常底图揭开最后两行）；
+##   · `sod_rolls: Array[Dictionary]` —— 铺草卷 + 泥点 `{offset, particle}`，空 = 1-1 单卷口径；
+##   · `sod_seconds: float` —— 铺满秒数，缺省 2 秒（原版 `TimeRollSodStart=6000..End=8000`）。
+##
+## 填了 `sod_layers` 只代表「进关时是未铺草皮的样子」；有 `reveal = true` 的层时
+## 还要在流程里调 `roll_sod()`（原版排在过场预览、镜头归位之后），否则草坪永远停在未铺状态。
+func set_map_variant(variant: Dictionary) -> void:
+	var event := BattleEventSetMapVariant.new()
+	event.variant = variant
+	await _run_event(event, "套用地图变体")
 
 
 ## 铺草皮（原版首周目 1-1：镜头归位后才起卷，2 秒铺完）

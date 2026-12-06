@@ -20,19 +20,6 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag"]
 	## 原版 1-1 开局阳光 150（Dream `adventure_01_01.gd` 的 start_sun）
 	starting_sun = 150
-	## 首周目只开中间一行（原版 1-1 未铺草皮地图）
-	playable_rows = [2]
-	## 关卡专属底图 / 草皮揭示（原版 IMAGE_BACKGROUND1UNSODDED / IMAGE_SOD1ROW）
-	background_override = "res://pak/images/background1unsodded.jpg"
-	## 原图 jpg 外圈是黑底，按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）
-	## 1-1 只有中间一行，原版 `DrawImageF(IMAGE_SOD1ROW, 239-220, 265)` 从左往右铺开
-	sod_layers = [{
-		"texture": "res://assets/image/background/sod1row.png",
-		"position": Vector2(19.0, 265.0),
-		"reveal": true,
-	}]
-	## 原版 TimeRollSodStart=6000ms / End=8000ms，2 秒铺完
-	sod_reveal_seconds = 2.0
 	## 原版本关通关奖励是向日葵种子包（掉落系统未接，见 `docs/模块/战斗.md` 的裁剪）
 	complete_loot = "sunflower_seed_packet"
 
@@ -41,6 +28,24 @@ func run_flow(host: Node) -> void:
 	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal"]
 	var cleared := is_cleared()
+
+	## 首周目地图：未铺草皮底图 + 只开中间一行 + 这一行从左往右铺开
+	## （原版 `mLevel == 1 && IsFirstTimeAdventureMode()` 分支，`DrawImageF(IMAGE_SOD1ROW, 239-220, 265)`）。
+	## 底图 jpg 外圈是黑底，草皮按 `sod1row_.png` 蒙版烘成 alpha 后放 assets（pak 只读）。
+	## 二周目宿主整份忽略：满 5 行草皮、不换底图。
+	await set_map_variant({
+		"playable_rows": [2],
+		"background": "res://pak/images/background1unsodded.jpg",
+		"sod_layers": [{
+			"texture": "res://assets/image/background/sod1row.png",
+			"position": Vector2(19.0, 265.0),
+			"reveal": true,
+		}],
+		## 原版 TimeRollSodStart=6000ms / End=8000ms，2 秒铺完
+		"sod_seconds": 2.0,
+	})
+	if _is_cancelled():
+		return
 
 	## 镜头拉到草坪右侧，先看一眼本关要面对的僵尸
 	await preview_zombie(zombie_list)

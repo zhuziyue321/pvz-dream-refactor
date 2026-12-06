@@ -16,26 +16,6 @@ func _init() -> void:
 	wave_count = 10
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 4 关一行；权重 0 的只由固定规则放）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone"]
-	background_override = "res://pak/images/background1unsodded.jpg"
-	## 上三行已铺好（固定层），最后两行用正常底图揭开（`src_x` = 底图草坪左沿）
-	sod_layers = [
-		{
-			"texture": "res://assets/image/background/sod3row.png",
-			"position": Vector2(15.0, 149.0),
-		},
-		{
-			"texture": "res://pak/images/background1.jpg",
-			"position": Vector2(12.0, 0.0),
-			"reveal": true,
-			"width": 773.0,
-			"src_x": 232.0,
-		},
-	]
-	## 原版 1-4 两卷草皮（最上 / 最下沿各一）+ 对应泥点
-	sod_rolls = [
-		{"offset": Vector2(-3.0, -198.0), "particle": Vector2(32.0, 150.0)},
-		{"offset": Vector2(-3.0, 203.0), "particle": Vector2(32.0, 511.0)},
-	]
 	## 原版本关通关奖励是铲子（解锁判定在 `PlayerProfile.is_shovel_unlocked()`）
 	complete_loot = "shovel"
 
@@ -43,6 +23,33 @@ func _init() -> void:
 func run_flow(host: Node) -> void:
 	bind_host(host)
 	var zombie_list: Array[StringName] = [&"pvz:normal", &"pvz:cone"]
+
+	## 首周目地图：上三行沿用已铺好的草皮（固定层），最后两行用正常底图揭开
+	##（`src_x` = 底图草坪左沿 232，落点 (12,0)，铺满 773 宽）。
+	## 两卷草皮在最上 / 最下沿各一 + 对应泥点（原版 `AddReanimation` 坐标）。
+	await set_map_variant({
+		"background": "res://pak/images/background1unsodded.jpg",
+		"sod_layers": [
+			{
+				"texture": "res://assets/image/background/sod3row.png",
+				"position": Vector2(15.0, 149.0),
+			},
+			{
+				"texture": "res://pak/images/background1.jpg",
+				"position": Vector2(12.0, 0.0),
+				"reveal": true,
+				"width": 773.0,
+				"src_x": 232.0,
+			},
+		],
+		"sod_rolls": [
+			{"offset": Vector2(-3.0, -198.0), "particle": Vector2(32.0, 150.0)},
+			{"offset": Vector2(-3.0, 203.0), "particle": Vector2(32.0, 511.0)},
+		],
+	})
+	if _is_cancelled():
+		return
+
 	await preview_zombie(zombie_list)
 	if _is_cancelled():
 		return

@@ -8,9 +8,9 @@ extends BattleLevel
 ## `CutScene::StartLevelIntro()` 只给 1 / 2 / 4 关设 `mSodTime`），进关就是
 ## 未铺草皮底图 + 三行草皮（`mSodPosition = 1000` 的静态画面）。
 ##
-## 本关没有任何特殊演出（无教程 / 无铺草 / 无戴夫）：**不覆写 `run_flow()`**，
-## 走基类默认的 `run_common_flow()`（预览僵尸 → 选卡 → 小推车 → 准备安放植物 → 开战 → 结算）。
-## 1-4 起有铺草演出的关才自己排流程。
+## 本关没有任何特殊演出（无教程 / 无铺草 / 无戴夫）：流程只多一步「套地图变体」，
+## 套完直接交给基类的 `run_common_flow()`（预览僵尸 → 选卡 → 小推车 → 准备安放植物 →
+## 开战 → 结算）—— 这一关的流程整条仍只有一份事实。
 
 
 func _init() -> void:
@@ -20,19 +20,28 @@ func _init() -> void:
 	wave_count = 8
 	## 本关允许出怪（原版 `gZombieAllowedLevels` 第 3 关一行；权重 0 的只由固定规则放）
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone"]
-	## 首周目只有中间三行铺了草皮（与 1-2 同一张地图）
-	playable_rows = [1, 2, 3]
-	background_override = "res://pak/images/background1unsodded.jpg"
-	## 三层都已铺好，没有 `reveal` 层（原版 `mSodPosition` 进关就是 1000）
-	sod_layers = [
-		{
-			"texture": "res://assets/image/background/sod1row.png",
-			"position": Vector2(19.0, 265.0),
-		},
-		{
-			"texture": "res://assets/image/background/sod3row.png",
-			"position": Vector2(15.0, 149.0),
-		},
-	]
 	## 原版本关通关奖励是坚果墙种子包（掉落系统未接，`gain()` 只记日志）
 	complete_loot = "wall_nut_seed_packet"
+
+
+## 首周目地图（原版 `mLevel == 3`）：未铺草皮底图 + 中间三行可种，
+## 三层草皮进关就是满宽（`mSodTime = 0`）—— 没有 `reveal` 层，所以流程里不用 `roll_sod()`。
+func run_flow(host: Node) -> void:
+	bind_host(host)
+	await set_map_variant({
+		"playable_rows": [1, 2, 3],
+		"background": "res://pak/images/background1unsodded.jpg",
+		"sod_layers": [
+			{
+				"texture": "res://assets/image/background/sod1row.png",
+				"position": Vector2(19.0, 265.0),
+			},
+			{
+				"texture": "res://assets/image/background/sod3row.png",
+				"position": Vector2(15.0, 149.0),
+			},
+		],
+	})
+	if _is_cancelled():
+		return
+	await run_common_flow(host)
