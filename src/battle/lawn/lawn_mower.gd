@@ -27,10 +27,14 @@ enum State { ROLLING_IN, READY, TRIGGERED, DONE }
 
 ## 待命 x（原版滚进来到 `mPosX = -21`，reanim 原点再按贴图偏移画）
 const STAND_X := -21.0
-## 出场起点（原版 `mPosX = -160`）
+## 出场起点兜底（原版 `mPosX = -160`；拿不到地图时用，见 `get_offscreen_x()`）
 const OFFSCREEN_X := -160.0
+## 起点离可见区左沿再让出的余量（车体宽度 + 一点空白），保证整辆车都在视野外
+const OFFSCREEN_MARGIN := 120.0
 ## 出场时长（原版 `mRollingInCounter` 0→100 tick = 1 秒）
 const ROLL_IN_SECONDS := 1.0
+## 滚进速度（原版 -160 → -21 用 1 秒 ≈ 139 px/s）；起点被视口推远时按它把时长拉长
+const ROLL_IN_SPEED := (STAND_X - OFFSCREEN_X) / ROLL_IN_SECONDS
 ## 冲刺速度（原版 `aSpeed = 3.33` / tick = 333 px/s）
 const MOW_SPEED := 333.0
 ## 碾到僵尸后的减速下限（原版 chomp 曲线末端 `1.0` / tick = 100 px/s）
@@ -76,9 +80,19 @@ var _animator: ReanimAnimator = null
 func _ready() -> void:
 	## 压在同一行的僵尸(30)之上、子弹(45)之下（Dream：`lane * 50 + 40`）
 	z_index = lane * Entity.Z_INDEX_STEP + 40
-	position.x = OFFSCREEN_X
+	position.x = get_offscreen_x()
 	_setup_animator()
 	_setup_shadow()
+
+
+## 入场起点 x：原版 `-160` 是按「可见区左沿 = 棋盘左沿」量的；本作 16:9 视口比棋盘宽
+## （1066 下棋盘左沿在 133），照搬 -160 会让车屁股露在屏幕左沿。
+## 相机归位时可见区左沿在世界 0，换算到板坐标是 `-origin.x`，再往左让出车宽才是视野外。
+func get_offscreen_x() -> float:
+	var view_left := OFFSCREEN_X
+	if manager != null and manager.get_map() != null:
+		view_left = -manager.get_map().get_battle_origin().x
+	return minf(OFFSCREEN_X, view_left - OFFSCREEN_MARGIN)
 
 
 ## 装 R2GA 场景：待命 / 入场时原版 `mAnimRate = 0`（轮子不转），先定格在首帧
@@ -155,18 +169,22 @@ func _finish(drowned: bool = false) -> void:
 func setup(battle_manager: BattleManager, row: int, y: float) -> void:
 	manager = battle_manager
 	lane = row
-	position = Vector2(OFFSCREEN_X, y)
+	position = Vector2(get_offscreen_x(), y)
 	state = State.ROLLING_IN
 	set_process(true)
 
 
 ## 从屏幕外滚到待命位（原版 `MOWER_ROLLING_IN` 的 100 tick 缓动）
+##
+## 起点被视口推远时按 [constant ROLL_IN_SPEED] 把时长拉长，别让车在 1 秒里横穿整个画面。
 func play_intro(delay: float = 0.0) -> void:
 	if state != State.ROLLING_IN:
 		return
+	var distance := maxf(STAND_X - position.x, 0.0)
+	var seconds := maxf(distance / ROLL_IN_SPEED, 0.05)
 	_intro_tween = create_tween()
 	_intro_tween.tween_interval(delay)
-	_intro_tween.tween_property(self, "position:x", STAND_X, ROLL_IN_SECONDS) \
+	_intro_tween.tween_property(self, "position:x", STAND_X, seconds) \
 		.set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_QUAD)
 	_intro_tween.tween_callback(_on_rolled_in)
 

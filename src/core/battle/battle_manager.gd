@@ -112,6 +112,8 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_plants.clear()
 	_zombies.clear()
 	_plant_cells.clear()
+	_mowers.clear()
+	_mowers_built = false
 	_mower_wave_by_lane.clear()
 	_spawned_zombies = 0
 	_started_emitted = false
@@ -138,7 +140,8 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 		_attach_map(map_instance)
 	else:
 		_create_map()
-	_create_mowers()
+	## 小推车不在这里建：原版是「展示僵尸 → 选卡 → 铺草皮」演完之后才把车开进来，
+	## 建早了会在预览 / 选卡期间露在视野左边（见 `_ensure_mowers()`）
 	set_process(true)
 	Log.info("战斗管理器：就绪（%s / 场景 %s / 地图 %d 行）"
 		% [String(level.level_id), String(scene.id) if scene != null else "?", get_row_count()])
@@ -227,6 +230,8 @@ func get_zombies() -> Array[Zombie]:
 
 ## 本场的小推车（按行索引，没配的行是 null）；首周目 1-1 只有中间一辆
 var _mowers: Array[LawnMower] = []
+## 车是否已经建过（惰性：关卡流程第一次调 `play_lawn_mower_intro()` 时才建）
+var _mowers_built := false
 ## 各行推车触发时所在的波（原版 `mWaveRowGotLawnMowered`，出怪选行读它做丢车保护）
 var _mower_wave_by_lane: Dictionary = {}
 
@@ -447,8 +452,12 @@ func get_zombie_spawn_position(lane: int) -> Vector2:
 
 
 ## 让本场小推车从屏幕外依次滚进来（按行从下到上发车，间隔 0.05 秒）
-## 由关卡流程的 `init_lawn_mover()` 调；没有小推车的关只留一条日志
+##
+## 由关卡流程的 `init_lawn_mover()` 调 —— 那一刻「展示僵尸 → 选卡 → 铺草皮」已经演完，
+## 车在这里才第一次被建出来（原版 `CutScene` 也是到 `TimeRollSodEnd` 才生车），
+## 所以开场预览 / 选卡阶段场上根本没有车。没有小推车的关只留一条日志。
 func play_lawn_mower_intro(instant: bool = false) -> void:
+	_ensure_mowers()
 	if _mowers.is_empty():
 		return
 	var pending := _mowers.duplicate()
@@ -574,10 +583,19 @@ func _attach_map(map_instance: BattleMap) -> void:
 		Log.warn("BattleManager：地图没有 Lawn 层，植物 / 僵尸退回挂在地图节点下")
 
 
+## 惰性建车：本场第一次 `play_lawn_mower_intro()` 时才建（关卡流程在「展示僵尸 → 选卡 →
+## 铺草皮」之后才调），开场阶段场上没有车节点
+func _ensure_mowers() -> void:
+	if _mowers_built:
+		return
+	_mowers_built = true
+	_create_mowers()
+
+
 ## 建本关的小推车：按 `level.playable_rows`（空 = 全部行），屋顶 / 关闭推车的关不建
 ##
-## 车先出生在屏幕外，等关卡流程的 `init_lawn_mover()` 调 `play_lawn_mower_intro()` 才滚进来；
-## 这样「展示僵尸 → 选卡」阶段看不到车，和原版一致。
+## 车出生在视野外（`LawnMower.get_offscreen_x()`，按视口左沿算），随后的
+## `play_lawn_mower_intro()` 再把它滚到待命位。
 func _create_mowers() -> void:
 	_mowers.clear()
 	if scene == null or not scene.has_lawn_mower or level == null:
