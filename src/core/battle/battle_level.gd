@@ -337,12 +337,20 @@ func get_conveyor_initial_cards(registries: ModRegistries) -> Array[CardDef]:
 
 
 ## 选卡界面的候选池：固定卡组 = `starting_cards`（只让玩家在这几张里调整），
-## 否则 = 全部已解锁植物（原版 `GetSeedsAvailable()` 的口径，顺序 = 登记顺序）。
+## 否则 = 全部已解锁普通植物 + 商店买过的紫卡（原版 `GetSeedsAvailable()` +
+## `HasSeedType()` 的口径，顺序 = 登记顺序）。
 func get_chooser_cards(registries: ModRegistries) -> Array[CardDef]:
 	if not starting_cards.is_empty():
 		return get_starting_cards(registries)
-	return CardRegistry.get_available(registries, get_unlocked_plant_count(),
+	var cards := CardRegistry.get_available(registries, get_unlocked_plant_count(),
 		CardRegistry.get_data_count())
+	var profile := UserManager.get_current_profile()
+	if profile != null:
+		for plant_id: Variant in profile.upgrade_plants:
+			var card := CardRegistry.find(registries, StringName(plant_id))
+			if card != null and card.is_upgrade() and not cards.has(card):
+				cards.append(card)
+	return cards
 
 
 ## 打开选卡界面时预先放进卡槽的卡：只有固定卡组关卡会预填，其余从空槽开始选

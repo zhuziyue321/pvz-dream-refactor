@@ -122,7 +122,12 @@ const FUME_CLOUD := {
 
 var _bullet_id: StringName = &"pvz:pea"
 var _burst := 1
+## 连发时每一颗的间隔（秒）；机枪射手 = 17 tick，双发 = 25 tick
 var _burst_interval := 0.25
+## 连发第一颗的 tick（原版 `mShootingCounter` 初值：双发 51 → 25 tick，机枪 100 → 32 tick）
+var _burst_first_shot_ticks := BURST_FIRST_SHOT_TICKS
+## 连发时每颗是否重起一次 shooting（双发需要、机枪射手不需要：原版一枪四发只播一条 38fps 的动画）
+var _replay_burst_anim := true
 var _shoot_fps := DEFAULT_SHOOT_FPS
 ## 原版 `GetDamageRangeFlags()`：直线射手只打 `DAMAGES_GROUND`
 var _damage_flags := DamageRangeFlags.GROUND
@@ -173,6 +178,9 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_bullet_id = StringName(param(&"bullet", &"pvz:pea"))
 	_burst = maxi(int(param(&"burst", 1)), 1)
 	_burst_interval = float(param(&"burst_interval", 0.25))
+	_burst_first_shot_ticks = maxi(int(param(&"burst_first_shot_ticks",
+		BURST_FIRST_SHOT_TICKS)), 0)
+	_replay_burst_anim = bool(param(&"replay_burst_anim", true))
 	_shoot_fps = float(param(&"shoot_fps", DEFAULT_SHOOT_FPS))
 	_damage_flags = int(param(&"damage_flags", DamageRangeFlags.GROUND))
 	_attack_left = float(param(&"attack_left", ATTACK_LEFT))
@@ -291,7 +299,7 @@ func _fire_beat() -> void:
 	for index in _burst:
 		var delay := ticks_to_seconds(float(_first_shot_ticks))
 		if _burst > 1:
-			delay = ticks_to_seconds(float(BURST_FIRST_SHOT_TICKS)) + index * _burst_interval
+			delay = ticks_to_seconds(float(_burst_first_shot_ticks)) + index * _burst_interval
 		_pending.append(delay)
 		_pending_back.append(false)
 
@@ -369,7 +377,7 @@ func _spawn_bullet(back: bool = false) -> void:
 	parent.add_child(bullet)
 	## 原版双发在第 26 tick 出第一颗、第 25 tick **重起**一次头层 `anim_shooting`
 	## （`mShootingCounter` 走到 25 时又设一遍），所以有第二个前冲；单发不重播。
-	if _burst > 1 and not _pending.is_empty():
+	if _burst > 1 and _replay_burst_anim and not _pending.is_empty():
 		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
 
 
