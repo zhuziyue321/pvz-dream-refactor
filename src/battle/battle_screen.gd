@@ -548,7 +548,7 @@ func begin_choose_card() -> void:
 	if _leaving:
 		return
 	## 原版卡槽栏与选卡界面在同一拍从下方 / 上方进场（`TimeSeedBankOnStart` 与
-	## `TimeSeedChoserSlideOnStart` 都是 4000 tick）：这里选卡界面是瞬开的，卡槽补一次落位
+	## `TimeSeedChoserSlideOnStart` 都是 4000 tick）：卡槽补一次落位，选卡面板自己播 `play_open()`
 	_reveal_seed_bank()
 	var chosen: Array = await _run_seed_chooser()
 	if _leaving:
@@ -604,6 +604,10 @@ func _run_seed_chooser() -> Array:
 	if _hud != null:
 		_hud.set_chooser_mode(true)
 	_set_modal(true)
+	## 面板从屏幕下方滑上来、菜单木牌从上方落下（原版 `TimeSeedChoserSlideOnStart/End` 4000 → 4250）
+	await _chooser.play_open()
+	if _leaving:
+		return []
 	var chosen: Array = await _chooser.confirmed
 	if _chooser != null and is_instance_valid(_chooser):
 		await _chooser.play_close()

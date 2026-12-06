@@ -45,10 +45,14 @@ const CARD_SIZE := Vector2(50.0, 70.0)
 ## 卡片飞行 / 卡槽内挪位时长（原版 25 tick / 15 tick）
 const FLY_TIME := 0.25
 const SHIFT_TIME := 0.15
-## 关闭时向下滑出的时长与距离（原版 `TimeSeedChoserSlideOffStart/End` 4500 → 4750 tick，
-## `CalcPosition()` 走 `CURVE_EASE_IN_OUT`；面板本体整块滑到屏幕下方外）
-const CLOSE_TIME := 0.25
-const CLOSE_OFFSET := 620.0
+## 面板滑动时长与屏幕外距离：入场从下方滑上来（原版 `TimeSeedChoserSlideOnStart/End`
+## 4000 → 4250 tick，`SEED_CHOOSER_OFFSET_Y` = 516 → 0），关闭再滑回去
+## （`TimeSeedChoserSlideOffStart/End` 4500 → 4750 tick，0 → 516）；
+## 两条都走 `CURVE_EASE_IN_OUT`。620 比原版 576 多留一点，保证整块面板完全出屏。
+const SLIDE_TIME := 0.25
+const SLIDE_OFFSET := 620.0
+## 入场时菜单木牌从屏幕上方落到原位（原版 `-50 + WIDESCREEN_OFFSETY` = -110 → -10）
+const MENU_DROP := 100.0
 ## 滚轮一格滚多少像素
 const SCROLL_STEP := 70.0
 ## 「一起摇滚！」字色（可用 = 原版黄字；不可用 = 原版 64,64,64）
@@ -93,6 +97,8 @@ var _animating := 0
 var _scroll := 0.0
 ## 本次打开是否已经确认
 var _confirmed := false
+## 入场滑动中（原版滑入段 `mMouseVisible = false`，到位才 `StartSeedChooser()`）
+var _opening := false
 
 
 func _ready() -> void:
@@ -129,6 +135,32 @@ func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardD
 	return true
 
 
+## 打开时面板从屏幕下方滑上来（宿主 `setup()` 之后、等 `confirmed` 之前 await）
+##
+## 照原版 `CutScene::AnimateBoard()` 的滑入段（4000 → 4250 tick，`SEED_CHOOSER_OFFSET_Y` = 516 → 0）：
+## 面板本体往上走，菜单木牌同时从屏幕上方（-110）落到 -10。卡槽里的种子包在原版按棋盘坐标画
+## （`SeedChooserScreen::Draw()` 只把面板位移减掉），所以卡槽层也做反向补间钉在原位。
+## 滑到位前不接点卡 / 确认（原版 `mMouseVisible = false`，到 `StartSeedChooser()` 才放开）。
+func play_open() -> void:
+	_opening = true
+	var target_y := position.y
+	position.y = target_y + SLIDE_OFFSET
+	_menu_button.position.y -= SLIDE_OFFSET + MENU_DROP
+	_bank_layer.position.y -= SLIDE_OFFSET
+	var tween := create_tween().set_parallel(true)
+	## 三条补间同一条曲线：面板 -620，木牌 +720（多 100 从上方落下），卡槽层 +620（钉住）
+	tween.tween_property(self, "position:y", target_y, SLIDE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(_menu_button, "position:y",
+		_menu_button.position.y + SLIDE_OFFSET + MENU_DROP, SLIDE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(_bank_layer, "position:y",
+		_bank_layer.position.y + SLIDE_OFFSET, SLIDE_TIME)\
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await tween.finished
+	_opening = false
+
+
 ## 确认后滑出屏幕（宿主 await 完再销毁本节点）
 ##
 ## 照原版 `CutScene::AnimateBoard()` 的滑落段（4500 → 4750 tick）：**只有面板本体**往下走。
@@ -144,13 +176,13 @@ func play_close() -> void:
 	_almanac_button.disabled = true
 	var tween := create_tween().set_parallel(true)
 	## 三条补间同一条曲线：面板往下 +620，木牌与卡槽层各自 -620，抵消成「留在棋盘坐标上」
-	tween.tween_property(self, "position:y", position.y + CLOSE_OFFSET, CLOSE_TIME)\
+	tween.tween_property(self, "position:y", position.y + SLIDE_OFFSET, SLIDE_TIME)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(_menu_button, "position:y",
-		_menu_button.position.y - CLOSE_OFFSET, CLOSE_TIME)\
+		_menu_button.position.y - SLIDE_OFFSET, SLIDE_TIME)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tween.tween_property(_bank_layer, "position:y",
-		_bank_layer.position.y - CLOSE_OFFSET, CLOSE_TIME)\
+		_bank_layer.position.y - SLIDE_OFFSET, SLIDE_TIME)\
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	await tween.finished
 
@@ -318,7 +350,7 @@ func _layer_origin(layer: Node) -> Vector2:
 
 #region 选卡交互
 func _on_card_clicked(index: int) -> void:
-	if _confirmed:
+	if _confirmed or _opening:
 		return
 	if index < 0 or index >= _states.size():
 		return
@@ -432,7 +464,7 @@ func _refresh_start_button() -> void:
 
 
 func _on_start_pressed() -> void:
-	if _confirmed or _animating > 0 or _bank_indices.has(-1):
+	if _confirmed or _opening or _animating > 0 or _bank_indices.has(-1):
 		return
 	_play_sfx(SFX_BUTTONCLICK)
 	var cards: Array = []
@@ -462,7 +494,7 @@ func _on_menu_hover(hover: bool) -> void:
 
 ## 滚轮在候选区里滚动（`_input` 里判位置：按钮不吃滚轮，`_gui_input` 会被子控件截住）
 func _input(event: InputEvent) -> void:
-	if _confirmed:
+	if _confirmed or _opening:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		var button := (event as InputEventMouseButton).button_index
