@@ -348,6 +348,64 @@ func get_plants_at(lane: int, col: int) -> Array[Plant]:
 	return out
 
 
+#region 蹦极僵尸
+## 蹦极选目标格（原版 `Zombie::PickBungeeZombieTarget()`）：
+## 有植物的格权重 10000、空格 1；墓碑 / 已解除土地 / 咬咬碑 / 玉米加农炮不选；
+## 别的蹦极已经盯上的格不重复选。没格可选返回 `(-1, -1)`。
+##
+## [param excluded] 调用方额外排除的格（一般不用）。
+func pick_bungee_target(excluded: Array = []) -> Vector2i:
+	var taken: Dictionary = {}
+	for zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
+			continue
+		if zombie.bungee != null and zombie.bungee.has_target():
+			taken[zombie.bungee.target_cell] = true
+	var cells: Array[Vector2i] = []
+	var weights: Array[int] = []
+	var total := 0
+	for lane in get_row_count():
+		if map != null and not map.can_use_row(lane):
+			continue
+		for col in PLANT_COLUMNS:
+			var cell := Vector2i(col, lane)
+			if taken.has(cell) or excluded.has(cell):
+				continue
+			if get_grave_at(lane, col) != null:
+				continue
+			var weight := 1
+			var plant := get_plant_at(lane, col)
+			if plant != null:
+				if plant.definition != null and (plant.definition.id == GRAVE_BUSTER_ID
+						or plant.definition.id == &"pvz:cob_cannon"):
+					continue
+				weight = 10000
+			cells.append(cell)
+			weights.append(weight)
+			total += weight
+	if cells.is_empty() or total <= 0:
+		return Vector2i(-1, -1)
+	var roll := randi() % total
+	for index in cells.size():
+		roll -= weights[index]
+		if roll < 0:
+			return cells[index]
+	return cells[cells.size() - 1]
+
+
+## 蹦极把一格最上面的植物抓走（原版 `BungeeStealTarget()` + `BungeeLiftTarget()`）：
+## 植物按 `bungee` 死因直接移除，花盆 / 莲叶垫底那一层留下。
+func steal_plant_at(lane: int, col: int) -> Plant:
+	var plant := get_plant_at(lane, col)
+	if plant == null:
+		return null
+	plant.set_death_cause(&"bungee")
+	plant.die()
+	Log.info("战斗管理器：蹦极抓走 (%d, %d) 的 %s" % [lane, col, String(plant.id)])
+	return plant
+#endregion
+
+
 ## 某一格能不能种：弹坑（末日菇留下的）期间不能种
 func is_crater_at(lane: int, col: int) -> bool:
 	return _craters.has(cell_key(lane, col))
@@ -550,6 +608,10 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		if def.behavior == PlantDef.BEHAVIOR_PUMPKIN and top.definition != null \
 				and top.definition.behavior != PlantDef.BEHAVIOR_PUMPKIN:
 			return ""
+		## 花盆是载体，但一格只垫一个（原版 `CanPlantAt(SEED_FLOWERPOT)` 的
+		## `aNormalPlant || aUnderPlant || aPumpkinPlant` 一并拒绝）
+		if def.id == Plant.FLOWER_POT_ID:
+			return "这一格已经有植物了"
 		if top.is_carrier() and def.behavior != PlantDef.BEHAVIOR_LILY_PAD:
 			return ""
 		return "这一格已经有植物了"
@@ -567,6 +629,10 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 			return "水面只能种水生植物"
 		if not in_pool and def.is_aquatic():
 			return "水生植物只能种在水里"
+		## 屋顶（原版 `Board::CanPlantAt()` 的 `StageHasRoof() && !aHasFlowerPot`）：
+		## 花盆自己可以种在裸屋顶上，其它植物必须先有花盆垫底。
+		if map.needs_flower_pot() and def.id != Plant.FLOWER_POT_ID:
+			return "屋顶上要先放花盆"
 	return ""
 
 
@@ -979,6 +1045,9 @@ func _register_zombie(zombie: Zombie) -> void:
 	zombie.reached_house.connect(_on_zombie_reached_house.bind(zombie))
 	## 业务组件（舞王）只拿一个 Callable，不反向 import BattleManager
 	zombie.summon_service = Callable(self, "spawn_summoned_zombie")
+	## 蹦极同样只拿两个口子：选目标格 / 抓走一格最上面的植物
+	zombie.bungee_target_service = Callable(self, "pick_bungee_target")
+	zombie.bungee_steal_service = Callable(self, "steal_plant_at")
 
 
 ## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）

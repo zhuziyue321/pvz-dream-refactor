@@ -581,8 +581,13 @@ func can_shoot_lane(lane: int) -> bool:
 	return lane >= 0 and lane < map.rows and map.can_use_row(lane)
 
 
-## 莲叶这类「可以往上叠」的载体
-func is_carrier() -> bool:	return definition != null and definition.behavior == PlantDef.BEHAVIOR_LILY_PAD
+## 莲叶 / 花盆这类「可以往上叠」的载体（原版 `GetPlantsOnLawn()` 的
+## `mUnderPlant`：莲叶上能放水生植物，屋顶的花盆上能放任何非水生植物）
+const FLOWER_POT_ID := &"pvz:flower_pot"
+func is_carrier() -> bool:
+	if definition == null:
+		return false
+	return definition.behavior == PlantDef.BEHAVIOR_LILY_PAD or definition.id == FLOWER_POT_ID
 
 
 ## 地刺类（原版 `Plant::IsSpiky()`）：僵尸不啃、撑杆跳也不跳它

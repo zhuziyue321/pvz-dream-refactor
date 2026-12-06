@@ -263,6 +263,12 @@ const ANIM_DRILL := &"drill"
 const ANIM_LANDING := &"landing"
 const ANIM_DIZZY := &"dizzy"
 const ANIM_POGO := &"pogo"
+## 蹦极：空降 / 落地待机 / 抓植物 / 升空（原版 `anim_drop` / `anim_idle` /
+## `anim_grab` / `anim_raise`；没有 walk / idle / death，进场先播 `drop`）
+const ANIM_BUNGEE_DROP := &"bungee_drop"
+const ANIM_BUNGEE_IDLE := &"bungee_idle"
+const ANIM_BUNGEE_GRAB := &"bungee_grab"
+const ANIM_BUNGEE_RAISE := &"bungee_raise"
 
 ## 本只在注册表里的定义（`setup()` 成功后才有）
 var definition: ZombieDef = null
@@ -304,6 +310,8 @@ var balloon: ZombieBalloonComponent = null
 var digger: ZombieDiggerComponent = null
 var pogo: ZombiePogoComponent = null
 var yeti: ZombieYetiComponent = null
+## 蹦极（屋顶）：选一格空降 → 抓走最上面的植物 → 升空消失
+var bungee: ZombieBungeeComponent = null
 
 ## 是否处于「空中形态」（气球：受击框抬高 30 px、只吃 DAMAGES_FLYING）
 var _airborne := false
@@ -314,6 +322,9 @@ var _blowing_away := false
 
 ## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
 var summon_service: Callable = Callable()
+## 蹦极的两个口子（同样由 `BattleManager` 注入）：选目标格 / 抓走一格最上面的植物
+var bungee_target_service: Callable = Callable()
+var bungee_steal_service: Callable = Callable()
 ## 被迷糊菇策反（原版 `mMindControlled`）：阵营改成植物、朝右走、啃僵尸
 var mind_controlled := false
 
@@ -534,6 +545,12 @@ func _setup_behavior() -> void:
 		add_child(yeti)
 		yeti.setup(self)
 
+	if definition.is_bungee():
+		bungee = ZombieBungeeComponent.new()
+		bungee.name = "BungeeComponent"
+		add_child(bungee)
+		bungee.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -601,6 +618,13 @@ func _setup_animation_states() -> void:
 		anim_state.register(ANIM_DIZZY, ZombieDef.ROLE_DIZZY, true, 1.0)
 	if definition != null and definition.is_pogo():
 		anim_state.register(ANIM_POGO, ZombieDef.ROLE_POGO, true, 40.0 / REANIM_FPS)
+	## 蹦极：drop 循环（原版出场就是 `StartWalkAnim` → 退 `drop`）、落地 idle @24、
+	## 抓 / 升空各播一次停住（grab @24、raise @36）
+	if definition != null and definition.is_bungee():
+		anim_state.register(ANIM_BUNGEE_DROP, &"drop", true, 1.0)
+		anim_state.register(ANIM_BUNGEE_IDLE, &"idle", true, 24.0 / REANIM_FPS)
+		anim_state.register(ANIM_BUNGEE_GRAB, &"grab", false, 24.0 / REANIM_FPS)
+		anim_state.register(ANIM_BUNGEE_RAISE, &"raise", false, 36.0 / REANIM_FPS)
 	## 水里淹死：普通系播 `waterdeath`（潜水僵尸原版不播，仍是 `death`）
 	if definition != null and not definition.is_snorkel() \
 			and definition.has_animation(ZombieDef.ROLE_WATER_DEATH):
@@ -666,6 +690,8 @@ func _start_special_components() -> void:
 		digger.start()
 	if pogo != null:
 		pogo.start()
+	if bungee != null:
+		bungee.start()
 
 
 ## 旗帜僵尸：把旗杆场景挂到 `Zombie_flaghand` 上（原版 `AttachReanim`，偏移 0,0）
@@ -856,6 +882,28 @@ func play_balloon_fly() -> bool:
 ## 气球被打爆的那一段 `anim_pop`（落地后由组件接回 `play_walk(0)`）
 func play_balloon_pop() -> bool:
 	return play_state(ANIM_POP, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 蹦极空降（`anim_drop` 循环）
+func play_bungee_drop() -> bool:
+	return play_state(ANIM_BUNGEE_DROP, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 蹦极落到地面待机（`anim_idle` 循环；原版还把它拨到 0.5 秒相位，这里从头播）
+func play_bungee_idle() -> bool:
+	return play_state(ANIM_BUNGEE_IDLE, false, false, AnimationStateMachine.NO_SPEED, 0.0)
+
+
+## 蹦极抓植物（`anim_grab` 播一次停住）；返回这段按 24fps 算的秒数，0 = 没有该动作
+func play_bungee_grab() -> float:
+	play_state(ANIM_BUNGEE_GRAB, false, false, AnimationStateMachine.NO_SPEED,
+			TRANSITION_BLEND_SECONDS)
+	return _role_length_seconds(&"grab", 24.0)
+
+
+## 蹦极升空（`anim_raise` 播一次停住）
+func play_bungee_raise() -> bool:
+	return play_state(ANIM_BUNGEE_RAISE, false, false, AnimationStateMachine.NO_SPEED, 0.0)
 
 
 ## 矿工地下挖掘：`anim_dig` 循环
