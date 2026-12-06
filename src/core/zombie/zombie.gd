@@ -495,10 +495,13 @@ func _refresh_anim_speed() -> void:
 
 
 #region 被推车碾
-## 被小推车碾到（原版 `Zombie::MowDown()`）：停行为、藏影子，播完 8 帧翻滚再 `die()`。
+## 被小推车碾到（原版 `Zombie::MowDown()`）：停行为 → 打飞盾 / 盔 → 播完 8 帧翻滚再 `die()`。
 ##
 ## 原版把 `REANIM_LAWN_MOWERED_ZOMBIE` 的空 locator 轨道叠在本体动画上，
 ## 这里直接用同一组关键帧插值本体 transform（见文件头常量），演出口径一致、不改贴图。
+##
+## 影子不藏：原版 `HasShadow()` 没有排除 `PHASE_ZOMBIE_MOWERED`，影子要留在原地到
+## `DieWithLoot()` 整只消失（`DrawShadow()` 只挡了 ZOMBIES_WON 与烧死）。
 func mow_down() -> bool:
 	if _death_started or _mowed or is_boss():
 		return false
@@ -513,12 +516,41 @@ func mow_down() -> bool:
 		vault.set_process(false)
 	if hit_flash != null:
 		hit_flash.set_process(false)
-	if shadow != null:
-		shadow.visible = false
+	_drop_gear_for_mow()
+	_freeze_shadow_in_place()
 	_mow_elapsed = 0.0
 	_mow_start_pos = position
 	_mow_start_scale = scale
 	return true
+
+
+## 原版翻滚只改本体 reanim 的 overlay，`mPosX` 不动 —— 影子（`DrawShadow()` 按 `mPosX` 画）
+## 留在被碾的位置，不跟着身体滚。本作翻滚改的是节点 transform，影子是子节点会被一起带走，
+## 所以这里把它提到世界坐标定住（`top_level`：位置 / 旋转 / 缩放都不再跟父节点）。
+func _freeze_shadow_in_place() -> void:
+	if shadow == null:
+		return
+	var world := shadow.global_transform
+	shadow.top_level = true
+	shadow.global_transform = world
+
+
+## 原版 `MowDown()` 在起翻滚前先 `DropShield(0)` / `DropHelm(0)`：盾和头盔带粒子飞出去落地，
+## 不跟身体一起翻。只对**真戴着**的那层调，`_drop_shield()` 会无条件改门手臂的显隐。
+##
+## 原版这句里还有 `DropFlag()`（旗杆飞出去）与 `PogoBreak(0)`；本作旗杆是挂在
+## `Zombie_flaghand` 上的子场景、没有落地演出，撑杆跳也没有弹簧杆，都还没接。
+func _drop_gear_for_mow() -> void:
+	if definition == null:
+		return
+	if shield_health > 0 and definition.shield_kind != &"":
+		var shield_index := _damage_index(shield_health, shield_max_health)
+		shield_health = 0
+		_drop_shield(shield_index)
+	if helmet_health > 0 and definition.helmet_kind != &"":
+		var helm_index := _damage_index(helmet_health, helmet_max_health)
+		helmet_health = 0
+		_drop_helm(helm_index)
 
 
 func _advance_mowed(delta: float) -> void:
@@ -536,7 +568,10 @@ func _advance_mowed(delta: float) -> void:
 		_mow_start_scale.x * lerpf(from_scale.x, to_scale.x, weight),
 		_mow_start_scale.y * lerpf(from_scale.y, to_scale.y, weight),
 	)
-	if _mow_elapsed >= MOW_FRAME_SECONDS * float(MOW_OFFSETS.size() - 1):
+	## 原版是 `REANIM_PLAY_ONCE_AND_HOLD`：8 帧按 8 fps 走满 1.0 秒，末帧一直停到
+	## `mLoopCount > 0` 才 `DieWithLoot()`（`UpdateMowered()`）。所以这里按**帧数**收尾，
+	## 不是按「最后一帧的起点」——最后 1/8 秒是定格，别提前把僵尸抹掉。
+	if _mow_elapsed >= MOW_FRAME_SECONDS * float(MOW_OFFSETS.size()):
 		die()
 
 
