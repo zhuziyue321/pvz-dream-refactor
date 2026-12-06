@@ -5,6 +5,8 @@ extends ModBase
 ## 现在两项：
 ##   · 「创造模式」：打开后当前用户档的所有解锁判断一律放行
 ##     （三个模式 / 图鉴 / 商店 / 花园 / 选关奖杯锁 / 成就墙），用来跳进度测内容；
+##     战斗里卡槽的「冷却中 / 阳光不足」也放行（`card.use_check`）—— 只免「拦」，
+##     用掉时照常扣阳光、照常进冷却，不是「无冷却无消耗」；
 ##   · 「直接过关」按钮：把眼前这一关直接过掉 —— 战斗里点 = 本关判胜（照常掉战利品 / 颁奖），
 ##     不在战斗里点 = 把当前该打的那关记成已通关（0 金币）、进度推到下一关。
 ##
@@ -31,6 +33,8 @@ func on_load() -> void:
 	UserManager.current_user_changed.connect(_on_current_user_changed)
 	## 战斗打完 / 本模组按钮推进进度都会发这条，状态行跟着刷
 	listen(CoreEvents.ADVENTURE_LEVEL_COMPLETED, _on_level_completed)
+	## 卡槽判「冷却 / 阳光」不放行时问一句：创造模式里一律放行
+	listen(CoreEvents.CARD_USE_CHECK, _on_card_use_check)
 
 
 func on_unload() -> void:
@@ -80,6 +84,15 @@ func _on_creator_mode_toggled(pressed: bool) -> void:
 	## 通知界面按新档重刷（主菜单监听 `current_user_changed`）
 	UserManager.notify_profile_changed()
 	Log.info("[%s] 创造模式 = %s" % [id, "开" if pressed else "关"])
+
+
+## 卡槽判「冷却中 / 阳光不足」拦下来时问一句：创造模式里放行
+##
+## 放行的只是「拦」：`SeedBank.try_use()` 里阳光照扣（可能透支成负数）、冷却照走，
+## 所以这不是「无冷却无消耗」—— 卡面不压暗只是不再拦人，账上的费与计时一分没少。
+func _on_card_use_check(payload: Dictionary) -> void:
+	if _is_creator_mode():
+		payload["ignored"] = true
 #endregion
 
 

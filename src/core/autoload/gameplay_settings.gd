@@ -10,6 +10,9 @@ class_name GameplaySettingsClass
 ##   · 操作提示：手持植物卡 / 铲子时，在场上所有能操作的格子上画绿色四角框（周期放大缩小）；
 ##   · 显示僵尸受伤：僵尸每次受伤在判定框中心弹出红色伤害数字（向四周散开后淡出）。
 ##
+## 另有三项**快捷键开关**（本工程扩展，默认关；打开后对应按键才响应，设置面板「快捷键」页仍可改绑）：
+##   · 卡槽快捷键（默认 1~0）、铲子快捷键（默认 Q）、一键收集掉落物（默认 A，只收阳光 / 钱币，不碰战利品）。
+##
 ## 另有一组**调试显示**（默认全关，`EntityDebugOverlay` 每帧读）：
 ##   · 显示植物 / 僵尸血量：碰撞箱正中画两段叠差的橙色半透明胶囊 + 压在胶囊上的加粗当前血量数字；
 ##   · 显示植物 / 僵尸碰撞箱：白色 1px 方框（口径与吃 / 子弹 / 撑杆跳判定同一份矩形）。
@@ -30,6 +33,9 @@ const KEY_SHOW_PLANT_HEALTH := "show_plant_health"
 const KEY_SHOW_ZOMBIE_HEALTH := "show_zombie_health"
 const KEY_SHOW_PLANT_BOX := "show_plant_box"
 const KEY_SHOW_ZOMBIE_BOX := "show_zombie_box"
+const KEY_HOTKEY_CARD_SLOTS := "hotkey_card_slots"
+const KEY_HOTKEY_SHOVEL := "hotkey_shovel"
+const KEY_HOTKEY_COLLECT := "hotkey_collect"
 
 ## 按住左键滑动时拾取
 var _slide_collect := false
@@ -47,13 +53,18 @@ var _show_zombie_health := false
 ## 调试显示：植物 / 僵尸碰撞箱
 var _show_plant_box := false
 var _show_zombie_box := false
+## 快捷键开关（默认关：这三项是本工程扩展，想用再在设置里打开）
+var _hotkey_card_slots := false
+var _hotkey_shovel := false
+var _hotkey_collect := false
 
 
 func _ready() -> void:
 	_load()
-	Log.info("玩法：滑动收集 %s / 自动收阳光 %s / 自动收钱币 %s / 操作提示 %s / 显示僵尸受伤 %s / 调试显示（植物血 %s / 僵尸血 %s / 植物框 %s / 僵尸框 %s）"
+	Log.info("玩法：滑动收集 %s / 自动收阳光 %s / 自动收钱币 %s / 操作提示 %s / 显示僵尸受伤 %s / 快捷键（卡槽 %s / 铲子 %s / 一键收集 %s）/ 调试显示（植物血 %s / 僵尸血 %s / 植物框 %s / 僵尸框 %s）"
 		% [_on_off(_slide_collect), _on_off(_auto_collect_sun),
 		_on_off(_auto_collect_coin), _on_off(_operation_hint), _on_off(_show_damage),
+		_on_off(_hotkey_card_slots), _on_off(_hotkey_shovel), _on_off(_hotkey_collect),
 		_on_off(_show_plant_health), _on_off(_show_zombie_health),
 		_on_off(_show_plant_box), _on_off(_show_zombie_box)])
 
@@ -103,6 +114,21 @@ func is_show_zombie_box() -> bool:
 ## 四组调试显示里有没有一项开着（`EntityDebugOverlay` 用来决定要不要画 / 要不要每帧跑）
 func is_any_debug_show() -> bool:
 	return _show_plant_health or _show_zombie_health or _show_plant_box or _show_zombie_box
+
+
+## 卡槽快捷键（默认 1~0）是否可用
+func is_hotkey_card_slots() -> bool:
+	return _hotkey_card_slots
+
+
+## 铲子快捷键（默认 Q）是否可用
+func is_hotkey_shovel() -> bool:
+	return _hotkey_shovel
+
+
+## 一键收集掉落物（默认 A）是否可用
+func is_hotkey_collect() -> bool:
+	return _hotkey_collect
 #endregion
 
 
@@ -186,6 +212,33 @@ func set_show_zombie_box(enabled: bool) -> void:
 	_save()
 	changed.emit(KEY_SHOW_ZOMBIE_BOX, enabled)
 	Log.info("玩法：显示僵尸碰撞箱 %s" % _on_off(enabled))
+
+
+func set_hotkey_card_slots(enabled: bool) -> void:
+	if _hotkey_card_slots == enabled:
+		return
+	_hotkey_card_slots = enabled
+	_save()
+	changed.emit(KEY_HOTKEY_CARD_SLOTS, enabled)
+	Log.info("玩法：卡槽快捷键 %s" % _on_off(enabled))
+
+
+func set_hotkey_shovel(enabled: bool) -> void:
+	if _hotkey_shovel == enabled:
+		return
+	_hotkey_shovel = enabled
+	_save()
+	changed.emit(KEY_HOTKEY_SHOVEL, enabled)
+	Log.info("玩法：铲子快捷键 %s" % _on_off(enabled))
+
+
+func set_hotkey_collect(enabled: bool) -> void:
+	if _hotkey_collect == enabled:
+		return
+	_hotkey_collect = enabled
+	_save()
+	changed.emit(KEY_HOTKEY_COLLECT, enabled)
+	Log.info("玩法：一键收集掉落物 %s" % _on_off(enabled))
 #endregion
 
 
@@ -203,6 +256,9 @@ func _save() -> void:
 	cfg.set_value(SECTION, KEY_SHOW_ZOMBIE_HEALTH, _show_zombie_health)
 	cfg.set_value(SECTION, KEY_SHOW_PLANT_BOX, _show_plant_box)
 	cfg.set_value(SECTION, KEY_SHOW_ZOMBIE_BOX, _show_zombie_box)
+	cfg.set_value(SECTION, KEY_HOTKEY_CARD_SLOTS, _hotkey_card_slots)
+	cfg.set_value(SECTION, KEY_HOTKEY_SHOVEL, _hotkey_shovel)
+	cfg.set_value(SECTION, KEY_HOTKEY_COLLECT, _hotkey_collect)
 	var err := cfg.save(SAVE_PATH)
 	if err != OK:
 		Log.warn("玩法：写入 %s 失败(%d)" % [SAVE_PATH, err])
@@ -221,6 +277,9 @@ func _load() -> void:
 	_show_zombie_health = bool(cfg.get_value(SECTION, KEY_SHOW_ZOMBIE_HEALTH, false))
 	_show_plant_box = bool(cfg.get_value(SECTION, KEY_SHOW_PLANT_BOX, false))
 	_show_zombie_box = bool(cfg.get_value(SECTION, KEY_SHOW_ZOMBIE_BOX, false))
+	_hotkey_card_slots = bool(cfg.get_value(SECTION, KEY_HOTKEY_CARD_SLOTS, false))
+	_hotkey_shovel = bool(cfg.get_value(SECTION, KEY_HOTKEY_SHOVEL, false))
+	_hotkey_collect = bool(cfg.get_value(SECTION, KEY_HOTKEY_COLLECT, false))
 
 
 func _on_off(enabled: bool) -> String:

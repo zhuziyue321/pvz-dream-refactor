@@ -119,6 +119,10 @@ const CARD_SELECTED := &"card.selected"
 const CARD_DESELECTED := &"card.deselected"
 ## 点了不能用的卡：`{index, reason}`
 const CARD_REJECTED := &"card.rejected"
+## **可放行**：一张卡因为「冷却中 / 阳光不足」被判不能用时问一句：
+## `{index, card, card_id, reason, ignored}`；监听把 `ignored` 置 true = 这张卡视为能用。
+## 放行只免「拦」：用掉时照常扣阳光、照常进冷却（调试页「创造模式」走这条）。
+const CARD_USE_CHECK := &"card.use_check"
 ## 某张卡冷却完毕：`{index, card_id}`
 const CARD_READY := &"card.ready"
 ## 一张卡被用掉（种植成功、已扣阳光进冷却）：`{index, card_id, sun_cost}`

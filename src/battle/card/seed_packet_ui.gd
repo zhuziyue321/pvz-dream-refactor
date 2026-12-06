@@ -221,9 +221,12 @@ func set_tutorial_flash(active: bool) -> void:
 ## 每帧刷新：冷却遮罩高度 / 阳光不足灰化 / 拿在手上时的整卡压暗 / 教程闪烁
 ##
 ## [param available_sun] = 可支配阳光（余额 + 飞行途中的，原版 `CanTakeSunMoney()` 的口径）；
-## [param clock_seconds] 本栏自己的计时（秒），只给教程闪烁取相位用（`GetFlashingColor(..., 75)`）。
+## [param clock_seconds] 本栏自己的计时（秒），只给教程闪烁取相位用（`GetFlashingColor(..., 75)`）；
+## [param ignore_limits] = true 时这张卡的冷却 / 阳光已被模组放行（`card.use_check`，调试页
+## 「创造模式」就是这条）：卡面按「能点」画 —— 不画冷却遮罩、不压暗，底下的冷却照常走、
+## 阳光照常扣。拿在手上（[param selected]）那层整卡暗版属于原版 `Deactivate()`，照旧保留。
 func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
-		clock_seconds: float = 0.0) -> void:
+		clock_seconds: float = 0.0, ignore_limits: bool = false) -> void:
 	if packet == null or card == null:
 		return
 	var dark_ratio := packet.get_dark_ratio()
@@ -232,6 +235,8 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 	## 直到种下（`WasPlanted()`）或放下（`Activate()`）才恢复成正常卡面。
 	if selected:
 		dark_ratio = 1.0
+	elif ignore_limits:
+		dark_ratio = 0.0
 	var cooling := dark_ratio > 0.0
 	if cooling:
 		_cooldown_mask.visible = true
@@ -241,8 +246,8 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 	else:
 		_cooldown_mask.visible = false
 	## 原版 `SeedPacket::Draw()`：`(!CanTakeSunMoney(aCost) && aDrawCost) || ...` —— 传送带
-	## （`aDrawCost = false`）不参与这一支，卡面保持正常亮度
-	var affordable := _conveyor or available_sun >= card.sun_cost
+	## （`aDrawCost = false`）不参与这一支，卡面保持正常亮度；被模组放行的卡同理（本来就能点）
+	var affordable := _conveyor or ignore_limits or available_sun >= card.sun_cost
 	## 原版 `SeedPacket::CanPickUp()`：冷却完 + 阳光够（拿在手上 = `Deactivate()` 后不算）
 	var pickable := not cooling and affordable
 	## 原版 `SeedPacket::FlashIfReady()`：卡从「不能点」变成「能点」那一拍贴一张白闪。

@@ -228,11 +228,21 @@ func set_packets_visible(value: bool) -> void:
 	_packet_layer.visible = value
 
 
+## 键盘选卡（默认数字 1~0）：走和点卡**完全相同**的一条路 ——
+## 能拿就拿起（`SOUND_SEEDLIFT`）、再按一次放下（`FOLEY_DROP`）、不能用就蜂鸣 + 阳光数红闪。
+##
+## 越界 / 卡槽还没建时静默忽略；「现在能不能选」由宿主把关（选卡界面 / 暂停 / 未放开操作）。
+func activate_packet(index: int) -> void:
+	if bank == null or index < 0 or index >= _packets.size():
+		return
+	_on_packet_clicked(index)
+
+
 ## 每帧只刷新显示：冷却由 `BattleManager` 统一推进（卡槽状态只有一个推进口）
 func _process(delta: float) -> void:
 	if bank == null:
 		return
-	_advance_ticks(delta)
+	_advance_clock(delta)
 	if bank.is_conveyor:
 		_process_conveyor(delta)
 	_refresh()
@@ -322,7 +332,9 @@ func _refresh() -> void:
 		if i >= bank.packets.size():
 			break
 		_packets[i].set_tutorial_flash(i == _tutorial_flash_index)
-		_packets[i].refresh(bank.packets[i], available, i == bank.selected_index, _main_counter)
+		## 冷却 / 阳光被模组放行（`card.use_check`）的卡照常亮度画：不压暗、不画冷却遮罩
+		_packets[i].refresh(bank.packets[i], available, i == bank.selected_index,
+			_clock_seconds, bank.is_use_ignored(i))
 
 
 ## 点卡：能够就拿起（`SOUND_SEEDLIFT`），点不动就蜂鸣（`SOUND_BUZZER`），

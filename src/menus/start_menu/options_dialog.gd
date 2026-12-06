@@ -54,6 +54,8 @@ const GAME_MODE_LABEL_Y: Array[float] = [113.0, 140.0, 177.0, 204.0]
 
 ## 是否战斗中打开（原版 `theFromGameSelector = false`）
 var _in_game := false
+## 额外认的关闭动作（战斗里的「暂停 / 游戏菜单」由宿主写进来；默认空 = 只认 ui_cancel / ui_accept）
+var close_actions: Array[StringName] = []
 
 
 func _ready() -> void:
@@ -121,12 +123,23 @@ func _apply_mode() -> void:
 
 
 ## 原版 `NewOptionsDialog::KeyDown()`：SPACE / RETURN / ESC 都等于按「返回游戏 / 好的」
+##
+## 另外认宿主给的 [member close_actions]：战斗里把「暂停 / 游戏菜单」的当前绑定写进来，
+## 这样玩家把这两个键改掉之后，停了树暂停仍然能用新键关掉这块面板。
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("ui_accept"):
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("ui_accept") \
+			or _matches_close_action(event):
 		close()
 		get_viewport().set_input_as_handled()
+
+
+func _matches_close_action(event: InputEvent) -> bool:
+	for action: StringName in close_actions:
+		if event.is_action_pressed(action):
+			return true
+	return false
 
 
 #region 开关

@@ -35,6 +35,10 @@ var preview_scale: float = 1.0
 var cursor_offset: Vector2 = Vector2.ZERO
 ## 预览染色（默认原色不透明：原版跟手的那株就是原色，半透明的是格子上的幽灵）
 var preview_tint: Color = Color.WHITE
+## 可操作格判定：`(cell: Vector2i) -> bool`；返回 true 的格子由操作提示
+## （`OperationHintOverlay`）画绿色四角框。留空 = 这件东西不画提示；
+## 模组道具想提示就自己给一个，别去改 `HandSystem`。
+var hint_filter: Callable = Callable()
 
 
 ## 装配：id + 显示名 + 点击回调；返回自己方便链式写

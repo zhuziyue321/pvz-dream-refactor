@@ -279,8 +279,17 @@ func get_card_rect(plant_id: StringName) -> Rect2:
 	return _seed_bank_ui.get_card_rect(plant_id)
 
 
-## 卡槽条整块在**视口坐标**里的矩形；还没建返回空矩形
+## 键盘选第 [param index] 槽（0 起，默认键 1~0）：与点卡同一条路。
 ##
+## 选卡界面占着卡槽、或卡槽还藏在屏幕上方时不响应（那两段时间卡片本来就不在画面上）。
+func activate_packet(index: int) -> void:
+	if _chooser_mode or not _seed_bank_revealed:
+		return
+	if _seed_bank_ui != null and is_instance_valid(_seed_bank_ui):
+		_seed_bank_ui.activate_packet(index)
+
+
+## 卡槽条整块在**视口坐标**里的矩形；还没建返回空矩形
 ## 阳光判定「这一下点击算卡槽的」（原版 `Board::MouseHitTest()` 里 `mSeedBank->MouseHitTest()`
 ## 排在 Coin 之前，整条木条都算卡槽区，不只是卡片本身）。
 ##
@@ -511,10 +520,22 @@ func _on_shovel_clicked() -> void:
 	shovel_toggled.emit(_shovel_held)
 
 
+## 键盘铲子（默认 Q）：与点铲子按钮同一条路（拿起 / 放下）。
+##
+## 按钮此刻不可见就不响应：没解锁、选卡界面占着卡槽、卡槽还没落下来
+## 这三种情况下原版也没有这块按钮可点。
+func toggle_shovel() -> void:
+	if not _shovel_button.visible:
+		return
+	_on_shovel_clicked()
+
+
 ## 铲子按钮显隐：没解锁不画；选卡界面占着卡槽时不画；卡槽栏还没落下来时也不画
-## （原版过场里 `mShowShovel = false`，与卡槽被藏到屏幕外是同一段时间）
+## （原版过场里 `mShowShovel = false`，与卡槽被藏到屏幕外是同一段时间）。
+## 例外：1-5 首周目铲子教学期间 `_shovel_independent = true`，卡槽藏着也先画铲子。
 func _sync_shovel_visible() -> void:
-	_shovel_button.visible = _shovel_enabled and not _chooser_mode and _seed_bank_revealed
+	_shovel_button.visible = _shovel_enabled and not _chooser_mode \
+		and (_seed_bank_revealed or _shovel_independent)
 
 
 ## 原版 `Board::DrawShovel()`：铲子拿在手上时底板上那块图标不画（光标已经带着铲子了）

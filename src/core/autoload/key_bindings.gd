@@ -24,6 +24,19 @@ const SECTION := "keybindings"
 ## 设置面板的开关动作 id（面板 `_input` 里判它）
 const ACTION_TOGGLE_SETTINGS := &"settings.toggle"
 
+## 战斗内动作 id（本工程新增：原版 `Board::KeyDown()` 只处理 RETURN / SPACE / ESCAPE）
+const ACTION_SHOVEL := &"battle.shovel"
+## 暂停（原版 `SPACE` / `RETURN` → `DoPauseDialog()`）
+const ACTION_PAUSE := &"battle.pause"
+## 游戏菜单（原版 `ESCAPE` → `DoNewOptions(false)`；本工程与暂停落到同一块面板）
+const ACTION_MENU := &"battle.menu"
+## 一键收集掉落物（阳光 / 钱币；不含需要亲手点开的战利品）——本工程扩展
+const ACTION_COLLECT := &"battle.collect"
+## 卡槽动作 id 前缀（`battle.slot.1` … `battle.slot.10`）
+const ACTION_CARD_SLOT := &"battle.slot"
+## 卡槽槽位数（键盘 1~9、0 一排正好 10 个）
+const CARD_SLOT_COUNT := 10
+
 ## action → {keycode:int, ctrl:bool, shift:bool, alt:bool}
 var _bindings: Dictionary = {}
 ## action → 默认值（恢复默认用）
@@ -40,6 +53,25 @@ func _ready() -> void:
 	_saved = _read_saved()
 	## 默认快捷键：Ctrl+M 开关设置面板
 	register_action(ACTION_TOGGLE_SETTINGS, "打开 / 关闭设置面板", KEY_M, true)
+	## 战斗快捷键：第 1~10 槽 = 数字 1~9、0；铲子 Q；暂停空格；游戏菜单 Esc
+	for slot in range(1, CARD_SLOT_COUNT + 1):
+		register_action(card_slot_action(slot), "卡槽 %d" % slot, _card_slot_keycode(slot))
+	register_action(ACTION_SHOVEL, "拿起 / 放下铲子", KEY_Q)
+	register_action(ACTION_PAUSE, "暂停 / 继续（战斗中）", KEY_SPACE)
+	register_action(ACTION_MENU, "游戏菜单（战斗中）", KEY_ESCAPE)
+	register_action(ACTION_COLLECT, "一键收集掉落物（战斗中）", KEY_A)
+
+
+## 第 [param slot] 槽（1 起）的动作 id
+static func card_slot_action(slot: int) -> StringName:
+	return StringName("%s.%d" % [ACTION_CARD_SLOT, slot])
+
+
+## 第 [param slot] 槽的默认键：1~9 槽是数字键 1~9，第 10 槽是 0（键盘上 1~0 连成一排）
+static func _card_slot_keycode(slot: int) -> int:
+	if slot < 1 or slot > CARD_SLOT_COUNT:
+		return 0
+	return KEY_0 if slot == CARD_SLOT_COUNT else KEY_1 + (slot - 1)
 
 
 #region 注册与读取

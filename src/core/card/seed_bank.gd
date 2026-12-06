@@ -247,17 +247,24 @@ func get_flash_ready_indices(before: int, after: int) -> Array[int]:
 		var card := packets[i].card
 		if card == null or not packets[i].is_ready():
 			continue
+		## 冷却 / 阳光已被模组放行的卡（调试「创造模式」）本来就当成能用，不参加这一闪
+		if is_use_ignored(i):
+			continue
 		if before < card.sun_cost and after >= card.sun_cost:
 			indices.append(i)
 	return indices
 
 
-## 这张卡现在能不能点：冷却完 + 阳光够
+## 这张卡现在能不能点：冷却完 + 阳光够（或被模组放行，见 [method is_use_ignored]）
 func can_use(index: int) -> bool:
 	return get_reject_reason(index).is_empty()
 
 
 ## 不能点的原因（空串 = 能点）；给 UI 弹提示用
+##
+## 「冷却中 / 阳光不足」这两条是**可放行**的：先算出来，再发 `card.use_check` 问模组
+## （`ignored = true` 就当作能用）。放行只免「拦」——[method try_use] 里照常扣阳光、
+## 照常进冷却，卡槽结构与卡片数据缺失这两条永远不放行。
 func get_reject_reason(index: int) -> String:
 	if index < 0 or index >= packets.size():
 		return "卡槽里没有这张卡"
@@ -267,11 +274,47 @@ func get_reject_reason(index: int) -> String:
 	## 传送带上的卡直接可用：没有冷却，也不看阳光（原版 `SeedPacket::CanPickUp` 的传送带分支）
 	if is_conveyor:
 		return ""
+	var reason := _get_use_limit_reason(packet)
+	if reason.is_empty() or _ask_use_check(index, packet, reason):
+		return ""
+	return reason
+
+
+## 冷却 / 阳光这两条「可以放行」的限制（原版 `!mActive` / `CanTakeSunMoney()`）
+func _get_use_limit_reason(packet: SeedPacketState) -> String:
 	if not packet.is_ready():
 		return "%s 还在冷却（还剩 %.1f 秒）" % [packet.card.display_name, packet.cooldown_left]
 	if get_available_sun() < packet.card.sun_cost:
 		return "阳光不足：%s 需要 %d" % [packet.card.display_name, packet.card.sun_cost]
 	return ""
+
+
+## 这张卡的冷却 / 阳光是不是被模组放行了（`card.use_check` 的 `ignored`）
+##
+## 本来就能用的卡不发事件（不会白问一句）；传送带卡没有这两条限制，同样直接 false。
+## UI 用它决定卡面还压不压暗：放行时按「能点」画，冷却遮罩 / 灰化都不出。
+func is_use_ignored(index: int) -> bool:
+	if index < 0 or index >= packets.size():
+		return false
+	var packet := packets[index]
+	if packet.card == null or is_conveyor:
+		return false
+	var reason := _get_use_limit_reason(packet)
+	if reason.is_empty():
+		return false
+	return _ask_use_check(index, packet, reason)
+
+
+## 发 `card.use_check`：任一监听把 `ignored` 置 true 就算放行
+func _ask_use_check(index: int, packet: SeedPacketState, reason: String) -> bool:
+	var result := CoreEvents.emit(CoreEvents.CARD_USE_CHECK, {
+		"index": index,
+		"card": packet.card,
+		"card_id": packet.card.id,
+		"reason": reason,
+		"ignored": false,
+	})
+	return bool(result.get("ignored", false))
 
 
 ## 点卡：没拿起就拿起，已拿起同一张就放下；点不动时返回 false（原因走 `get_reject_reason()`）
@@ -299,6 +342,8 @@ func clear_selection() -> void:
 ##
 ## 留给种植系统调用（草坪层点下格子的那一刻）。本任务卡槽只负责到「拿起」
 ## 与状态展示，不调本方法。
+## 被模组放行（[method is_use_ignored]）的卡同样走这里：阳光照扣（可能透支成负数）、
+## 冷却照走 —— 放行的是「拦截」，不是「消耗」。
 func try_use(index: int) -> bool:
 	if not can_use(index):
 		return false

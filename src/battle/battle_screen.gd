@@ -254,6 +254,8 @@ func _ready() -> void:
 	_result_button.pressed.connect(_return_to_menu)
 	## 暂停菜单＝原版 `NewOptionsDialog`（战斗中那一支：图鉴 / 重开 / 主菜单 / 返回游戏）
 	_pause_dialog.setup_in_game()
+	## 暂停中树是停的，这块面板要自己认「暂停 / 游戏菜单」的当前绑定，改键后仍然关得掉
+	_pause_dialog.close_actions.assign([KeyBindings.ACTION_PAUSE, KeyBindings.ACTION_MENU])
 	_pause_dialog.closed.connect(_on_pause_closed)
 	_pause_dialog.almanac_requested.connect(_open_almanac)
 	_pause_dialog.restart_requested.connect(_restart_level)
@@ -313,10 +315,13 @@ func _process(delta: float) -> void:
 		_refresh_hud()
 
 
-## 键盘：`Esc` / 空格 / 回车 呼出·收起暂停面板
+## 键盘：`空格` = 暂停 / 继续，`Esc` = 游戏菜单（本工程里两者落到同一块暂停面板），
+## 另有卡槽 1~0 与铲子 Q（动作与默认值都在 `KeyBindings`，可在设置面板改）。
 ##
 ## 原版 `Board::KeyDown()`：`RETURN` / `SPACE` → `DoPauseDialog()`（GAME PAUSED 弹窗），
 ## `ESCAPE` → `DoNewOptions(false)`（游戏菜单木牌面板）；本工程两种入口落到同一块暂停面板上。
+## 数字键选卡 / Q 拿铲子原版没有（只能用鼠标点卡 / 点铲子），是本工程新增的一路，
+## 走的是和点卡 / 点按钮**完全相同**的方法，所以音效、蜂鸣、阳光红闪、换手表现都不另写。
 ##
 ## 用 `_input` 而不是 `_unhandled_input`：面板里的按钮会持有焦点，空格会被 GUI 先当成
 ## 「按下当前焦点按钮」吃掉，导致「空格呼出 / 恢复」时好时坏（`../Dream` 同款处理）。
@@ -324,23 +329,59 @@ func _input(event: InputEvent) -> void:
 	## 图鉴覆盖层开着时 ESC 归它（它自己收起来），别再叠一层暂停菜单
 	if _almanac != null:
 		return
+	## 设置面板叠在战斗上时按键全归它（Ctrl+M 关掉后战斗才重新收键）
+	if SettingsPanel.is_open():
+		return
 	_try_slide_collect(event)
-	if event.is_action_pressed("ui_cancel"):
+	if event.is_action_pressed(KeyBindings.ACTION_MENU):
 		## 手上还拿着卡 / 铲子时 ESC 先归手持物（`HandSystem._unhandled_input` 负责放下），
 		## 空手那一下才弹暂停（原版同序：`RefreshSeedPacketFromCursor()` 在前）
 		if _hand != null and _hand.has_item():
 			return
 		accept_event()
 		_toggle_pause_menu()
-	elif event.is_action_pressed("ui_accept") and _can_pause_by_accept():
+		return
+	if event.is_action_pressed(KeyBindings.ACTION_PAUSE) and _can_pause_by_key():
 		accept_event()
 		_toggle_pause_menu()
+		return
+	_handle_battle_hotkeys(event)
 
 
-## 空格 / 回车只在**正式开打**后当暂停键
-## （开场过场 / 选卡自动放行期间，这两个键不弹暂停；原版过场里也归过场）
-func _can_pause_by_accept() -> bool:
+## 空格只在**正式开打**后当暂停键
+## （开场过场 / 选卡自动放行期间不弹暂停；原版过场里也归过场）
+func _can_pause_by_key() -> bool:
 	return _flow != null and _flow.phase == BattleFlow.Phase.BATTLE
+
+
+## 卡槽 1~10 / 铲子 Q / 一键收集 A：前提和鼠标点卡一致 —— 操作已放开、没被选卡界面或暂停面板挡着。
+##
+## 走 HUD 的转发（`activate_packet()` / `toggle_shovel()`），与点卡 / 点按钮共用一条路。
+## 三个开关在 `GameplaySettings`（设置面板「操作」组）：关掉后对应按键不响应，键位本身仍可改。
+func _handle_battle_hotkeys(event: InputEvent) -> void:
+	if _leaving or not _operation_allowed:
+		return
+	if _chooser != null or _pause_dialog.visible:
+		return
+	## 一键收集：手上拿着卡 / 铲子也照样能按（这是显式按键，不是点草坪那种误触）
+	if event.is_action_pressed(KeyBindings.ACTION_COLLECT):
+		if GameplaySettings.is_hotkey_collect():
+			accept_event()
+			_collect_all_drops()
+		return
+	if _hud == null:
+		return
+	if GameplaySettings.is_hotkey_shovel() and event.is_action_pressed(KeyBindings.ACTION_SHOVEL):
+		accept_event()
+		_hud.toggle_shovel()
+		return
+	if not GameplaySettings.is_hotkey_card_slots():
+		return
+	for slot in range(1, KeyBindings.CARD_SLOT_COUNT + 1):
+		if event.is_action_pressed(KeyBindings.card_slot_action(slot)):
+			accept_event()
+			_hud.activate_packet(slot - 1)
+			return
 
 
 #region 滑动收集
@@ -379,6 +420,25 @@ func _collect_drops_under_pointer() -> void:
 			continue
 		if item.accepts_screen_point(at):
 			item.request_collect()
+
+
+## 一键收集（默认 A）：把场上所有**能捡的**掉落物一起收走。
+##
+## 范围 = 阳光 / 钱币这类拾取物，**明确跳过关卡战利品**（`LootDrop`：要玩家亲手点开，
+## 原版 `Coin::Collect()` 之后还有掉落 / 淡出 / 颁奖一整段演出）。
+## 走的是和点击 / 滑动收集同一个入口 `DropItem.request_collect()`，飞行、入账、音效都不另写。
+func _collect_all_drops() -> void:
+	var count := 0
+	for node in get_tree().get_nodes_in_group(DropItem.GROUP):
+		var item := node as DropItem
+		if item == null or not is_instance_valid(item) or item is LootDrop:
+			continue
+		if not item.can_be_picked():
+			continue
+		item.request_collect()
+		count += 1
+	if count > 0:
+		Log.info("战斗场景：一键收集 %d 件掉落物" % count)
 #endregion
 
 
