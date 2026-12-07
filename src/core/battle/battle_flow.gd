@@ -124,10 +124,22 @@ var wave_interval_range_seconds: float = WAVE_INTERVAL_RANGE_SECONDS
 var spawn_waves: bool = true
 ## 最后一波是否出 `REANIM_FINAL_WAVE` 大字（生存模式每阶只是旗波，原版不出）
 var use_final_wave_banner: bool = true
+## 波次发满后是否继续发（原版 `IsContinuousChallenge()`：拉霸这类连续挑战，
+## `mCurrentWave` 会涨过 `mNumWaves`，永远不会因为「波次打完」结束）
+var repeat_last_wave: bool = false
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
 var elapsed: float = 0.0
 ## 最后一波是否已经发完
 var all_waves_are_spawned: bool = false
+## 连续挑战（原版 `LawnApp::IsContinuousChallenge()`：僵尸迷阵 / 宝石迷阵）：
+## 发完最后一波后不判胜、不锁倒计时，继续按普通间隔转；原版后续波次是空波，
+## 这里同样只走倒计时不再发怪，胜负交给 `victory_provider`（配对次数达标）。
+var continuous_waves: bool = false
+## 进度条是否画旗帜（僵尸迷阵的进度条是「配对次数 / 75」，没有旗帜刻度）
+var meter_flags_enabled: bool = true
+## 进度条数值的自定义来源（0~1）；有效时覆盖 `_meter_width` 的波次口径。
+## 僵尸迷阵接的是「已配对次数 / 75」。
+var meter_progress_provider := Callable()
 
 ## 距下一波还有多少秒（原版 `mZombieCountDown`）；IDLE / 胜负阶段不用
 var _countdown := 0.0
@@ -334,7 +346,23 @@ func get_progress() -> float:
 ## （原版 `Board::UpdateProgressMeter()`），HUD 每帧取它，玩家看到的是条一点点长，
 ## 而不是发一波跳一格。
 func get_meter_progress() -> float:
+	if meter_progress_provider.is_valid():
+		var value: Variant = meter_progress_provider.call()
+		if value is float or value is int:
+			return clampf(float(value), 0.0, 1.0)
 	return clampf(_meter_width / METER_WIDTH_MAX, 0.0, 1.0)
+
+
+## 进度条现在该不该画（原版 `Board::HasProgressMeter()`）
+##
+## 普通关第一波出来才有刻度；自定义进度条（僵尸迷阵）按配对次数从 0 起，
+## 0 次配对时原版整条不画，这里同样让宿主先藏起来。
+func progress_meter_visible() -> bool:
+	if wave_count <= 0 or wave <= 0:
+		return false
+	if meter_progress_provider.is_valid():
+		return get_meter_progress() > 0.0
+	return true
 
 
 ## 进度条是否画旗帜（原版 `ProgressMeterHasFlags()`）
@@ -342,7 +370,7 @@ func get_meter_progress() -> float:
 ## 首周目 1-1 原版不插旗（整关就一面旗，画出来会顶在最右）；打僵尸 / 僵王 / 砸罐子那些模式
 ## 本来就没有旗帜波，`use_flag_waves` 已经关掉。
 func progress_meter_has_flags() -> bool:
-	if not use_flag_waves:
+	if not meter_flags_enabled or not use_flag_waves:
 		return false
 	return not (round <= 1 and level == 1)
 
@@ -439,9 +467,39 @@ func _next_wave_coming() -> void:
 ## 血量门槛按**这一波开波后的总血量**掷：出怪系统在 `wave_started` 里同步把僵尸放进场，
 ## 所以 emit 返回时血量已经算得出来（原版也是先 `SpawnZombieWave()` 再统计）。
 func _spawn_next_wave() -> void:
+	## 僵尸迷阵：原版 `IsContinuousChallenge()` 发完最后一波后 `mCurrentWave` 继续涨，
+	## 但出怪表在 `mNumWaves` 之后全是空波（`mZombiesInWave` 不再预生成）。
+	## 这里等价成「只转倒计时、不再发怪」，让流程一直停在 BATTLE，等配对次数达标。
+	if continuous_waves and wave >= wave_count:
+		_countdown = wave_interval_seconds \
+			+ _rng.randf_range(0.0, wave_interval_range_seconds)
+		_countdown_start = _countdown
+		_health_to_next_wave = -1
+		_wave_health_start = 0
+		return
 	wave += 1
 	var is_flag := is_flag_wave(wave)
 	wave_started.emit(wave, wave_count, is_flag)
+	if wave >= wave_count and continuous_waves:
+		_countdown = wave_interval_seconds \
+			+ _rng.randf_range(0.0, wave_interval_range_seconds)
+		_countdown_start = _countdown
+		_health_to_next_wave = -1
+		_wave_health_start = 0
+		return
+	if wave >= wave_count and repeat_last_wave:
+		## 原版 `IsContinuousChallenge()`：最后一波发完不清场、不冻结倒计时，
+		## 继续按「波号 +1」发（`mCurrentWave` 一直涨，`IsFlagWave()` 每 10 波自然又给一面旗）
+		_wave_health_start = _query_wave_health(wave)
+		var ratio_continuous := _rng.randf_range(HEALTH_TO_NEXT_WAVE_MIN, HEALTH_TO_NEXT_WAVE_MAX)
+		_health_to_next_wave = roundi(ratio_continuous * float(_wave_health_start))
+		if is_flag and use_flag_wave_gap:
+			_countdown = FLAG_GAP_SECONDS
+		else:
+			_countdown = wave_interval_seconds \
+				+ _rng.randf_range(0.0, wave_interval_range_seconds)
+		_countdown_start = _countdown
+		return
 	if wave >= wave_count:
 		all_waves_are_spawned = true
 		_countdown = 0.0

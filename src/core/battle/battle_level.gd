@@ -193,10 +193,20 @@ var is_bungee_blitz: bool = false
 ## 随机抽怪是否受僵尸 `first_wave` 限制
 ## （冒险关要限制；坚果保龄球这类挑战关原版允许列表里直接全开）
 var respect_zombie_first_wave: bool = true
+## 旗帜波是否先补「普僵 + 旗帜僵尸」再乘 2.5
+##
+## 原版 `Board::InitZombieWaves()` 的普僵补齐是通用分支，只有植物僵尸（WAR_AND_PEAS /
+## WAR_AND_PEAS_2）单独跳过（那两关没有普僵和旗手）。见 `docs/模块/植物僵尸.md`。
+var flag_wave_spawns_plain_zombies: bool = true
 ## 天空是否掉阳光（原版挑战 / 传送带关不掉）
 var drop_sky_sun: bool = true
 ## 是否显示铲子（原版坚果保龄球不画铲子）
 var show_shovel: bool = true
+## 卡槽里的僵尸卡能不能直接放到草坪（调试测试沙盒：选卡第二页挑僵尸，点草坪放一只）
+##
+## 与我是僵尸无关（那一支有自己的导演与红线规则，见 `IzombieDirector`）；
+## 打开后 `battle_screen._on_hand_place_plant()` 把僵尸卡当作「放一只僵尸」处理。
+var can_place_zombie_cards: bool = false
 ## 旗帜波之后是否用 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`（45 秒）当下一波间隔
 ## （原版只在坚果保龄球 / Last Stand 用）
 var flag_wave_gap: bool = false
@@ -205,6 +215,10 @@ var is_bowling: bool = false
 ## 打僵尸模式：空手点草坪 = 挥锤砸僵尸（`battle_screen` 画锤子光标）；
 ## 出怪不走常规出怪表，由关卡脚本每隔几秒从墓碑里放（原版 `WhackAZombieSpawning()`）
 var is_whack_a_zombie: bool = false
+## 僵尸迷阵（原版 `GAMEMODE_CHALLENGE_BEGHOULED`）：草坪铺满植物，拖动相邻两株凑三连
+var is_beghouled: bool = false
+## 僵尸迷阵·旋风（原版 `GAMEMODE_CHALLENGE_BEGHOULED_TWIST`）：点 2x2 方块顺时针转一格
+var is_beghouled_twist: bool = false
 ## 最后一波之后，剩下的墓碑是否各爬一只僵尸（原版夜晚关 `mRiseFromGraveCounter`）；
 ## 打僵尸自己排最后一波，要关掉
 var rise_zombies_from_graves: bool = true
@@ -225,6 +239,8 @@ var is_pot_endless: bool = false
 ## 本关有没有小推车（原版 `Board::InitLawnMowers()`：非冒险的砸罐子关不摆车，
 ## 僵尸进屋直接判负）
 var has_lawn_mowers: bool = true
+## 本关开局摆不摆钉耙（原版 `Board::PlaceRake()` 对僵尸迷阵直接 return）
+var allow_rake: bool = true
 
 ## 我是僵尸（原版 `GAMEMODE_PUZZLE_I_ZOMBIE_*`）：卡槽里是僵尸卡，点草坪放僵尸，
 ## 吃光 5 颗脑子过关；没有波次、没有小推车、没有天空阳光，植物会正常攻击
@@ -240,6 +256,17 @@ var izombie_plant_columns: int = 4
 ##   {"plant": &"pvz:sunflower", "col": 3, "row": 2}         —— 指定格（count 恒 1）
 ## 坚果 / 火炬树桩的随机摆位只落在最右 3 列（原版 `IZombiePlacePlants()`）
 var izombie_layout: Array[Dictionary] = []
+
+## 拉霸（原版 `GAMEMODE_CHALLENGE_SLOT_MACHINE`）：卡槽三格当三根卷轴，玩家花 25 阳光拉杆，
+## 同面配对掉可用种子包 / 阳光 / 钻石，攒到 2000 阳光拿奖杯过关
+var is_slot_machine: bool = false
+## 拉一次杆的花费（原版 `TakeSunMoney(25)`）
+var slot_pull_cost: int = 25
+## 过关线（原版 `ADVICE_SLOT_MACHINE_COLLECT_SUN` 的 `{SCORE}` = 2000）
+var slot_win_sun: int = 2000
+## 拉霸的奖杯已经可以掉（`SlotMachineMode` 在卷轴停稳、阳光达标那一刻置真；
+## 流程每帧读 [method is_custom_victory_met]）
+var slot_award_ready: bool = false
 #endregion
 
 ## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
@@ -1090,6 +1117,17 @@ func loses_when_waves_cleared() -> bool:
 	return false
 
 
+## 自定义进度条（0~1；只有接了 `meter_progress_provider` 的模式会问）
+##
+## 僵尸迷阵：配对次数 / 75。管理器由宿主建、关卡脚本拿，所以这里动态问宿主要。
+func get_beghouled_progress() -> float:
+	if _host != null and is_instance_valid(_host) and _host.has_method("get_beghouled"):
+		var mode: Node = _host.get_beghouled()
+		if mode != null and is_instance_valid(mode) and mode.has_method("get_progress"):
+			return mode.get_progress()
+	return 0.0
+
+
 ## 格子级的种植限制（原版 `Board::CanPlantAt()` 里按关卡模式挡的那几支）：
 ## 返回非空 = 这一格不能种这张卡，串就是拒因；默认什么都不挡。
 ##
@@ -1098,6 +1136,28 @@ func loses_when_waves_cleared() -> bool:
 ## [param lane] 行（0 起）、[param col] 列（0 起）。
 func get_cell_plant_reject_reason(_def: PlantDef, _lane: int, _col: int) -> String:
 	return ""
+
+
+## 僵尸卡落点的限放（只有 `can_place_zombie_cards` 的关会被问）：
+## 返回非空 = 这一格不能放，串就是拒因；默认整块草坪都能放。
+##
+## 系统规则（行 / 列越界、没铺草皮的行、卡片冷却 / 阳光）由宿主先判，这里只加「这一关特有」的。
+func get_zombie_card_reject_reason(_def: ZombieDef, _lane: int, _col: int) -> String:
+	return ""
+
+
+## 右下进度条是否改由关卡自己给比例（负数 = 照流程的波次进度）
+##
+## 拉霸的进度条在原版里是「已收集阳光 / 2000」（`Challenge::Update()` 的
+## `mProgressMeterWidth = TodAnimateCurve(0, 2000, sun, 0, PROGRESS_METER_COUNTER, ...)`），
+## 与波次无关，所以这条由关卡覆写。
+func get_progress_ratio_override() -> float:
+	return -1.0
+
+
+## 进度条上要不要画旗帜（拉霸这类「连续挑战」原版 `ProgressMeterHasFlags()` 返回 false）
+func progress_meter_shows_flags() -> bool:
+	return true
 #endregion
 
 
@@ -1162,6 +1222,18 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 		flow.use_health_skip = false
 		flow.wave_interval_seconds = 20.0
 		flow.wave_interval_range_seconds = 0.0
+	## 拉霸：原版 `IsContinuousChallenge()` 的关，最后一波发完继续发（波号一直涨、每 10 波一面旗），
+	## 永远不会因为「波次打完」结束；胜负只看 2000 阳光的奖杯
+	if is_slot_machine:
+		flow.repeat_last_wave = true
+		flow.use_final_wave_banner = false
+	## 僵尸迷阵：同样是连续挑战，但原版最后一波之后出怪表是空的，不再补怪；
+	## 进度条换成「配对次数 / 75」，没有旗帜刻度
+	if is_beghouled or is_beghouled_twist:
+		flow.continuous_waves = true
+		flow.use_final_wave_banner = false
+		flow.meter_flags_enabled = false
+		flow.meter_progress_provider = get_beghouled_progress
 	## 关卡自定义判胜（观星：轮廓点种满就赢，不等最后一波）：接上就每帧问一次
 	if has_custom_victory():
 		flow.victory_provider = is_custom_victory_met

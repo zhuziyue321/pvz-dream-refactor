@@ -716,14 +716,40 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		return "这一行还没铺草皮"
 	if col < 0 or col >= PLANT_COLUMNS:
 		return "这里不能种（列号越界）"
-	if is_crater_at(lane, col):
-		return "这里有一个弹坑"
 	var card := seed_bank.get_card(card_index)
 	if card == null:
 		return "卡片数据缺失"
 	var def := PlantRegistry.find(registries, card.plant_id)
 	if def == null:
 		return "这张卡没有对应的植物"
+	return _get_def_place_reject_reason(def, lane, col)
+
+
+## 这一格现在能不能种这株植物（不走卡槽：拉霸 / 罐子里崩出来的「可用种子包」用它）
+##
+## 规则与卡槽同一条 [method get_place_reject_reason]，只是跳过「卡是否就绪 / 阳光够不够」，
+## 换成查询一个植物 id。空串 = 能种。
+func get_plant_place_reject_reason(plant_id: StringName, lane: int, col: int) -> String:
+	if _closing:
+		return "战斗已经结束"
+	var def := PlantRegistry.find(registries, plant_id)
+	if def == null:
+		return "这株植物没有登记"
+	return _get_def_place_reject_reason(def, lane, col)
+
+
+## 系统规则那一段（越界 / 弹坑 / 已占 / 墓碑 / 水面 / 屋顶 / 关卡限种…）：
+## 卡槽种植与免费种子包共用，[param def] 已经是解出来的植物定义
+func _get_def_place_reject_reason(def: PlantDef, lane: int, col: int) -> String:
+	if lane < 0 or lane >= get_row_count():
+		return "这里不能种（行号越界）"
+	## 本关没铺草皮的行不能种（原版 1-1 首周目只有中间一行，见 `BattleMap.set_playable_rows()`）
+	if map != null and not map.can_use_row(lane):
+		return "这一行还没铺草皮"
+	if col < 0 or col >= PLANT_COLUMNS:
+		return "这里不能种（列号越界）"
+	if is_crater_at(lane, col):
+		return "这里有一个弹坑"
 	## 关卡自己的格子限种（观星：星星轮廓点上只收星星果 / 南瓜头）：
 	## 系统规则（越界 / 弹坑 / 已占 / 墓碑…）照旧在下面判，关卡只加「这一关特有」的那几条
 	if level != null:
@@ -880,6 +906,60 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		"index": card_index,
 		"card_id": card.id,
 		"sun_cost": sun_cost,
+	})
+	_play_planting_effect(plant, lane, col)
+	return plant
+
+
+## 种下一株「免费种子」（拉霸 / 砸罐子掉出来的可用种子包）：不扣阳光、不进冷却
+##
+## 与原版 `Board::AddPlant()` 同一条落位 / 叠层 / 种植特效；判定走
+## [method get_plant_place_reject_reason]，所以水面 / 屋顶 / 弹坑 / 已占格都照常挡。
+func place_free_plant(plant_id: StringName, lane: int, col: int) -> Plant:
+	var reason := get_plant_place_reject_reason(plant_id, lane, col)
+	if not reason.is_empty():
+		Log.warn("战斗管理器：免费种子种植被拒（%d, %d）：%s" % [lane, col, reason])
+		return null
+	var placing := CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACING, {
+		"card_index": -1,
+		"lane": lane,
+		"col": col,
+		"plant_id": plant_id,
+		"sun_cost": 0,
+		"free_seed": true,
+		"cancelled": false,
+	})
+	if CoreEvents.is_cancelled(placing):
+		Log.info("战斗管理器：免费种子种植被模组取消（%d, %d / %s）"
+			% [lane, col, String(plant_id)])
+		return null
+	var target_plant_id := StringName(placing.get("plant_id", plant_id))
+	var plant := PlantRegistry.create_plant(registries, target_plant_id)
+	if plant == null:
+		return null
+	plant.set_shadow_night(is_night_stage())
+	plant.set_stage_night(is_night_stage())
+	## 坚果愈合术：和卡槽一样，旧株先退场，新株满血顶上
+	var aid_target := get_plant_at(lane, col)
+	if is_first_aid_target(aid_target, target_plant_id):
+		aid_target.set_death_cause(&"first_aid")
+		aid_target.die()
+	plant.stack_level = get_plants_at(lane, col).size()
+	plant.set_cell(lane, col)
+	if map != null:
+		plant.position = map.get_plant_anchor(col, lane)
+	get_battlefield().add_child(plant)
+	_plants.append(plant)
+	_register_plant(plant, lane, col)
+	plant.removed.connect(_on_plant_removed.bind(plant))
+	plant_placed.emit(plant)
+	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
+		"plant": plant,
+		"card_index": -1,
+		"lane": lane,
+		"col": col,
+		"plant_id": plant.id,
+		"free_seed": true,
 	})
 	_play_planting_effect(plant, lane, col)
 	return plant
