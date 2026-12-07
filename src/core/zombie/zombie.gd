@@ -388,6 +388,8 @@ var ladder: ZombieLadderComponent = null
 var climb: ZombieClimbComponent = null
 ## 僵王博士（原版 `Zombie::UpdateBoss()`；只有 `pvz:boss` 会建）
 var boss: ZombieBossComponent = null
+## 植物僵尸的植物头（原版 `mSpecialHeadReanim`；迷你游戏 15 / 31 的六种头）
+var zombotany: ZombieZombotanyComponent = null
 
 ## 是否处于「空中形态」（气球：受击框抬高 30 px、只吃 DAMAGES_FLYING）
 var _airborne := false
@@ -731,6 +733,13 @@ func _setup_behavior() -> void:
 		add_child(boss)
 		boss.setup(self)
 
+	## 植物僵尸：六种「头顶植物」按 `zombotany` 字段装配（原版 `mSpecialHeadReanim`）
+	if definition.is_zombotany():
+		zombotany = ZombieZombotanyComponent.new()
+		zombotany.name = "ZombotanyComponent"
+		add_child(zombotany)
+		zombotany.setup(self, definition.zombotany_head)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -908,6 +917,9 @@ func _start_special_components() -> void:
 		pogo.start()
 	if bungee != null:
 		bungee.start()
+	## 植物头必须在 `play_walk()` 之后挂：`attach_to_track` 要拿走路首帧的头部姿势当基准
+	if zombotany != null:
+		zombotany.start()
 
 
 ## 旗帜僵尸：把旗杆场景挂到 `Zombie_flaghand` 上（原版 `AttachReanim`，偏移 0,0）
@@ -2796,6 +2808,9 @@ func _take_helm_damage(amount: int) -> int:
 	helmet_health -= actual
 	if helmet_health == 0:
 		_drop_helm(before)
+	elif definition != null and definition.is_nut_helmet():
+		## 坚果 / 高坚果：没有 `anim_cone` 换图轨道，裂纹由植物头自己按血量换（组件每帧轮询）
+		pass
 	elif definition != null:
 		var after := _damage_index(helmet_health, helmet_max_health)
 		if after != before:
@@ -2820,6 +2835,12 @@ func _drop_helm(damage_index: int) -> void:
 	if definition == null:
 		return
 	var kind := definition.helmet_kind
+	## 坚果 / 高坚果头盔：植物头就是头盔，原版 `DropHelm()` 只把 `mSpecialHeadReanim` 摘掉，
+	## 不藏 anim_cone、不露头发、也不喷掉落粒子
+	if definition.is_nut_helmet():
+		if zombotany != null:
+			zombotany.break_head()
+		return
 	var track := StringName(GEAR_TRACKS.get(kind, &""))
 	var zombie_animator := animator as ZombieAnimator
 	if zombie_animator != null:
@@ -2950,6 +2971,12 @@ func _lost_arm_parts() -> Dictionary:
 func _drop_head() -> void:
 	_has_head = false
 	_add_hidden_prefixes(LOST_HEAD_PREFIXES)
+	## 植物僵尸（原版 `DropHead()` 的 `mSpecialHeadReanim != nullptr` 分支）：不喷僵尸头粒子，
+	## 植物头留在头顶继续走（豌豆 / 机枪 / 辣椒 / 窝瓜的头都没了才停手，见组件）
+	if zombotany != null:
+		zombotany.on_head_lost()
+		request_loot(&"head")
+		return
 	ZombieParticles.drop_head(self)
 	_apply_head_override(true)
 	request_loot(&"head")

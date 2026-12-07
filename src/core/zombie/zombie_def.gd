@@ -203,6 +203,13 @@ var head_override: String = ""
 ## 掉头后头部换图（原版 `SetImageOverride("anim_head1", ..._HEAD2_REDEYE)`）
 var head_override_damaged: String = ""
 
+## 植物僵尸的「头」种类（迷你游戏 植物僵尸 / 植物僵尸 2）
+##
+## 原版 `ZombieType::ZOMBIE_PEA_HEAD` 等六种，`ZombieInitialize()` 里各挂一份植物 reanim。
+## 空 = 普通僵尸。取值见 `WAR_AND_PEAS_HEADS`：`pea` / `wallnut` / `jalapeno` /
+## `tallnut` / `gatling` / `squash`。见 `docs/模块/植物僵尸.md`。
+var zombotany_head: StringName = &""
+
 
 static func from_dict(data: Dictionary) -> ZombieDef:
 	var def := ZombieDef.new()
@@ -245,6 +252,7 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 	def.shown_prefixes = _to_names(data.get("shown", []))
 	def.head_override = String(data.get("head_override", ""))
 	def.head_override_damaged = String(data.get("head_override_damaged", ""))
+	def.zombotany_head = StringName(data.get("zombotany", ""))
 	return def
 
 
@@ -397,6 +405,17 @@ func is_yeti() -> bool:
 
 func is_backup_dancer() -> bool:
 	return id == &"pvz:backup_dancer"
+
+
+## 植物僵尸（原版 `ZOMBIE_PEA_HEAD` 一族，挑战 15 / 31）：头是植物 reanim
+func is_zombotany() -> bool:
+	return zombotany_head != &""
+
+
+## 坚果头 / 高坚果头：原版拿 `SetHelmType(HELMTYPE_WALLNUT / TALLNUT)` 当头盔，
+## 没有 `anim_cone` / `anim_bucket`，靠植物头自身的裂纹贴图表现破损
+func is_nut_helmet() -> bool:
+	return helmet_kind == &"wallnut" or helmet_kind == &"tallnut"
 
 
 ## 原版 `Zombie::CanLoseBodyParts()`：会不会掉胳膊 / 掉头

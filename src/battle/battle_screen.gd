@@ -289,11 +289,15 @@ var _bowling: BowlingMode = null
 var _whack: WhackAZombieDirector = null
 ## 打僵尸：锤子光标（UILayer，屏幕坐标）
 var _hammer: HammerCursor = null
+## 僵尸迷阵 / 旋风：整块三消盘面、拖动 / 旋转、配对结算、弹坑与升级包
+var _beghouled: BeghouledMode = null
 ## 砸罐子：罐子层 + 整关批次流程（挂在本场景下，不占战斗管理器）
 var _pots: ScaryPotDirector = null
 ## 砸罐子：草坪上还没捡的可用种子包（换批 / 退出时一起清）
 ## 我是僵尸：植物纸板盘 + 脑子 + 轮次流程
 var _izombie: IzombieDirector = null
+## 拉霸：卡槽三格卷轴 + 拉杆 + 配对奖励（原版 `IsSlotMachineLevel()` 那一支）
+var _slot_machine: SlotMachineMode = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 
@@ -350,6 +354,7 @@ func _ready() -> void:
 	_connect_sun_requests()
 	_create_hand()
 	_create_whack_system()
+	_create_beghouled_system()
 	_create_pot_system()
 	_create_izombie_system()
 	_create_placement_preview()
@@ -491,6 +496,8 @@ func _create_seed_bank() -> void:
 		Log.error("战斗场景：本关没有可用卡片，卡槽只占位")
 		return
 	_seed_bank = SeedBank.new()
+	## 拉霸：三格卡面当卷轴，卡槽底板换 SunBank（见 `SeedBankWidget.setup()` 的拉霸分支）
+	_seed_bank.is_slot_machine = _level_def.is_slot_machine
 	if _level_def.conveyor_mode:
 		var pool := _level_def.get_conveyor_cards(ModLoader.registries)
 		var initial := _level_def.get_conveyor_initial_cards(ModLoader.registries)
@@ -691,7 +698,8 @@ func _create_manager() -> bool:
 	## 坚果愈合术：买过之后裂开的坚果 / 高坚果 / 南瓜头可以再种一次（判定在管理器里）
 	_manager.wall_nut_first_aid_owned = profile != null and profile.owns_wall_nut_first_aid()
 	## 买过钉耙：每关开始摆一把，摆成功才扣库存并落盘（原版 `Board::PlaceRake()`）
-	if profile != null and profile.rake_stock > 0 and _manager.place_rake():
+	if profile != null and profile.rake_stock > 0 and _level_def.allow_rake \
+			and _manager.place_rake():
 		profile.consume_rake()
 		UserManager.save_users()
 	_manager.battle_started.connect(_on_battle_started)
@@ -937,6 +945,26 @@ func _create_whack_system() -> void:
 	_whack.cursor = _hammer
 
 
+## 僵尸迷阵 / 旋风：整块盘面逻辑挂在本场景下（只跑逻辑，画面件自己挂草坪层）
+func _create_beghouled_system() -> void:
+	if _manager == null or _level_def == null:
+		return
+	if not (_level_def.is_beghouled or _level_def.is_beghouled_twist):
+		return
+	_beghouled = BeghouledMode.new()
+	_beghouled.name = "BeghouledMode"
+	if _level_def.is_beghouled_twist:
+		_beghouled.twist = true
+	add_child(_beghouled)
+	if not _beghouled.setup_mode(_manager, _level_def, self):
+		_beghouled.queue_free()
+		_beghouled = null
+
+
+func get_beghouled() -> BeghouledMode:
+	return _beghouled
+
+
 ## 建砸罐子的罐子层（原版 `Challenge` 的 `ScaryPotterPopulate` / 开罐那套）
 ##
 ## 挂在本场景下（不是 `UILayer`）：罐子是棋盘坐标的东西，跟着地图走。
@@ -964,6 +992,23 @@ func _create_izombie_system() -> void:
 	if not _izombie.setup(_manager, self, _level_def):
 		_izombie.queue_free()
 		_izombie = null
+
+
+## 拉霸（关卡 `run_flow()` 的 `begin_slot_machine()` 调）：机身 / 卷轴 / 拉杆整套
+##
+## 必须在 HUD 与卡槽都装配好之后才建（`SlotMachineView` 要往卡槽控件上挂），
+## 所以不放在 `_ready` 的 `_create_modes()` 里，而由关卡流程在合适时机喊一声。
+func setup_slot_machine() -> void:
+	if _slot_machine != null and is_instance_valid(_slot_machine):
+		return
+	if _level_def == null or not _level_def.is_slot_machine:
+		return
+	_slot_machine = SlotMachineMode.new()
+	_slot_machine.name = "SlotMachineMode"
+	add_child(_slot_machine)
+	if not _slot_machine.setup_slot(self):
+		_slot_machine.queue_free()
+		_slot_machine = null
 
 
 #region 解谜模式转发（关卡脚本只认这几个名字，实现全在导演里）
@@ -1032,6 +1077,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_hammer.play_swing()
 		_whack.whack_at(board_point)
 		accept_event()
+		return
+	if _beghouled != null:
+		if _beghouled.handle_pointer_down(board_point):
+			accept_event()
 		return
 	## 玉米加农炮：空手点就绪的炮身 = 进入选目标（原版 `Board::MouseDown` 的 `mCobCannonPlant` 分支）
 	var cannon := _find_ready_cob_cannon(board_point)
@@ -1702,6 +1751,8 @@ func _lock_after_win() -> void:
 	set_operation_allowed(false)
 	if _whack != null:
 		_whack.stop()
+	if _beghouled != null:
+		_beghouled.stop()
 	if _hand != null:
 		_hand.clear()
 	_clear_placement_preview()
@@ -2331,6 +2382,12 @@ func _current_bank_cards() -> Array[CardDef]:
 func _on_packet_selected(index: int, card: CardDef) -> void:
 	if card == null or not _operation_allowed:
 		return
+	## 僵尸迷阵：五张卡都不是「拿着去种」的，点一下就是买东西（升级 / 刷新 / 填坑）。
+	## 模式自己扣阳光、起冷却、判买没买成，这里不再往手上塞东西。
+	if _beghouled != null and _beghouled.try_buy_packet(index):
+		_seed_bank.clear_selection()
+		_clear_placement_preview()
+		return
 	if _hud != null:
 		_hud.clear_shovel()
 	var item := HeldItem.new()
@@ -2541,12 +2598,17 @@ func _refresh_hud() -> void:
 		return
 	_hud.set_wave(_flow.wave, _flow.wave_count)
 	## 进度段的**连续**长度（原版 `mProgressMeterWidth / PROGRESS_METER_COUNTER`）：
-	## 倒计时与本波僵尸掉血都会让它往前爬，不是发一波跳一格（见 `BattleFlow._step_meter()`）
-	_hud.set_meter_ratio(_flow.get_meter_progress())
-	## 原版 `ProgressMeterHasFlags()`：首周目 1-1 不插旗
-	_hud.set_flags_enabled(_flow.progress_meter_has_flags())
-	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
-	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
+	## 倒计时与本波僵尸掉血都会让它往前爬，不是发一波跳一格（见 `BattleFlow._step_meter()`）。
+	## 拉霸这类关由关卡直接给比例（阳光 / 2000），与波次无关。
+	var ratio_override := _level_def.get_progress_ratio_override() if _level_def != null else -1.0
+	_hud.set_meter_ratio(ratio_override if ratio_override >= 0.0 else _flow.get_meter_progress())
+	## 原版 `ProgressMeterHasFlags()`：首周目 1-1 不插旗；连续挑战（拉霸）也不插
+	_hud.set_flags_enabled((_level_def == null or _level_def.progress_meter_shows_flags()) \
+		and _flow.progress_meter_has_flags())
+	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画；
+	## 改由关卡给比例的关（拉霸）第一波之前就要在
+	_hud.set_progress_visible(_flow.progress_meter_visible())
+	_hud.set_progress_forced(ratio_override >= 0.0)
 	## 僵王战：没有波次，进度条改画僵王血条
 	if _level_def != null and _level_def.is_final_boss and _manager != null:
 		_hud.set_boss_health(_manager.get_boss_health(), _manager.get_boss_max_health())
@@ -3444,6 +3506,8 @@ func _stop_battle() -> bool:
 	_leaving = true
 	if _whack != null:
 		_whack.stop()
+	if _beghouled != null:
+		_beghouled.stop()
 	if _hammer != null:
 		_hammer.visible = false
 	if _timeline != null:
