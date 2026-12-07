@@ -42,7 +42,7 @@ extends Control
 signal advice_changed(text: String)
 
 ## 箭头指向的目标类型
-enum Mode { NONE, CARD, SUN, SHOVEL }
+enum Mode { NONE, CARD, SUN, SHOVEL, POINT }
 
 ## 呼吸周期（原版 `AnimateCurve(75, 0, counter % 75, 192, 255, ...)` = 0.75 秒）
 const PULSE_SECONDS := 0.75
@@ -201,6 +201,15 @@ func point_at_sun(sun_center: Vector2) -> void:
 func point_at_shovel(arrow_origin: Vector2) -> void:
 	_enter_mode(Mode.SHOVEL)
 	_anchor = arrow_origin
+	_apply_pointer()
+
+
+## 箭头指向草坪上的**任意一个点**（[param center] 是本控件的局部坐标）：
+## 格心用「能种那一格的中心」，指植物用「植物头顶」——与指阳光同口径，箭尖朝下
+## （Dream `arrow_lawn()` / `arrow_plant()` 用的就是这一支）。
+func point_at_point(center: Vector2) -> void:
+	_enter_mode(Mode.POINT)
+	_anchor = center
 	_apply_pointer()
 
 

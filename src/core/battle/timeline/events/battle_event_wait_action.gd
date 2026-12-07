@@ -1,13 +1,15 @@
 class_name BattleEventWaitAction
 extends BattleTimelineEvent
-## 等玩家做一个动作：捡卡 / 种植物 / 收阳光 / 攒够阳光 / 拿铲子 / 铲植物 / 铲光草坪。
+## 等玩家做一个动作：捡卡 / 种植物 / 收阳光 / 攒够阳光 / 拿铲子 / 铲植物 / 铲光草坪 /
+## 等第一只僵尸出现。
 ##
 ## 教程的「等玩家做什么」全写在这里，宿主只需要答得上当前的计数与阳光余额
 ## （`battle_screen.get_tutorial_progress()`），事件不认识卡槽 / 草坪 / 阳光层，
 ## 换关卡换宿主也能用。判定走轮询（0.25 秒一拍，与原版 100 tick 的粒度同量级），
 ## 比逐个节点连信号稳：玩家手快「拿卡 → 种下」连着点完时也不会漏掉。
 
-enum Kind { TAKE_CARD, PLANT, COLLECT_SUN, SUN_ENOUGH, TAKE_SHOVEL, DIG_PLANT, DIG_ALL }
+enum Kind { TAKE_CARD, PLANT, COLLECT_SUN, SUN_ENOUGH, TAKE_SHOVEL, DIG_PLANT, DIG_ALL,
+	ZOMBIE_APPEAR }
 
 ## 等哪一种动作
 var kind: Kind = Kind.PLANT
@@ -53,8 +55,8 @@ func _satisfied(host) -> bool:
 	var progress := _read(host)
 	if kind == Kind.SUN_ENOUGH:
 		return int(progress.get("value", 0)) >= sun_value
-	## 拿铲子 / 铲光草坪是「已经做到」的绝对条件，不看增量：
+	## 拿铲子 / 铲光草坪 / 第一只僵尸是「已经做到」的绝对条件，不看增量：
 	## 玩家在提示条刚出来那 0.25 秒里就把三株全铲了，基线会直接落在完成态，增量判据就永远不成立
-	if kind == Kind.TAKE_SHOVEL or kind == Kind.DIG_ALL:
+	if kind == Kind.TAKE_SHOVEL or kind == Kind.DIG_ALL or kind == Kind.ZOMBIE_APPEAR:
 		return int(progress.get("count", 0)) >= 1
 	return int(progress.get("count", 0)) - _baseline >= maxi(count, 1)
