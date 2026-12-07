@@ -34,10 +34,17 @@ static func prepare(entry: Dictionary) -> bool:
 		return false
 	var level := int(entry.get("level", 0))
 	var is_challenge := entry.has("challenge_index")
-	if level <= 0 and not is_challenge:
+	## 模组自制关卡（如 `mods/custom_level`）：不占冒险序号，`level` 恒为 0，
+	## 靠 `level_id`（`命名空间:关卡`）+ `custom_level` 标记进关
+	var is_custom := bool(entry.get("custom_level", false))
+	if level <= 0 and not is_challenge and not is_custom:
 		Log.error("BattleLauncher：进关参数缺少有效 level（%s）" % str(entry.get("level")))
 		return false
-	var label := String(entry.get("challenge_name", "")) if is_challenge else "第 %d 关" % level
+	var label := "第 %d 关" % level
+	if is_challenge:
+		label = String(entry.get("challenge_name", ""))
+	elif is_custom:
+		label = "自制关卡「%s」" % String(entry.get("display_name", entry.get("level_id", "")))
 	if StringName(entry.get("scene_id", &"")) == &"":
 		Log.error("BattleLauncher：%s 缺少 scene_id" % label)
 		return false
@@ -76,7 +83,8 @@ static func enter(entry: Dictionary) -> bool:
 	if not prepare(entry):
 		return false
 	Log.info("BattleLauncher：进入 %s（%s / %s）→ %s"
-		% [String(entry.get("challenge_name", "第 %d 关" % int(entry.get("level", 0)))),
+		% [String(entry.get("challenge_name", entry.get("display_name",
+		"第 %d 关" % int(entry.get("level", 0))))),
 		String(entry.get("level_id", "")), String(entry.get("scene_id", "")), BATTLE_SCENE_PATH])
 	GlobalUtils.change_scene(BATTLE_SCENE_PATH)
 	return true
