@@ -124,17 +124,17 @@ const BANNER_OUTRO_SECONDS := 1.0
 const FINAL_WAVE_TIME := 2.17
 ## `REANIM_FINAL_WAVE` 的动画原点（原版 `AddReanimation(0, 30, ...)`）
 const FINAL_WAVE_ORIGIN := Vector2(0.0, 30.0)
-## `REANIM_FINAL_WAVE` 的逐帧变换（x / y 是**图心**相对原点的偏移，s 是缩放；12fps）
+## `REANIM_FINAL_WAVE` 的逐帧变换（x / y 是**图心**相对原点的偏移，s 是缩放，a 是 alpha；12fps）
 const FINAL_WAVE_FRAMES: Array[Dictionary] = [
-	{"x": -302.7, "y": 144.0, "s": 3.905},
-	{"x": -270.4, "y": 151.2, "s": 3.727},
-	{"x": -235.2, "y": 159.0, "s": 3.531},
-	{"x": -196.1, "y": 167.7, "s": 3.314},
-	{"x": -151.3, "y": 177.6, "s": 3.065},
-	{"x": -98.2, "y": 189.4, "s": 2.770},
-	{"x": -31.4, "y": 204.3, "s": 2.398},
-	{"x": 60.8, "y": 224.7, "s": 1.885},
-	{"x": 220.1, "y": 260.1, "s": 1.0},
+	{"x": -302.7, "y": 144.0, "s": 3.905, "a": 0.0},
+	{"x": -270.4, "y": 151.2, "s": 3.727, "a": 0.13},
+	{"x": -235.2, "y": 159.0, "s": 3.531, "a": 0.25},
+	{"x": -196.1, "y": 167.7, "s": 3.314, "a": 0.38},
+	{"x": -151.3, "y": 177.6, "s": 3.065, "a": 0.5},
+	{"x": -98.2, "y": 189.4, "s": 2.77, "a": 0.63},
+	{"x": -31.4, "y": 204.3, "s": 2.398, "a": 0.75},
+	{"x": 60.8, "y": 224.7, "s": 1.885, "a": 0.88},
+	{"x": 220.1, "y": 260.1, "s": 1.0, "a": 1.0},
 ]
 ## 上面那张表的帧间隔（reanim 12fps）
 const FINAL_WAVE_FRAME_TIME := 1.0 / 12.0
@@ -749,6 +749,7 @@ func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
 	var frame := FINAL_WAVE_FRAMES[0]
 	var scale := float(frame["s"])
 	_final_wave.scale = Vector2(scale, scale)
+	_final_wave.modulate.a = float(frame["a"])
 	_final_wave.position = _final_wave_center(0) - _final_wave.size * 0.5
 	_final_wave_tween = create_tween()
 	for i in range(1, FINAL_WAVE_FRAMES.size()):
@@ -759,6 +760,8 @@ func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
 			_final_wave_center(i) - _final_wave.size * 0.5, FINAL_WAVE_FRAME_TIME)
 		_final_wave_tween.tween_property(_final_wave, "scale",
 			Vector2(next_scale, next_scale), FINAL_WAVE_FRAME_TIME)
+		_final_wave_tween.tween_property(_final_wave, "modulate:a",
+			float(next["a"]), FINAL_WAVE_FRAME_TIME)
 	_final_wave_tween.set_parallel(false)
 	_final_wave_tween.tween_interval(maxf(seconds - FINAL_WAVE_FRAME_TIME
 		* float(FINAL_WAVE_FRAMES.size() - 1), 0.0))
