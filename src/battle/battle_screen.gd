@@ -1751,6 +1751,10 @@ func _pick_level_loot(loot: String) -> LootDef:
 	## 关卡脚本写的 `complete_loot` 只当显式覆盖（模组 / 特殊关），重打一律钱袋（原版第一支）
 	if _level_is_replay:
 		return LootRegistry.find(ModLoader.registries, LootRegistry.MONEY_BAG)
+	## 二周目：纸条关仍掉纸条，其余（含 5-10）一律钱袋 —— 必须排在 `complete_loot` 前面，
+	## 否则每关脚本里写的种子包会把二周目的钱袋顶掉（原版 `TrySpawnLevelAward()` 的第二支）
+	if finished and level > 0 and LootAwards.note_index(level) == 0:
+		return LootRegistry.find(ModLoader.registries, LootRegistry.MONEY_BAG)
 	var explicit := loot.strip_edges()
 	if not explicit.is_empty():
 		var loot_def := LootRegistry.find(ModLoader.registries, explicit)

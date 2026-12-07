@@ -13,7 +13,9 @@ extends RefCounted
 ##
 ## 登记时机同场景表 / 流程表：`CoreBattleContent.register_all()`，模组 `on_load()` 之前。
 ## 取用：`BattleLevels.create(ModLoader.registries, BattleLevels.make_id(1))`
-## 或 `BattleLevels.create_adventure(ModLoader.registries, 1)`。
+## 或 `BattleLevels.create_adventure(ModLoader.registries, 1, 周目)`。
+## 二周目变体（`adventure_01_01_round2.gd`）也登记在同一张表里，但不算进 50 关
+##（`create_adventure(..., round > 1)` 才会取到，见 `模块/二周目.md`）。
 
 ## 注册表名
 const TABLE := &"level"
@@ -24,10 +26,25 @@ const AREA_COUNT := 5
 const LEVELS_PER_AREA := 10
 ## 关卡 id 的命名空间前缀
 const ID_NAMESPACE := "pvz"
+## 二周目关卡变体后缀（`adventure_01_01_round2.gd` → `pvz:adventure_01_01_round2`）
+const ROUND_VARIANT_SUFFIX := "_round2"
+## 只有 1-1~1-7 的首周目流程不弹选卡（直接设卡槽），二周目才需要另一份脚本；
+## 1-8 起正本本来就是「选卡」流程，二周目共用，不建副本。
+const ROUND_VARIANT_LAST_LEVEL := 7
 
 ## 迷你游戏 / 挑战关：`{id: {script, adventure_level, display_name}}`
 ## 只登记已经能玩的；选关界面的入口表在 `ChallengeDefs.IMPLEMENTED_LEVELS`
 const MINIGAME_LEVELS: Dictionary = {
+	&"pvz:minigame_zombotany": {
+		"script": "res://src/core/battle/levels/minigame_zombotany.gd",
+		"adventure_level": 0,
+		"display_name": "植物僵尸",
+	},
+	&"pvz:minigame_zombotany_2": {
+		"script": "res://src/core/battle/levels/minigame_zombotany_2.gd",
+		"adventure_level": 0,
+		"display_name": "植物僵尸 2",
+	},
 	&"pvz:minigame_01_bowling": {
 		"script": "res://src/core/battle/levels/minigame_01_bowling.gd",
 		"adventure_level": 0,
@@ -181,6 +198,30 @@ static func script_path(adventure_level: int) -> String:
 	return "%s/%s.gd" % [SCRIPT_DIR, base]
 
 
+## 二周目变体的文件名（1 → `adventure_01_01_round2`；与正本同目录）
+static func round_variant_base_name(adventure_level: int) -> String:
+	var base := base_name(adventure_level)
+	if base.is_empty() or adventure_level > ROUND_VARIANT_LAST_LEVEL:
+		return ""
+	return base + ROUND_VARIANT_SUFFIX
+
+
+## 二周目变体的注册 id（1 → `pvz:adventure_01_01_round2`）
+static func make_round_variant_id(adventure_level: int) -> StringName:
+	var base := round_variant_base_name(adventure_level)
+	if base.is_empty():
+		return &""
+	return StringName("%s:%s" % [ID_NAMESPACE, base])
+
+
+## 二周目变体的脚本路径；没有变体（1-8 及以后 / 序号非法）返回空串
+static func round_variant_script_path(adventure_level: int) -> String:
+	var base := round_variant_base_name(adventure_level)
+	if base.is_empty():
+		return ""
+	return "%s/%s.gd" % [SCRIPT_DIR, base]
+
+
 ## 全部冒险关卡 id（1-1 … 5-10，按序号）
 static func get_all_ids() -> Array[StringName]:
 	var ids: Array[StringName] = []
@@ -210,6 +251,17 @@ static func register_into(registries: ModRegistries) -> int:
 			"display_name": display_name_of(adventure_level),
 		}):
 			registered += 1
+		## 二周目变体（可选）：只登记 1-1~1-7 里真的存在的那几份；
+		## 不进 `get_all_ids()` / 选关页，「50 关」的口径不被它撑大（同 Dream 的 `_round_variant_path_by_id`）。
+		var variant_path := round_variant_script_path(adventure_level)
+		if not variant_path.is_empty() and ResourceLoader.exists(variant_path):
+			var variant_id := make_round_variant_id(adventure_level)
+			if registries.register(TABLE, variant_id, {
+				"script": variant_path,
+				"adventure_level": adventure_level,
+				"display_name": display_name_of(adventure_level),
+			}):
+				registered += 1
 	for key: Variant in MINIGAME_LEVELS:
 		var level_id := StringName(key)
 		var data: Dictionary = MINIGAME_LEVELS[level_id]
@@ -304,11 +356,25 @@ static func create(registries: ModRegistries, level_id: Variant) -> BattleLevel:
 
 
 ## 按冒险序号造关卡（`create` 的语法糖）
-static func create_adventure(registries: ModRegistries, adventure_level: int) -> BattleLevel:
+##
+## [param round_index] > 1 且这一关登记了 `_round2` 变体时取变体（周目差异各写一份脚本，
+## 不在正本里写 `if 周目`）；没有变体（1-8 及以后 / 变体文件缺失）回退正本。
+static func create_adventure(registries: ModRegistries, adventure_level: int,
+		round_index: int = 1) -> BattleLevel:
 	if adventure_level < 1 or adventure_level > AREA_COUNT * LEVELS_PER_AREA:
 		Log.error("BattleLevels：冒险序号越界（%d）" % adventure_level)
 		return null
+	if round_index > 1:
+		var variant_id := make_round_variant_id(adventure_level)
+		if not variant_id.is_empty() and not find_definition(registries, variant_id).is_empty():
+			return create(registries, variant_id)
 	return create(registries, make_id(adventure_level))
+
+
+## 这一关有没有登记二周目变体（给「进关预览 / 调试」这类只读口径用）
+static func has_round_variant(registries: ModRegistries, adventure_level: int) -> bool:
+	var variant_id := make_round_variant_id(adventure_level)
+	return not variant_id.is_empty() and not find_definition(registries, variant_id).is_empty()
 
 
 ## 已登记的关卡 id（登记顺序）；表不存在返回空数组

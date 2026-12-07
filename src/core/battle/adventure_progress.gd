@@ -40,11 +40,12 @@ static func build_entry(level: int = 0) -> Dictionary:
 	if target < 1 or target > PlayerProfile.MAX_LEVEL:
 		Log.error("冒险进度：关卡序号非法（%d）" % target)
 		return {}
-	var level_def := BattleLevels.create_adventure(ModLoader.registries, target)
+	## 周目先算：二周目 1-1~1-7 取 `_round2` 变体脚本（见 `BattleLevels.create_adventure()`）
+	var current_round := profile.finished_adventure + 1
+	var level_def := BattleLevels.create_adventure(ModLoader.registries, target, current_round)
 	if level_def == null:
 		Log.error("冒险进度：第 %d 关的定义取不到，进关被拒绝" % target)
 		return {}
-	var current_round := profile.finished_adventure + 1
 	return {
 		"level": target,
 		"level_id": level_def.level_id,
@@ -59,8 +60,8 @@ static func build_entry(level: int = 0) -> Dictionary:
 
 
 ## 取一关的关卡定义（战斗场景进关时用；不存在返回 null）
-static func create_level(level: int) -> BattleLevel:
-	return BattleLevels.create_adventure(ModLoader.registries, level)
+static func create_level(level: int, round_index: int = 1) -> BattleLevel:
+	return BattleLevels.create_adventure(ModLoader.registries, level, round_index)
 
 
 ## 一关是否是「重玩」（关卡号低于当前进度；原版 `mBoard->mIsReplay`）

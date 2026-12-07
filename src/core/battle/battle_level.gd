@@ -31,8 +31,9 @@ extends RefCounted
 ##       await gain()
 ##
 ## **一周目 / 二周目不共用关卡脚本**：周目差异各写一份脚本，不在同一份里写 `if 周目` 分支。
-## 现役这份 `adventure_XX_YY.gd` 都是首周目那套；二周目需要另起一份（原版那几关二周目才弹选卡）。
-## 所以首周目 1-1~1-7 的脚本直接 `set_seed_bank()`（原版 `Board::ChooseSeedsOnCurrentLevel()`
+## `adventure_XX_YY.gd` 都是首周目那套；1-1~1-7 另有一份 `adventure_XX_YY_round2.gd`
+## （原版这几关只有首周目不弹选卡），由 `BattleLevels.create_adventure(..., round)` 按周目取。
+## 首周目 1-1~1-7 的脚本直接 `set_seed_bank()`（原版 `Board::ChooseSeedsOnCurrentLevel()`
 ## 对「首周目 && mLevel <= 7」返回 false，卡槽由关卡直接设定），1-8 及以后直接 `choose_card()`。
 ##
 ## 有教程 / 铺草 / 戴夫 / 传送带 / 特殊节奏的关在这七步中间插自己的事件：
