@@ -115,6 +115,17 @@ if ($violations.Count -gt 0) {
     exit 1
 }
 
+## ---- Gate 0b: event-name / docs drift ---------------------------------------
+Write-Host '[check] gate 0b: event-name drift...'
+$eventCheck = Join-Path $PSScriptRoot 'check_events.ps1'
+if (Test-Path -LiteralPath $eventCheck) {
+    & $eventCheck | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[check] result=FAIL' -ForegroundColor Red
+        exit 1
+    }
+}
+
 ## ---- Gate 1: compile every script -------------------------------------------
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'pvz_refactor_check_scripts'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null

@@ -349,6 +349,7 @@ func save_users() -> void:
 	if _read_only:
 		Log.error("用户系统：存档版本高于本程序，处于只读模式，跳过写入 %s" % USERS_PATH)
 		return
+	CoreEvents.emit(CoreEvents.SAVE_BEFORE_WRITE, {"target": &"users", "path": USERS_PATH})
 	for profile: PlayerProfile in _profiles:
 		_write_profile(profile)
 	var users: Array[Dictionary] = []
@@ -363,9 +364,13 @@ func save_users() -> void:
 	var file := FileAccess.open(USERS_PATH, FileAccess.WRITE)
 	if file == null:
 		Log.error("用户系统：写不了 %s（错误码 %d）" % [USERS_PATH, FileAccess.get_open_error()])
+		CoreEvents.emit(CoreEvents.SAVE_AFTER_WRITE,
+			{"target": &"users", "path": USERS_PATH, "ok": false})
 		return
 	file.store_string(JSON.stringify(data, "\t"))
 	file.close()
+	CoreEvents.emit(CoreEvents.SAVE_AFTER_WRITE,
+		{"target": &"users", "path": USERS_PATH, "ok": true})
 
 
 ## 读 `user://users/<id>/profile.json`；缺文件 / 损坏 / 版本过高时退回索引里的初值，

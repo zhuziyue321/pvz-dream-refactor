@@ -150,7 +150,7 @@ func listen(event: StringName, callback: Callable, priority: int = 0) -> void:
 	if events == null:
 		Log.error("ModBase.listen：事件总线未注入（模组 %s）" % id)
 		return
-	events.subscribe(event, callback, priority)
+	events.subscribe(event, callback, priority, self)
 	_subscriptions.append({"event": StringName(event), "callback": callback})
 
 
@@ -165,10 +165,9 @@ func unlisten(event: StringName, callback: Callable) -> void:
 			_subscriptions.remove_at(i)
 
 
-## 由 `ModLoader` 调用：先跑模组自己的 on_unload，再统一退订
+## 由 `ModLoader` 调用：先跑模组自己的 on_unload，再按归属一次性退掉全部监听
 func _release() -> void:
 	on_unload()
 	if events != null:
-		for entry: Dictionary in _subscriptions:
-			events.unsubscribe(entry["event"], entry["callback"])
+		events.unsubscribe_owner(self)
 	_subscriptions.clear()

@@ -22,9 +22,9 @@ func on_load() -> void:
 	Log.info("[%s] on_load：正在安装 %s v%s" % [id, display_name, version])
 	data["loaded_at_msec"] = Time.get_ticks_msec()
 
-	listen(&"core.mods_loaded", _on_all_mods_loaded)
-	listen(&"core.title_screen_ready", _on_title_screen_ready)
-	listen(&"core.scene_changing", _on_scene_changing)
+	listen(CoreEvents.CORE_MODS_LOADED, _on_all_mods_loaded)
+	listen(CoreEvents.CORE_TITLE_SCREEN_READY, _on_title_screen_ready)
+	listen(CoreEvents.CORE_SCENE_CHANGING, _on_scene_changing)
 	## 自定义事件：先订阅再发，证明总线能收回来
 	listen(EVENT_HELLO, _on_hello)
 	events.emit(EVENT_HELLO, {"from": id, "message": "事件总线往返正常"})

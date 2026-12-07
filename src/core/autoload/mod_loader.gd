@@ -78,6 +78,12 @@ func _init() -> void:
 	_register_core_content()
 
 
+## 每帧把 `CoreEvents.emit_deferred()` / `events.emit_deferred()` 攒下的事件发出去
+func _process(_delta: float) -> void:
+	if events != null:
+		events.flush_deferred()
+
+
 ## 扫描 `res://mods/`、解析依赖、排好待装队列，返回本次待装个数
 ##
 ## 每次调用都会重置队列与 `installed_mods`；当前只在启动时调一次。
@@ -284,7 +290,9 @@ func reload_mods() -> int:
 ## 卸掉全部模组并清空事件监听（主要给「回主菜单后热重载模组」预留）
 func unload_all() -> void:
 	for mod: ModBase in _mods.values():
+		CoreEvents.emit(CoreEvents.MOD_UNLOADING, {"id": mod.id})
 		mod._release()
+		CoreEvents.emit(CoreEvents.MOD_UNLOADED, {"id": mod.id})
 	_mods.clear()
 	_queue.clear()
 	installed_mods.clear()
@@ -382,7 +390,7 @@ func _install_one(entry: Dictionary) -> void:
 	installed_mods[mod_id] = true
 	instance.on_load()
 	Log.info("ModLoader：模组「%s」（%s v%s）安装完成" % [mod_id, instance.display_name, instance.version])
-	events.emit(CoreEvents.MOD_LOADED, {"id": mod_id, "name": instance.display_name, "mod": instance})
+	CoreEvents.emit(CoreEvents.MOD_LOADED, {"id": mod_id, "name": instance.display_name, "mod": instance})
 
 
 ## 通知所有模组「全部装完」、冻结注册表、再广播核心事件（空载也广播一次，监听方不用判空）
@@ -394,7 +402,7 @@ func _fire_all_loaded() -> void:
 	for mod: ModBase in _mods.values():
 		mod.on_all_loaded()
 	registries.freeze_all()
-	events.emit(CoreEvents.CORE_MODS_LOADED, {
+	CoreEvents.emit(CoreEvents.CORE_MODS_LOADED, {
 		"count": _mods.size(),
 		"order": get_load_order(),
 		"skipped": get_skipped_mods(),
@@ -421,7 +429,7 @@ func _mark_skipped(mod_id: String, reason: String, severe: bool = true) -> void:
 		Log.error("ModLoader：模组「%s」被跳过：%s" % [mod_id, reason])
 	else:
 		Log.info("ModLoader：模组「%s」被跳过：%s" % [mod_id, reason])
-	events.emit(CoreEvents.MOD_SKIPPED, {"id": mod_id, "reason": reason})
+	CoreEvents.emit(CoreEvents.MOD_SKIPPED, {"id": mod_id, "reason": reason})
 
 
 ## 从待装队列里摘掉「直接或间接依赖 failed_id」的模组，并记下跳过原因

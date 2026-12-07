@@ -81,12 +81,17 @@ func save() -> void:
 	if _path.is_empty():
 		Log.warn("冒险存档：没有可写的路径（没有当前用户），本次不落盘")
 		return
+	CoreEvents.emit(CoreEvents.SAVE_BEFORE_WRITE, {"target": &"adventure", "path": _path})
 	var file := FileAccess.open(_path, FileAccess.WRITE)
 	if file == null:
 		Log.error("冒险存档：写不了 %s（错误码 %d）" % [_path, FileAccess.get_open_error()])
+		CoreEvents.emit(CoreEvents.SAVE_AFTER_WRITE,
+			{"target": &"adventure", "path": _path, "ok": false})
 		return
 	file.store_string(JSON.stringify(_to_dict(), "\t"))
 	file.close()
+	CoreEvents.emit(CoreEvents.SAVE_AFTER_WRITE,
+		{"target": &"adventure", "path": _path, "ok": true})
 #endregion
 
 
