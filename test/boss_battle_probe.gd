@@ -49,6 +49,8 @@ func _ready() -> void:
 	_expect(pot_c != null, "第 4 列花盆摆上")
 	var ball: BossBall = manager.boss.spawn_ball(true, 2) if manager.boss != null else null
 	_expect(ball != null and absf(ball.position.x - 455.0) < 0.5, "火球从 x=455 出生")
+	await _wait(0.3)
+	_expect(_has_particle(manager.get_battlefield()), "火球滚动带碎石 / 火星粒子")
 	await _wait(1.4)
 	_expect(not is_instance_valid(pot_c) or not pot_c.is_alive(), "火球压死第 4 列植物")
 	## 再吐一颗：原版先把上一颗销毁
@@ -157,6 +159,7 @@ func _probe_boss() -> void:
 	## 原版 `UpdateBoss()`：低头待机里血剩 1 就直接开死亡演出（`BossStartDeath()`）
 	await _wait(0.2)
 	_expect(boss.boss.is_defeated(), "血剩 1 立刻开死亡演出")
+	_expect(_has_particle(manager.get_battlefield()), "死亡演出开场放爆炸粒子")
 	_expect(not boss.effected_by_damage(DamageRangeFlags.GROUND), "死亡演出期间免疫")
 	## 头收回 1.83 秒 + 死亡动画 5.89 秒（rate 24 / 18，素材 12 fps）
 	await _wait(8.2)
@@ -167,6 +170,16 @@ func _probe_boss() -> void:
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
+
+
+## 战场层上有没有活着的原版粒子系统（火球拖尾 / 死亡爆炸都往这里挂）
+func _has_particle(parent: Node) -> bool:
+	if parent == null:
+		return false
+	for child: Node in parent.get_children():
+		if child is TodParticle:
+			return true
+	return false
 
 
 func _expect(ok: bool, label: String) -> void:

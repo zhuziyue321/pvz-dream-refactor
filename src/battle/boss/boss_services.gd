@@ -14,6 +14,10 @@ const POSITION := Vector2.ZERO
 ## 吐球起点（原版 `x = 455`，y 再往上抬 90 px）
 const BALL_X := 455.0
 const BALL_Y_OFFSET := -90.0
+## 开死亡演出那发爆炸（原版 `BossStartDeath()`：`AddTodParticle(700, 150, 400000, ...)`）
+const EXPLOSION_SOUND := "res://pak/sounds/bossexplosion.ogg"
+## 同一拍还播僵尸喊叫（原版 `FOLEY_GARGANTUDEATH`）
+const DEATH_FOLEY := "res://pak/sounds/gargantudeath.ogg"
 
 var _boss: Zombie = null
 ## 场上那一颗火 / 冰球（原版只留一个 `mBossFireBallReanimID`，吐新球时先把旧的销毁）
@@ -73,6 +77,7 @@ func services() -> Dictionary:
 		&"spawn_ball": Callable(self, "spawn_ball"),
 		&"kill_all": Callable(self, "burn_all_except_boss"),
 		&"kill_balls": Callable(self, "destroy_balls"),
+		&"boss_explosion": Callable(self, "boss_explosion"),
 		&"boss_defeated": Callable(self, "notify_defeated"),
 	}
 
@@ -192,6 +197,13 @@ func burn_all_except_boss() -> void:
 		if zombie == _boss or not is_instance_valid(zombie) or not zombie.is_alive():
 			continue
 		zombie.die(DeathMethods.ASH)
+
+
+## 开死亡演出那一发（原版 `BossStartDeath()`）：爆炸粒子压在最上层，同时爆炸声 + 僵尸喊叫
+func boss_explosion() -> void:
+	BossParticles.explode(manager.get_battlefield(), BossParticles.EXPLOSION_AT)
+	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(EXPLOSION_SOUND))
+	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(DEATH_FOLEY))
 
 
 ## 头收回完毕：本关判胜（胜负不再看波次）

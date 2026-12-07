@@ -14,6 +14,10 @@ extends Node2D
 ## 之后换成 `anim_role` 循环滚动（rate 2）；y 每帧按当前 x 重取行高
 ## （原版 `UpdateBossFireball()` 的 `aPosY = GetPosYBasedOnRow(aPosX + 75) - 90`），
 ## 所以屋顶斜坡上球是顺着坡滚的。
+##
+## 滚动时挂原版 `Fireball_Trail.xml` 的两个发射器（见 [BossParticles]）：球身甩火星，
+## 地面每滚一段留一块碎石。粒子挂在 [member Node.get_parent]（战场层）上而不是球身上，
+## 已吐出的粒子才不会被球一起拖走。
 
 ## 原版球速取 `GetTrackVelocity("_ground")`，屋顶一行约 400 px/s
 const SPEED := 400.0
@@ -27,6 +31,10 @@ const SQUISH_INTERVAL := 0.1
 const ROW_SAMPLE_OFFSET := 75.0
 ## 球心到行基准线的纵向偏移（原版 `-90`）
 const Y_OFFSET := -90.0
+## 每滚这么多像素留一块地面碎石（原版地面碎石是每帧按概率补，这里折算成距离）
+const TRAIL_GROUND_STEP := 42.0
+## 球身火星的吐出间隔（原版 `SpawnRate 15,80 0`：约 15~80 颗/秒）
+const TRAIL_EMBERS_INTERVAL := 0.04
 
 ## 两种球的动画场景
 const FIRE_SCENE := "res://assets/reanim/zombies/zombie_boss_fireball/Zombie_boss_fireball.tscn"
@@ -50,6 +58,9 @@ var _animator: ReanimAnimator = null
 var _squish_left := 0.0
 var _form_anim := FIRE_FORM
 var _role_anim := FIRE_ROLE
+## 最后一颗地面碎石的 x（球往左滚，记绝对值方便比距离）
+var _trail_mark_x := 0.0
+var _trail_embers_left := 0.0
 
 
 func setup(fire: bool, row: int) -> void:
@@ -72,6 +83,7 @@ func _ready() -> void:
 		return
 	add_child(_animator)
 	_animator.animation_finished.connect(_on_animation_finished)
+	_trail_mark_x = position.x
 	## 原版 `BossHeadSpitContact()`：`anim_form` rate 16（素材 12 fps → 1.33 倍）
 	if not _animator.play(_form_anim, false, 16.0 / 12.0):
 		_on_animation_finished(&"")
@@ -81,6 +93,7 @@ func _process(delta: float) -> void:
 	position.x -= SPEED * delta
 	if row_map != null:
 		position.y = row_map.get_zombie_y(position.x + ROW_SAMPLE_OFFSET, lane) + Y_OFFSET
+	_tick_trail(delta)
 	if position.x <= EXIT_X:
 		queue_free()
 		return
@@ -90,6 +103,21 @@ func _process(delta: float) -> void:
 	_squish_left = SQUISH_INTERVAL
 	if squish_service.is_valid():
 		squish_service.call(lane, position.x)
+
+
+## 滚动拖尾：球身火星按时间吐，地面碎石按距离留（原版两个发射器都在球 reanim 的 track 上）
+func _tick_trail(delta: float) -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	_trail_embers_left -= delta
+	if _trail_embers_left <= 0.0:
+		_trail_embers_left = TRAIL_EMBERS_INTERVAL
+		BossParticles.embers(parent, position, is_fire)
+	if absf(position.x - _trail_mark_x) >= TRAIL_GROUND_STEP:
+		_trail_mark_x = position.x
+		## `position.y` 是球心（地面线往上 90），碎石要落在行基准线上
+		BossParticles.ground_mark(parent, Vector2(position.x, position.y - Y_OFFSET), is_fire)
 
 
 ## `anim_form` 播完就换滚动循环（原版 `anim_role` rate 2 → 素材 12 fps 下 0.1667 倍）

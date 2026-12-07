@@ -23,8 +23,9 @@ extends Node
 ##
 ## 演出差异（`docs/模块/关卡5-10.md` 登记）：
 ##   · 机甲破损的贴图替换（head_damage / jaw_damage…）未接，阶段只影响行为；
-##   · 死亡演「头收回 1.83 秒 + `Zombie_boss_death` 5.89 秒」两段（原版中间还夹一拍待机）；
-##   · 音效（液压 / thump / 爆炸）与破损烟雾粒子未接。
+##   · 死亡演「头收回 1.83 秒 + `Zombie_boss_death` 5.89 秒」两段（原版中间只夹一帧待机）；
+##   · 开死亡演出那一发的爆炸粒子与音效已接（[BossParticles.explode]），其余
+##     液压 / thump / 破损烟雾粒子仍未接。
 
 ## 阶段
 enum Phase {
@@ -474,6 +475,9 @@ func _start_death() -> void:
 	_phase = Phase.DEAD
 	_call("kill_all", [])
 	_call("kill_balls", [])
+	## 原版 `BossStartDeath()` 第一件事：`AddTodParticle(700, 150, 400000, BOSS_EXPLOSION)`
+	## + `SOUND_BOSSEXPLOSION` + `FOLEY_GARGANTUDEATH`，再收头
+	_call("boss_explosion", [])
 	_play("head_leave", false, DEATH_HEAD_SPEED)
 	var head_length := _phase_length
 	await get_tree().create_timer(head_length).timeout
