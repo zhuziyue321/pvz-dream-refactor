@@ -57,6 +57,28 @@ const COB_ROW_RANGE := 1
 const COB_DAMAGE := 1800
 ## 玉米炮飞行弧的抬升高度（本作近似，原版是直接飞出屏幕）
 const COB_ARC_HEIGHT := 180.0
+## 子弹影子的贴图（原版 `IMAGE_PEA_SHADOWS`：42x9，两列 = 白天 / 夜晚，每格 21x9）
+const SHADOW_TEXTURE := "res://pak/images/pea_shadows.png"
+## 影子贴图的列数（0 = 白天，1 = 夜晚）
+const SHADOW_COLUMNS := 2
+## 影子落点：原版 `mShadowY = GridToPixelY(gridX, row) + 67`（贴图左上角）
+const SHADOW_GROUND_OFFSET := 67.0
+## 每类弹的光影偏移 / 缩放（原版 `Projectile::DrawShadow()` 的 switch；
+## 没列到的弹种走默认 `偏移 (0, 0) / 缩放 1`，原版同样如此）
+const SHADOW_STYLES: Dictionary = {
+	&"pvz:pea": {"x": 3.0, "scale": 1.0},
+	&"pvz:zombie_pea": {"x": 3.0, "scale": 1.0},
+	&"pvz:snowpea": {"x": -1.0, "scale": 1.3},
+	&"pvz:star": {"x": 7.0, "scale": 1.0},
+	&"pvz:cabbage": {"x": 3.0, "y": 10.0, "scale": 1.6},
+	&"pvz:kernel": {"x": 3.0, "y": 10.0, "scale": 1.6},
+	&"pvz:butter": {"x": 3.0, "y": 10.0, "scale": 1.6},
+	&"pvz:melon": {"x": 3.0, "y": 10.0, "scale": 1.6},
+	&"pvz:wintermelon": {"x": 3.0, "y": 10.0, "scale": 1.6},
+	&"pvz:fireball": {"x": 0.0, "scale": 1.4},
+}
+## 原版不画 pea 影子的弹种：孢子直接 return；玉米炮另有 `CobCannon_target_shadow`（本作未接）
+const SHADOW_EXCLUDED: Array[StringName] = [&"pvz:puff", &"pvz:cobbig"]
 
 ## 定义（`setup()` 成功后才有）
 var definition: BulletDef = null
@@ -82,6 +104,12 @@ var _cel_size: Vector2 = Vector2.ZERO
 var _base_size: Vector2 = Vector2.ZERO
 ## 拖尾粒子（原版 `AttachParticle()`）：跟着弹体走，播完自毁
 var _trail: TodParticle = null
+## 地面影子（原版 `Projectile::DrawShadow()`）；`shadow_y` 是贴图左上角的行地面 y
+var _bullet_shadow: Sprite2D = null
+## 影子落点（由发射方按行算，`NAN` = 不画；见 `Plant.get_bullet_shadow_y()`）
+var shadow_y := NAN
+## 抛物线影子的坡度基准：`launch_lobbed()` 记下出膛点的 `ground_delta`
+var _lob_ground_origin := 0.0
 var _spin_deg: float = 0.0
 var _spin_rate_deg: float = 0.0
 var _accel_y: float = 0.0
@@ -162,11 +190,13 @@ func _setup_visual() -> bool:
 		_sprite.scale = Vector2(definition.scale_factor, definition.scale_factor)
 		_cel_size = texture.get_size()
 		_base_size = _cel_size * definition.scale_factor
+		_setup_bullet_shadow()
 		return true
 	if definition.reanim_path != "":
 		if animator == null:
 			Log.error("Bullet：动画建立失败（%s）" % String(definition.id))
 			return false
+		_setup_bullet_shadow()
 		return true
 	Log.error("Bullet：%s 既没有贴图也没有动画场景" % String(definition.id))
 	return false
@@ -228,8 +258,10 @@ func set_star_grid(top: float, row_height: float, rows: int) -> void:
 	_star_rows = rows
 
 
-## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用
-func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> void:
+## 从 `from` 发射。`direction_index` 给杨桃选 5 个方向之一；`target` 给追踪弹用；
+## `shadow_y_arg` 是影子落点（见 `Plant.get_bullet_shadow_y()`；不传就在入场后按所在行现算）
+func launch(from: Vector2, direction_index: int = 0, target: Node2D = null,
+		shadow_y_arg: float = NAN) -> void:
 	if definition == null:
 		Log.warn("Bullet：还没 setup，launch 被忽略")
 		return
@@ -237,6 +269,7 @@ func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> v
 	age = 0.0
 	_hit_targets.clear()
 	_target = target
+	shadow_y = shadow_y_arg
 	var speed := definition.speed_per_tick * TICKS_PER_SECOND
 	_accel_y = definition.lob_acc * TICKS_PER_SECOND * TICKS_PER_SECOND
 	_spin_deg = definition.rotation_deg
@@ -280,7 +313,7 @@ func launch(from: Vector2, direction_index: int = 0, target: Node2D = null) -> v
 ## 原版先用 `ZombieTargetLeadX(50) - 30` 估水平落点、再按 120 tick 反推两轴速度；
 ## 本项目屋顶格高 85 / 斜坡 20 一格，两套近似会错开，这里改成同一组方程的解（见函数体）。
 func launch_lobbed(from: Vector2, target_rect: Rect2,
-		ground_delta: Callable = Callable()) -> void:
+		ground_delta: Callable = Callable(), shadow_y_arg: float = NAN) -> void:
 	if definition == null:
 		Log.warn("Bullet：还没 setup，launch_lobbed 被忽略")
 		return
@@ -290,6 +323,9 @@ func launch_lobbed(from: Vector2, target_rect: Rect2,
 	_lob_aimed = true
 	_lob_origin_y = from.y
 	_lob_ground_delta = ground_delta
+	## 影子也要跟着屋顶坡度走：记下出膛点的坡度，每帧只补差值
+	_lob_ground_origin = float(ground_delta.call(from.x)) if ground_delta.is_valid() else 0.0
+	shadow_y = shadow_y_arg
 	_lob_pos_z = 0.0
 	_lob_hittable = false
 	_lob_min_z = definition.lob_min_z
@@ -498,6 +534,73 @@ func _update_visual() -> void:
 		_sprite.scale = Vector2(factor, factor)
 	if animator != null:
 		animator.position = definition.reanim_offset
+	_update_bullet_shadow()
+
+
+## 地面影子（原版 `Projectile::DrawShadow()`）：贴在所在行地面上，跟着弹体 x 走、按飞行高度缩小
+func _setup_bullet_shadow() -> void:
+	if definition == null or definition.id in SHADOW_EXCLUDED or _bullet_shadow != null:
+		return
+	var texture := AssetRegistry.get_texture(SHADOW_TEXTURE)
+	if texture == null:
+		Log.warn("Bullet：影子贴图取不到（%s）" % SHADOW_TEXTURE)
+		return
+	_bullet_shadow = Sprite2D.new()
+	_bullet_shadow.name = "BulletShadow"
+	_bullet_shadow.texture = texture
+	_bullet_shadow.hframes = SHADOW_COLUMNS
+	_bullet_shadow.centered = false
+	_bullet_shadow.z_index = -1
+	_bullet_shadow.visible = false
+	add_child(_bullet_shadow)
+	move_child(_bullet_shadow, 0)
+
+
+## 白天 / 夜晚两张影子（原版 `IMAGE_PEA_SHADOWS` 的帧 0 / 1）
+func _sync_bullet_shadow_frame() -> void:
+	if _bullet_shadow == null:
+		return
+	var map := _find_battle_map()
+	_bullet_shadow.frame = 1 if map != null and map.is_night() else 0
+
+
+func _update_bullet_shadow() -> void:
+	if _bullet_shadow == null or definition == null:
+		return
+	if is_nan(shadow_y):
+		shadow_y = _compute_shadow_y()
+	if is_nan(shadow_y):
+		_bullet_shadow.visible = false
+		return
+	var style: Dictionary = SHADOW_STYLES.get(definition.id, {})
+	var factor := float(style.get("scale", 1.0))
+	if _lob_aimed:
+		## 抛物线按「离地高度」缩小（原版 200 / (clamp(-mPosZ, 0, 200) + 200)）
+		factor *= 200.0 / (clampf(-_lob_pos_z, 0.0, 200.0) + 200.0)
+	var offset := Vector2(float(style.get("x", 0.0)), float(style.get("y", 0.0)))
+	var ground := shadow_y
+	if _lob_ground_delta.is_valid():
+		ground += float(_lob_ground_delta.call(position.x)) - _lob_ground_origin
+	_bullet_shadow.position = Vector2(offset.x, ground - position.y + offset.y)
+	_bullet_shadow.scale = Vector2(factor, factor)
+	_bullet_shadow.visible = true
+
+
+## 没显式传落点时按自己所在行现算（平地格高 100：行顶 + 67 就是原版 `mShadowY`）
+func _compute_shadow_y() -> float:
+	var map := _find_battle_map()
+	if map == null or lane < 0:
+		return NAN
+	return map.grid_to_pixel(0, lane).y + SHADOW_GROUND_OFFSET
+
+
+func _find_battle_map() -> BattleMap:
+	var node := get_parent()
+	while node != null:
+		if node is BattleMap:
+			return node as BattleMap
+		node = node.get_parent()
+	return null
 #endregion
 
 
@@ -505,6 +608,7 @@ func _update_visual() -> void:
 func _ready() -> void:
 	super._ready()
 	_spawn_trail()
+	_sync_bullet_shadow_frame()
 
 
 ## 拖尾：原版 `Projectile::Projectile()` 里 `AttachParticle(mAttachmentID, ..., 13, 13)`；

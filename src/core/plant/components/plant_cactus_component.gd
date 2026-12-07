@@ -21,6 +21,8 @@ enum State { LOW, RISING, HIGH, LOWERING }
 const STATE_CHECK_INTERVAL := 0.2
 ## 原版 `mShootingCounter = 35` 的仙人掌：起手后约 32 tick 出膛
 const SHOT_DELAY := 0.32
+## 高姿态 `mShootingCounter` 初值 23 → 22 tick 出膛
+const SHOT_DELAY_HIGH := 0.22
 ## R2GA 转出的 `.tres` 是 reanim 的 12 fps
 const REANIM_FPS := 12.0
 ## 原版 `FOLEY_PLANTGROW` / `FOLEY_THROW`
@@ -122,7 +124,7 @@ func _fire_beat() -> void:
 func _play_shoot(high: bool) -> void:
 	var role: StringName = &"shootinghigh" if high else &"shooting"
 	plant.play_animation(_anim(role), false, _shoot_fps / REANIM_FPS)
-	_pending.append(SHOT_DELAY)
+	_pending.append(SHOT_DELAY_HIGH if high else SHOT_DELAY)
 	_pending_high.append(high)
 
 
@@ -145,7 +147,7 @@ func _spawn_spike(high: bool) -> void:
 		return
 	var muzzle := plant.position + (_muzzle_high if high else _muzzle_low)
 	var bullet := BulletRegistry.spawn(ModLoader.registries, _bullet_id,
-		muzzle, Entity.Faction.PLANT, plant)
+		muzzle, Entity.Faction.PLANT, plant, 0, null, plant.get_bullet_shadow_y())
 	if bullet == null:
 		Log.warn("仙人掌：子弹 %s 建不出来" % String(_bullet_id))
 		return

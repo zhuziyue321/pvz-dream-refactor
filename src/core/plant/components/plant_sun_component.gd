@@ -47,6 +47,8 @@ const BIG_IDLE_RATE_MIN := 12.0
 const BIG_IDLE_RATE_MAX := 15.0
 ## R2GA 转出的 `.tres` 是 reanim 的 12 fps
 const REANIM_FPS := 12.0
+## 阳光菇小形态的影子缩放（原版 `Plant::DrawShadow()` 的 `STATE_SUNSHROOM_SMALL`）
+const SMALL_SHADOW_SCALE := 0.5
 
 var _sun_value := 25
 ## 一次冒几颗（双胞向日葵 = 2，其余 1）
@@ -87,8 +89,13 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	_update_shadow()
 	## 我是僵尸：纸板向日葵不产阳光，改成被啃掉血时掉（`Plant._on_damaged()`）
 	if plant != null and plant.is_izombie_paper():
+		return
+	## 原版 `UpdateProductionPlant()` 开头：`if (mBoard->HasLevelAwardDropped()) return;`
+	if plant != null and plant.is_level_award_dropped():
+		plant.set_flash(0.0)
 		return
 	if _growing:
 		_advance_grow_anim(delta)
@@ -121,6 +128,25 @@ func _update_flash(delta: float) -> void:
 
 
 #region 内部
+## 阳光菇的影子跟着生长状态缩放（原版 `Plant::DrawShadow()`）：
+## 小形态 0.5、生长动画里按 `mAnimTime` 从 0.5 线性到 1.0、长成后 1.0。
+## 其余产阳光植物（向日葵 / 双胞）`_grown` 恒真，落到 1.0，等于不动。
+func _update_shadow() -> void:
+	if plant == null or plant.shadow == null:
+		return
+	var shadow_scale := 1.0
+	if not _grown:
+		shadow_scale = SMALL_SHADOW_SCALE
+	elif _growing and definition != null and plant.animator != null:
+		var grow_name := definition.get_animation_name(&"grow")
+		var length := plant.animator.get_animation_length(grow_name)
+		var playhead := plant.animator.get_playback_position(grow_name)
+		if length > 0.0 and playhead >= 0.0:
+			shadow_scale = SMALL_SHADOW_SCALE + (1.0 - SMALL_SHADOW_SCALE) \
+					* clampf(playhead / length, 0.0, 1.0)
+	plant.shadow.set_scale_factor(shadow_scale)
+
+
 ## 到点长大：播 `grow`（原版 `UpdateSunShroom()` 的 SMALL → GROWING），期间停产出
 func _start_grow() -> void:
 	_growing = true

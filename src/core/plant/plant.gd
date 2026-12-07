@@ -781,6 +781,19 @@ func is_aquatic() -> bool:
 	return definition != null and definition.is_aquatic()
 
 
+## 子弹影子的落点（原版 `mShadowY = GridToPixelY(gridX, row) + 67`，贴图左上角）。
+##
+## [param row] 影子所在行：射自己这一行传空，猫尾草 / 投石车这种跨行弹传目标行。
+## 不在战场里（图鉴 / 卡面）返回 `NAN`，子弹那边就当没有影子。
+func get_bullet_shadow_y(row: int = -1) -> float:
+	var map := find_battle_map()
+	var target_row := lane if row < 0 else row
+	if map == null or target_row < 0:
+		return NAN
+	## 屋顶的影子要跟格子一起倾斜，所以列也要给真列
+	return map.grid_to_pixel(maxi(col, 0), target_row).y + Bullet.SHADOW_GROUND_OFFSET
+
+
 ## 所在战场的棋盘（植物挂在 `BattleMap.get_lawn()` 下，往上找）；不在战场里返回 null
 func find_battle_map() -> BattleMap:
 	var node: Node = get_parent()

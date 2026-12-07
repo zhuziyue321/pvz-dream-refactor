@@ -73,6 +73,6 @@ func _convert(bullet: Bullet) -> void:
 		return
 	converted.set_cell(bullet.lane)
 	parent.add_child(converted)
-	converted.launch(bullet.position)
+	converted.launch(bullet.position, 0, null, bullet.shadow_y)
 	converted.age = bullet.age
 	bullet.die()

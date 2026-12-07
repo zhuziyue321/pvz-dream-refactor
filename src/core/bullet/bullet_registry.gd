@@ -89,11 +89,12 @@ static func create(registries: ModRegistries, bullet_id: Variant,
 ## 建并发射一颗（`direction_index` 给杨桃选方向，`target` 给追踪弹用）；不入树
 static func spawn(registries: ModRegistries, bullet_id: Variant, from: Vector2,
 		faction_: Entity.Faction = Entity.Faction.NONE, source_: Entity = null,
-		direction_index: int = 0, target: Node2D = null) -> Bullet:
+		direction_index: int = 0, target: Node2D = null,
+		shadow_y_arg: float = NAN) -> Bullet:
 	var bullet := create(registries, bullet_id, faction_, source_)
 	if bullet == null:
 		return null
-	bullet.launch(from, direction_index, target)
+	bullet.launch(from, direction_index, target, shadow_y_arg)
 	return bullet
 
 
