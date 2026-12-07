@@ -66,6 +66,8 @@ extends RefCounted
 const DEFAULT_FLOW_ID := BattleFlows.ADVENTURE
 ## 原版 `ZOMBIE_COUNTDOWN_FIRST_WAVE` = 1800 tick = 18 秒
 const DEFAULT_FIRST_WAVE_DELAY := 18.0
+## 二周目开局由戴夫代挑的卡数（原版 `SeedChooserScreen::CrazyDavePickSeeds()` 固定挑 3 张）
+const SECOND_ROUND_LOCKED_SEEDS := 3
 ## 首周目前四关共用的未铺草皮底图（原版 `IMAGE_BACKGROUND1UNSODDED`）
 const UNSODDED_BACKGROUND := "res://pak/images/background1unsodded.jpg"
 ## 二周目规则里「不足 10 波补到」的目标波数（原版 `mNumWaves < 10 ? 20 : ...`）
@@ -443,6 +445,18 @@ func get_chooser_cards(registries: ModRegistries) -> Array[CardDef]:
 	return cards
 
 
+## 选卡候选分页：每页 `{title: String, cards: Array[CardDef]}`，第一页 = [method get_chooser_cards]
+##
+## 默认只有一页（不画翻页按钮）；需要翻页的关覆写本方法，把额外页追加在后面 ——
+## 调试模组的「测试沙盒」就是第二页放僵尸卡（见 `mods/debug_mode/test_sandbox.gd`）。
+## 页标题只给页签按钮用，一页时留空即可。
+func get_chooser_pages(registries: ModRegistries) -> Array[Dictionary]:
+	var cards := get_chooser_cards(registries)
+	if cards.is_empty():
+		return []
+	return [{"title": "植物", "cards": cards}]
+
+
 ## 打开选卡界面时预先放进卡槽的卡：只有固定卡组关卡会预填，其余从空槽开始选
 ## （原版只有重打已通关的关卡才由疯狂戴夫预选，见 `CrazyDavePickSeeds()`）。
 func get_preselected_cards(registries: ModRegistries) -> Array[CardDef]:
@@ -450,6 +464,79 @@ func get_preselected_cards(registries: ModRegistries) -> Array[CardDef]:
 	if starting_cards.is_empty():
 		return cards
 	return get_starting_cards(registries)
+
+
+## 这一趟选卡要锁住前几格（0 = 不锁）
+##
+## 原版二周目（`!IsFirstTimeAdventureMode()`）每关进选卡界面都先由戴夫挑 3 张塞进前 3 槽，
+## 玩家只能改后面的槽（重打旧关也用 `CrazyDavePickSeeds()`，本作先只接二周目这一支）。
+## **至少留一格给玩家选**：戴夫锁的卡既不能超过卡槽数 - 1，也不能把候选抽干
+##（`min(3, 槽位 - 1, 候选数 - 1)`）；否则预选会把卡槽填满或让玩家无卡可选，
+## 选卡界面直接卡死。1-1 只有 1 张候选 → 0 张锁定。
+func get_locked_card_count(slot_count: int, candidate_count: int) -> int:
+	if adventure_level <= 0 or not can_choose_cards or not starting_cards.is_empty():
+		return 0
+	if AdventureProgress.get_round() <= 1:
+		return 0
+	var most := mini(mini(SECOND_ROUND_LOCKED_SEEDS, slot_count - 1), candidate_count - 1)
+	return maxi(most, 0)
+
+
+## 戴夫代挑的卡（随机的 `count` 张；只从本关候选里挑，见 [_can_dave_pick]）
+##
+## 原版是「按关卡 RNG 抽 3 张、抽过的不再抽」；这里同样不放回抽取，顺序 = 进卡槽 0..N 槽。
+func pick_locked_cards(registries: ModRegistries, candidates: Array[CardDef],
+		count: int) -> Array[CardDef]:
+	var locked: Array[CardDef] = []
+	if count <= 0:
+		return locked
+	var scene := BattleScenes.find(registries, scene_id)
+	var pool: Array[CardDef] = []
+	for card: CardDef in candidates:
+		if _can_dave_pick(card, scene):
+			pool.append(card)
+	while locked.size() < count and not pool.is_empty():
+		var index := randi_range(0, pool.size() - 1)
+		locked.append(pool[index])
+		pool.remove_at(index)
+	if locked.size() < count:
+		Log.warn("BattleLevel(%s)：可锁的卡只有 %d 张，少于要锁的 %d 张"
+			% [String(level_id), locked.size(), count])
+	return locked
+
+
+## 这张卡能不能被戴夫锁进前几槽（原版 `CrazyDavePickSeeds()` 的过滤）
+##
+## 剔除：紫卡 / 模仿者（`is_upgrade()`）、僵尸卡、保龄球专用卡，以及本关明显用不上的
+## （白天锁蘑菇 / 无泳池锁水生 / 非屋顶锁花盆 / 没墓碑锁咬咬碑 / 没气球锁三叶草 /
+## 没蹦极·投石车锁萝卜伞 / 屋顶锁火炬树桩）。
+func _can_dave_pick(card: CardDef, scene: BattleSceneSetting) -> bool:
+	if card == null or card.plant_def == null:
+		return false
+	if card.is_zombie() or card.is_upgrade() or card.bowling_only:
+		return false
+	var def := card.plant_def
+	var night := scene != null and scene.is_night()
+	var pool := scene != null and scene.is_pool_stage()
+	var roof := scene != null and scene.is_roof_stage()
+	if def.is_aquatic() and not pool:
+		return false
+	if def.is_mushroom() and not night:
+		return false
+	if def.id == &"pvz:flower_pot" and not roof:
+		return false
+	if def.id == &"pvz:coffee_bean" and not night:
+		return false
+	if def.id == &"pvz:grave_buster" and grave_stones.is_empty():
+		return false
+	if def.id == &"pvz:blover" and not allowed_zombies.has(&"pvz:balloon"):
+		return false
+	if def.id == &"pvz:umbrella_leaf" \
+			and not (allowed_zombies.has(&"pvz:bungee") or allowed_zombies.has(&"pvz:catapult")):
+		return false
+	if def.id == &"pvz:torchwood" and roof:
+		return false
+	return true
 #endregion
 
 

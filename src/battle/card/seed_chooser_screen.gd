@@ -16,6 +16,10 @@ extends Control
 ## 与原版的差异见 `docs/模块/选卡界面.md`：没有滚动条（滚轮直接滚候选格）、
 ## 没有商店 / 看草坪 / 工具提示；模仿者用「点卡再点目标」代替原版的 `ImitaterDialog` 弹窗。
 ##
+## **分页**（原版没有）：关卡把候选拆成多页时（`BattleLevel.get_chooser_pages()`），
+## 面板左下角会多出页签，点页签换页；每页各自记滚动位置，已选进卡槽的卡跨页不丢。
+## 调试模组的「测试沙盒」用它把第二页留给僵尸卡（见 `mods/debug_mode/test_sandbox.gd`）。
+##
 ## 本类只管「从候选里挑出填满卡槽的那几张」，不碰阳光 / 冷却：确认后宿主把结果交给 `SeedBank`。
 
 ## 确认开打（参数 = 按卡槽顺序排好的 `CardDef`）
@@ -31,6 +35,8 @@ const CARD_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
 const SILHOUETTE_TEXTURE := "res://pak/images/SeedPacketSilhouette.png"
 const SFX_TAP := "res://pak/sounds/tap.ogg"
 const SFX_BUTTONCLICK := "res://pak/sounds/buttonclick.ogg"
+## 二周目戴夫锁住的卡被点：原版 `SOUND_BUZZER` + 工具提示闪一下
+const SFX_BUZZER := "res://pak/sounds/buzzer.ogg"
 
 ## 原版候选格：8 列，`x = col * 53 + 22`；行距 70、首行 123
 const GRID_COLUMNS := 8
@@ -55,6 +61,10 @@ const SLIDE_OFFSET := 620.0
 const MENU_DROP := 100.0
 ## 滚轮一格滚多少像素
 const SCROLL_STEP := 70.0
+## 页签（多页时才建）：面板左下角 `(8, 550)` 起横排，每格 56x26 —— 正好塞在
+## 「一起摇滚！」(x 154 起) 左边的空位里；最多放两页，再多会与开打按钮重叠（只告警）
+const PAGE_BAR_POSITION := Vector2(8.0, 550.0)
+const PAGE_TAB_SIZE := Vector2(56.0, 26.0)
 ## 「一起摇滚！」字色（可用 = 原版黄字；不可用 = 原版 64,64,64）
 const READY_TEXT_COLOR := Color(1.0, 0.92, 0.35, 1.0)
 const DISABLED_TEXT_COLOR := Color(0.25, 0.25, 0.25, 1.0)
@@ -78,8 +88,18 @@ enum State {
 @onready var _menu_label: Label = $MenuButton/Label
 @onready var _almanac_button: TextureButton = $AlmanacButton
 
-## 候选卡（顺序 = 卡片登记顺序）
+## 候选卡（顺序 = 卡片登记顺序，`_pages` 按页拼起来）
 var _candidates: Array[CardDef] = []
+## 本次打开的候选分页（每页 `{title: String, cards: Array[CardDef]}`）；只有一页时不建页签
+var _pages: Array[Dictionary] = []
+## 每页第一张卡在 `_candidates` 里的下标（与 `_pages` 对齐）
+var _page_starts: Array[int] = []
+## 当前页（0 起）
+var _page := 0
+## 每页自己的滚动偏移（翻页回来还停在原处）
+var _page_scroll: Array[float] = []
+## 页签条的父容器（只有多页时才建）
+var _page_bar: HBoxContainer = null
 ## 每张候选的控件（下标与 `_candidates` 一致）
 var _candidate_widgets: Array[SeedPacketWidget] = []
 ## 候选格上「已经被选走」留下的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, ...)`）；
@@ -89,12 +109,12 @@ var _grid_ghosts: Array[SeedPacketWidget] = []
 var _bank_shadows: Array[TextureRect] = []
 ## 卡槽每格放着哪张候选（-1 = 空）
 var _bank_indices: Array[int] = []
+## 被锁住的卡槽格（二周目戴夫代挑的卡；原版 `ChosenSeed.mCrazyDavePicked`）
+var _locked_slots: Array[int] = []
 ## 每张候选当前在哪（`State`）
 var _states: Array[int] = []
 ## 正在飞的卡数量（>0 时「一起摇滚」保持禁用；单张卡飞行中不响应点击）
 var _animating := 0
-## 候选区滚动偏移
-var _scroll := 0.0
 ## 本次打开是否已经确认
 var _confirmed := false
 ## 入场滑动中（原版滑入段 `mMouseVisible = false`，到位才 `StartSeedChooser()`）
@@ -121,9 +141,42 @@ func _ready() -> void:
 	_refresh_start_button()
 
 
-## 装配：候选卡 + 卡槽格数 + 预选卡（固定卡组关卡）；返回 false = 这张表没法选
-func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardDef]) -> bool:
-	_candidates = candidates.duplicate()
+## 装配：候选卡 + 卡槽格数 + 预选卡（固定卡组关卡）+ 前几格锁住（二周目戴夫代挑）；
+## 返回 false = 这张表没法选
+##
+## [param locked_count] 把 `preselected` 的前 N 张锁进卡槽 0..N-1：点不回去（原版
+## `CrazyDavePicked`，点一下只播 `SOUND_BUZZER`）。固定卡组 / 生存旗间重选传 0。
+func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardDef],
+		locked_count: int = 0) -> bool:
+	return setup_pages([{"title": "", "cards": candidates}], slot_count, preselected, locked_count)
+
+
+## 装配（分页版）：[param pages] 每页 `{title: String, cards: Array[CardDef]}`，空页会被跳过
+##
+## 单页的调用走 [method setup] 即可（不画页签）；多页时左下角出现页签，点一下就换页。
+## 卡槽下标 / 已选状态都按**全局候选顺序**记，翻页不影响已选进卡槽的卡。
+func setup_pages(pages: Array, slot_count: int, preselected: Array[CardDef],
+		locked_count: int = 0) -> bool:
+	_pages.clear()
+	_page_starts.clear()
+	_candidates.clear()
+	_page = 0
+	for page: Variant in pages:
+		if page is not Dictionary:
+			continue
+		var entry: Dictionary = page
+		var cards: Array[CardDef] = []
+		for card: Variant in entry.get("cards", []):
+			if card is CardDef:
+				cards.append(card as CardDef)
+		if cards.is_empty():
+			continue
+		_page_starts.append(_candidates.size())
+		_pages.append({"title": String(entry.get("title", "")), "cards": cards})
+		_candidates.append_array(cards)
+	_page_scroll.clear()
+	_page_scroll.resize(_pages.size())
+	_page_scroll.fill(0.0)
 	if _candidates.is_empty():
 		Log.warn("选卡界面：候选卡为空，界面没有内容")
 		return false
@@ -131,6 +184,7 @@ func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardD
 	_imitater_original = _candidates[_imitater_index] if _imitater_index >= 0 else null
 	_imitater_source = -1
 	_imitater_picking = false
+	_locked_slots.clear()
 	var slots := clampi(slot_count, 1, 10)
 	_bank_indices.resize(slots)
 	_bank_indices.fill(-1)
@@ -138,12 +192,13 @@ func setup(candidates: Array[CardDef], slot_count: int, preselected: Array[CardD
 	_states.fill(State.IN_CHOOSER)
 	_build_grid()
 	_build_bank_slots(slots)
-	_apply_preselected(preselected)
+	_build_page_bar()
+	_apply_preselected(preselected, clampi(locked_count, 0, slots))
 	_apply_grid_layout()
 	_update_thumbnails()
 	_refresh_start_button()
-	Log.info("选卡界面：就绪（候选 %d 张 / 卡槽 %d 格 / 预选 %d 张）"
-		% [_candidates.size(), slots, _count_in_bank()])
+	Log.info("选卡界面：就绪（候选 %d 张 / %d 页 / 卡槽 %d 格 / 预选 %d 张 / 锁 %d 格）"
+		% [_candidates.size(), _pages.size(), slots, _count_in_bank(), _locked_slots.size()])
 	return true
 
 
@@ -234,8 +289,75 @@ func _build_bank_slots(slots: int) -> void:
 		_bank_shadows.append(shadow)
 
 
-## 固定卡组关卡：把预设卡直接摆进卡槽（不播飞入动画）
-func _apply_preselected(preselected: Array[CardDef]) -> void:
+## 页签（只有多页时才建）：面板左下角横排一格一页，按下的那格就是当前页
+##
+## 位置固定 `(8, 550)`：左边空位在「一起摇滚！」(x = 154) 之前，两页正好放得下；
+## 三页以上会压到开打按钮上（原始设计只考虑两页），这里只记一条 warn。
+func _build_page_bar() -> void:
+	if _pages.size() <= 1:
+		return
+	if _pages.size() > 2:
+		Log.warn("选卡界面：候选有 %d 页，页签会与开打按钮重叠（面板左下角只留了两格）"
+			% _pages.size())
+	_page_bar = HBoxContainer.new()
+	_page_bar.name = "PageTabs"
+	_page_bar.position = PAGE_BAR_POSITION
+	_page_bar.add_theme_constant_override("separation", 6)
+	add_child(_page_bar)
+	for i in _pages.size():
+		var title := String(_pages[i].get("title", ""))
+		if title.is_empty():
+			title = "第 %d 页" % (i + 1)
+		var button := UiStyle.make_button(title)
+		button.toggle_mode = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size = PAGE_TAB_SIZE
+		button.size = PAGE_TAB_SIZE
+		button.add_theme_font_size_override("font_size", 14)
+		## 开关型按钮还吃 `hover_pressed`：不补的话鼠标停在当前页会掉回引擎默认灰底
+		button.add_theme_stylebox_override("hover_pressed",
+			UiStyle.button_box(UiStyle.BUTTON_BG_PRESSED))
+		button.pressed.connect(_on_page_tab_pressed.bind(i))
+		_page_bar.add_child(button)
+	_refresh_page_bar()
+
+
+## 页签的按下态 = 当前页（`set_pressed_no_signal` 不触发 `pressed`）
+func _refresh_page_bar() -> void:
+	if _page_bar == null:
+		return
+	for i in _page_bar.get_child_count():
+		var button := _page_bar.get_child(i) as Button
+		if button != null:
+			button.set_pressed_no_signal(i == _page)
+
+
+## 换页：重新摆候选（别的页的卡藏起来）、补卡面、刷页签
+func _set_page(page: int) -> void:
+	if page < 0 or page >= _pages.size() or page == _page:
+		return
+	_page = page
+	_apply_grid_layout()
+	_update_thumbnails()
+	_refresh_page_bar()
+
+
+func _on_page_tab_pressed(page: int) -> void:
+	if _confirmed or _opening:
+		return
+	if page == _page:
+		## 点了当前页：开关态被按下动作切掉了，摆回来
+		_refresh_page_bar()
+		return
+	_play_sfx(SFX_TAP)
+	_set_page(page)
+
+
+## 固定卡组 / 二周目戴夫代挑：把预设卡直接摆进卡槽（不播飞入动画）
+##
+## 前 `locked_count` 张落进的槽记成锁定槽：点不回去（原版 `CrazyDavePicked`）。
+func _apply_preselected(preselected: Array[CardDef], locked_count: int = 0) -> void:
+	var placed := 0
 	for card: CardDef in preselected:
 		if card == null:
 			continue
@@ -247,6 +369,9 @@ func _apply_preselected(preselected: Array[CardDef]) -> void:
 			break
 		_bank_indices[slot] = index
 		_states[index] = State.IN_BANK
+		if placed < locked_count:
+			_locked_slots.append(slot)
+		placed += 1
 		var widget := _candidate_widgets[index] if index < _candidate_widgets.size() else null
 		if widget != null:
 			widget.reparent(_bank_layer, false)
@@ -276,7 +401,8 @@ func _show_grid_ghost(index: int) -> void:
 		ghost.apply_card(_candidates[index])
 	ghost.position = _grid_position(index)
 	ghost.ensure_thumbnail()
-	ghost.visible = true
+	## 这张卡在别的页上：暗版卡先藏着，翻过去由 `_apply_grid_layout()` 放出来
+	ghost.visible = _page_of(index) == _page
 
 
 func _hide_grid_ghost(index: int) -> void:
@@ -310,11 +436,46 @@ func _get_grid_ghost(index: int) -> SeedPacketWidget:
 
 
 #region 布局
-## 候选卡在 `CardView` 里的位置：`x = col * 53`、`y = row * 70 - 滚动偏移`
+## 某一页第一张卡在 `_candidates` 里的下标
+func _page_start(page: int) -> int:
+	if page < 0 or page >= _page_starts.size():
+		return 0
+	return _page_starts[page]
+
+
+## 某一页有多少张卡
+func _page_size(page: int) -> int:
+	if page < 0 or page >= _pages.size():
+		return 0
+	var next := _page_start(page + 1) if page + 1 < _pages.size() else _candidates.size()
+	return maxi(next - _page_start(page), 0)
+
+
+## 某个候选下标落在哪一页（`_page_starts` 是递增的）
+func _page_of(index: int) -> int:
+	for page in range(_page_starts.size() - 1, -1, -1):
+		if index >= _page_starts[page]:
+			return page
+	return 0
+
+
+## 某一页的滚动偏移（没建过 / 越界 = 0）
+func _page_scroll_value(page: int) -> float:
+	if page < 0 or page >= _page_scroll.size():
+		return 0.0
+	return _page_scroll[page]
+
+
+## 候选卡在 `CardView` 里的位置：`x = col * 53`、`y = row * 70 - 本页滚动偏移`
+##
+## 列 / 行按**本页第一张卡**算（`local`），否则第二页会接着第一页的行继续往下排。
 func _grid_position(index: int) -> Vector2:
-	var col := index % GRID_COLUMNS
-	var row := floori(float(index) / float(GRID_COLUMNS))
-	return GRID_ORIGIN + Vector2(col * GRID_COLUMN_STEP, row * GRID_ROW_STEP - _scroll)
+	var page := _page_of(index)
+	var local := index - _page_start(page)
+	var col := local % GRID_COLUMNS
+	var row := floori(float(local) / float(GRID_COLUMNS))
+	return GRID_ORIGIN + Vector2(col * GRID_COLUMN_STEP,
+		row * GRID_ROW_STEP - _page_scroll_value(page))
 
 
 ## 卡槽卡位（根坐标）：与 HUD 的 `SeedBankWidget` 同一套 x，y 固定 8
@@ -322,28 +483,45 @@ func _bank_position(slot: int) -> Vector2:
 	return Vector2(SeedBankWidget.get_packet_x(_bank_indices.size(), slot), 8.0)
 
 
-## 把还在候选区里的卡 / 暗版卡摆回当前滚动位置
+## 把候选卡 / 暗版卡摆回当前位置：**只摆当前页**，别的页整张藏起来
+##
+## 已进卡槽的卡在 `_bank_layer` 上，任何页都看得见（不归这里管）。
 func _apply_grid_layout() -> void:
 	for i in _candidate_widgets.size():
 		if _states[i] != State.IN_CHOOSER:
 			continue
-		_candidate_widgets[i].position = _grid_position(i)
+		var widget := _candidate_widgets[i]
+		## 正在飞（`_flying_layer`）/ 刚退回还没落地（还在 `_bank_layer`）的不动，交给补间收尾
+		if widget.get_parent() != _candidate_layer:
+			continue
+		var on_page := _page_of(i) == _page
+		widget.visible = on_page
+		if on_page:
+			widget.position = _grid_position(i)
 	for i in _grid_ghosts.size():
-		if _grid_ghosts[i] != null:
-			_grid_ghosts[i].position = _grid_position(i)
+		var ghost := _grid_ghosts[i]
+		if ghost == null:
+			continue
+		var ghost_on_page := _states[i] == State.IN_BANK and _page_of(i) == _page
+		ghost.visible = ghost_on_page
+		if ghost_on_page:
+			ghost.position = _grid_position(i)
 
 
-## 滚动上限：内容高度 - 可视高度（候选不足一屏就是 0）
+## 滚动上限：本页内容高度 - 可视高度（本页候选不足一屏就是 0）
 func _max_scroll() -> float:
-	var rows := ceili(float(_candidates.size()) / float(GRID_COLUMNS))
+	var rows := ceili(float(_page_size(_page)) / float(GRID_COLUMNS))
 	return maxf(rows * GRID_ROW_STEP - VIEW_SIZE.y, 0.0)
 
 
 func _scroll_by(amount: float) -> void:
-	var next := clampf(_scroll + amount, 0.0, _max_scroll())
-	if is_equal_approx(next, _scroll):
+	if _page < 0 or _page >= _page_scroll.size():
 		return
-	_scroll = next
+	var current := _page_scroll[_page]
+	var next := clampf(current + amount, 0.0, _max_scroll())
+	if is_equal_approx(next, current):
+		return
+	_page_scroll[_page] = next
 	_apply_grid_layout()
 	_update_thumbnails()
 
@@ -352,7 +530,7 @@ func _scroll_by(amount: float) -> void:
 func _update_thumbnails() -> void:
 	var view := Rect2(Vector2.ZERO, VIEW_SIZE)
 	for i in _candidate_widgets.size():
-		if _states[i] != State.IN_CHOOSER:
+		if _states[i] != State.IN_CHOOSER or _page_of(i) != _page:
 			continue
 		var rect := Rect2(_grid_position(i), CARD_SIZE)
 		if view.intersects(rect):
@@ -389,6 +567,10 @@ func _on_card_clicked(index: int) -> void:
 		_play_sfx(SFX_TAP)
 		return
 	if _states[index] == State.IN_BANK:
+		## 二周目戴夫锁住的卡：原版 `ClickedSeedInBank()` 直接弹回（`SOUND_BUZZER`）
+		if _locked_slots.has(_bank_indices.find(index)):
+			_play_sfx(SFX_BUZZER)
+			return
 		_return_to_chooser(index)
 	else:
 		_place_in_bank(index)
@@ -454,6 +636,10 @@ func _return_to_chooser(index: int) -> void:
 	_bank_indices[_bank_indices.size() - 1] = -1
 	_states[index] = State.IN_CHOOSER
 	_play_sfx(SFX_TAP)
+	## 这张卡在别的页上：先翻到那一页，否则它会飞回一个藏起来的格子
+	var card_page := _page_of(index)
+	if card_page != _page:
+		_set_page(card_page)
 	_update_bank_shadows()
 	_hide_grid_ghost(index)
 	var widget := _candidate_widgets[index] if index < _candidate_widgets.size() else null
@@ -505,6 +691,9 @@ func _fly(widget: Control, target_layer: Control, target_local: Vector2, duratio
 		if is_instance_valid(widget):
 			widget.reparent(target_layer, false)
 			widget.position = target_local
+			## 飞回候选区的那张：落地的页不是当前页就藏起来（飞行途中可能被翻了页）
+			if target_layer == _candidate_layer:
+				widget.visible = _page_of(widget.index) == _page
 		_animating = maxi(_animating - 1, 0)
 		_refresh_start_button()
 	)

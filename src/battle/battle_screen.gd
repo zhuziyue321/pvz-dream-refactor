@@ -1419,7 +1419,15 @@ func begin_choose_card(preselect: Array[CardDef] = []) -> void:
 func _run_seed_chooser(preselect: Array[CardDef] = []) -> Array:
 	if _level_def == null:
 		return []
-	var candidates := _level_def.get_chooser_cards(ModLoader.registries)
+	var pages := _level_def.get_chooser_pages(ModLoader.registries)
+	var candidates: Array[CardDef] = []
+	for page: Variant in pages:
+		if page is not Dictionary:
+			continue
+		var entry: Dictionary = page
+		for card: Variant in entry.get("cards", []):
+			if card is CardDef:
+				candidates.append(card as CardDef)
 	if candidates.is_empty():
 		Log.warn("战斗场景：没有可选的卡，跳过选卡界面")
 		return []
@@ -1435,9 +1443,16 @@ func _run_seed_chooser(preselect: Array[CardDef] = []) -> Array:
 	_overlay.move_child(_chooser, 0)
 	_position_chooser()
 	var slots := mini(maxi(_level_def.get_card_slot_count(), 1), candidates.size())
-	var preselected := preselect if not preselect.is_empty() \
-		else _level_def.get_preselected_cards(ModLoader.registries)
-	if not _chooser.setup(candidates, slots, preselected):
+	var locked_count := 0
+	var preselected: Array[CardDef] = []
+	if not preselect.is_empty():
+		preselected = preselect
+	else:
+		## 二周目：原版 `CrazyDavePickSeeds()` 先代挑 3 张锁进前 3 槽（至少给玩家留 1 槽）
+		locked_count = _level_def.get_locked_card_count(slots, candidates.size())
+		preselected = _level_def.pick_locked_cards(ModLoader.registries, candidates, locked_count)
+		preselected.append_array(_level_def.get_preselected_cards(ModLoader.registries))
+	if not _chooser.setup_pages(pages, slots, preselected, locked_count):
 		_chooser.queue_free()
 		_chooser = null
 		return []
