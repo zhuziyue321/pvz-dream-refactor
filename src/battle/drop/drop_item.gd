@@ -18,8 +18,8 @@ extends Node2D
 ##   · `LootDrop` 战利品：向上弹 / 周期闪光 / 飞棋盘中心并放大。
 ##
 ## 坐标：节点挂 `UILayer`（屏幕坐标）或 `SunLayer`（棋盘坐标）。
-## [method hit_test] 的参数是**本节点所在画布**的坐标；从鼠标视口坐标进来用
-## [method accepts_screen_point]（内部按 `get_canvas_transform()` 反算）。
+## [method hit_test] / [method accepts_click] 的参数是**本节点所在画布**的坐标；
+## 从鼠标视口坐标进来的一方按 `get_canvas_transform()` 自己反算。
 
 ## 所有掉落物的分组：宿主做「滑动收集」时按组遍历
 const GROUP := &"drop_items"
@@ -111,14 +111,6 @@ func accepts_click(at_canvas: Vector2) -> bool:
 	if _pick_gate.is_valid() and not bool(_pick_gate.call(at_canvas)):
 		return false
 	return true
-
-
-## 视口坐标（鼠标位置）进来的判定：先按本画布变换反算，再走 [method accepts_click]
-##
-## `SunLayer` 在相机画布里、`UILayer` 在 CanvasLayer 里，两者的 `get_canvas_transform()`
-## 不同，这里统一换成本节点自己的画布坐标，滑动收集才不用分两套。
-func accepts_screen_point(at_screen: Vector2) -> bool:
-	return accepts_click(get_canvas_transform().affine_inverse() * at_screen)
 
 
 ## 宿主给的拾取优先级策略（空 Callable = 不设限）

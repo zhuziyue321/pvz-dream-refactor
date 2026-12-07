@@ -35,8 +35,6 @@ const CENTER_OFFSET := Vector2(30.0, 30.0)
 ## 点击框 = 60x60 框各边外扩 15（原版 `aExtraClickSize`，只给 `COIN_SUN`）；`_ready()` 交给
 ## 基类 `fit_hit_box()`。关键：原版判定框跟 `mWidth/mHeight` 走，**不随 `mScale` 变**，
 ## 所以向日葵刚冒出的阳光（0.4 倍）与将来的大阳光（2 倍）判定范围相同。
-## 开了「自动收集阳光」后，落地多久自己飞走
-const AUTO_COLLECT_DELAY := 0.35
 ## 下落速度（原版每 tick 0.67 像素 × 100 tick/s）
 const FALL_SPEED := 67.0
 ## 原版逻辑帧率（100 tick/s）：植物产阳光的初速 / 加速度都是每 tick 口径
@@ -85,8 +83,6 @@ var _linger_left := LINGER_SECONDS
 ## 植物产阳光的当前速度（px/s）与竖向加速度（px/s²）
 var _vel := Vector2.ZERO
 var _accel_y := 0.0
-## 自动收集的倒计时（设置里开了「自动收集阳光」才走）
-var _auto_left := AUTO_COLLECT_DELAY
 
 
 func _ready() -> void:
@@ -154,6 +150,13 @@ func get_value() -> int:
 
 func get_state() -> State:
 	return _state
+
+
+## 落地后会不会淡出（教程阳光 `linger <= 0` = 不淡出、等玩家自己点）
+##
+## 只读：自动收集（`AutoCollector`）靠它区分「普通阳光」与「教程那颗」。
+func will_fade() -> bool:
+	return _linger > 0.0
 #endregion
 
 
@@ -164,20 +167,11 @@ func _process(delta: float) -> void:
 			if position.y >= _ground_y:
 				_state = State.LANDED
 				_linger_left = _linger
-				_auto_left = AUTO_COLLECT_DELAY
 		State.POPPING:
 			_drive_pop(delta)
 		State.LANDED:
 			## `_linger <= 0`（教程阳光）= 不淡出，等玩家自己点
 			if _linger > 0.0:
-				## 设置里开了「自动收集阳光」：落地 0.35 秒后自己飞走（教程那颗不动）
-				if GameplaySettings.is_auto_collect_sun() and not _picked:
-					_auto_left -= delta
-					if _auto_left <= 0.0:
-						_start_collect()
-						return
-				else:
-					_auto_left = AUTO_COLLECT_DELAY
 				_linger_left -= delta
 				if _linger_left <= 0.0:
 					_fade_out()
@@ -205,7 +199,6 @@ func _drive_pop(delta: float) -> void:
 	_vel = Vector2.ZERO
 	_state = State.LANDED
 	_linger_left = LINGER_SECONDS
-	_auto_left = AUTO_COLLECT_DELAY
 
 
 ## 飞向卡槽：指数逼近，同时按距离缩 / 淡（缩放再乘这一颗自己的倍率）
@@ -239,6 +232,10 @@ func _finish_collect() -> void:
 		return
 	_state = State.DONE
 	collected.emit(value)
+	CoreEvents.emit(CoreEvents.BATTLE_SUN_COLLECTED, {
+		"value": value,
+		"position": global_position,
+	})
 	queue_free()
 
 

@@ -27,6 +27,8 @@ const TAB_OVERLAP := 2.0
 ## 面板贴边留的余量 / 收窄后的最小尺寸（再小控件就挤不下了）
 const EDGE_MARGIN := 12.0
 const MIN_PANEL_SIZE := Vector2(520.0, 320.0)
+## 模态登记 id（`GlobalUtils.set_modal_overlay()`；战斗 / 主菜单只问「有没有模态」）
+const MODAL_ID := &"settings_panel"
 
 var _frame: Control
 var _body: PanelContainer
@@ -67,6 +69,8 @@ func _ready() -> void:
 func open() -> void:
 	_cancel_all_captures()
 	visible = true
+	## 登记成模态：下层界面（战斗 / 主菜单）据此不响应键鼠，不认识「设置面板」这个名字
+	GlobalUtils.set_modal_overlay(MODAL_ID, true)
 	## 模组可能刚摘掉页签，下标要夹回合法范围
 	_select_page(clampi(_active_page, 0, _pages.size() - 1))
 	## 模组列表顺着运行期走：每次打开重读一遍候选 / 启用状态
@@ -81,6 +85,7 @@ func open() -> void:
 func close() -> void:
 	_cancel_all_captures()
 	visible = false
+	GlobalUtils.set_modal_overlay(MODAL_ID, false)
 	closed.emit()
 
 

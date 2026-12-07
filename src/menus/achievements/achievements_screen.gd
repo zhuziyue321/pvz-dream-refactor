@@ -144,10 +144,12 @@ func _build_wall() -> void:
 
 
 ## 墙固定 1066 宽、按视口宽度水平居中：1066 下 x = 0，800 下 x = -133（左右各裁 133）
+##
+## 拿不到自身宽度时按扩图基准 [constant VIEW_WIDTH] 算 —— 不反向读设置系统（`DisplaySettings`）。
 func _layout_wall() -> void:
 	var view_width := size.x
 	if view_width <= 0.0:
-		view_width = float(DisplaySettings.get_viewport_size().x)
+		view_width = VIEW_WIDTH
 	_wall.position.x = floorf((view_width - VIEW_WIDTH) * 0.5)
 
 

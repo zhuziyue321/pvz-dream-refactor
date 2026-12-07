@@ -7,6 +7,29 @@ class_name GlobalUtilsClass
 
 ## 当前这次切换的序号：加载完成时序号变了 = 期间又发起了别的切换，旧结果丢弃
 var _switch_serial := 0
+## 全屏模态覆盖层的登记表（设置面板这类常驻层自己登记；场景只问「现在有没有模态」）
+##
+## 为什么不让场景直接问 `SettingsPanel`：场景不该认识某个具体面板；谁盖住屏幕谁登记，
+## 关掉就撤，战斗 / 主菜单只调 [method is_modal_overlay_open]。重复登记幂等。
+var _modal_overlays: Dictionary = {}
+
+
+#region 模态覆盖层
+## 登记 / 撤销一个全屏模态覆盖层；[param source] 用稳定 id（如 `settings_panel`）
+func set_modal_overlay(source: StringName, open: bool) -> void:
+	if source == &"":
+		Log.warn("GlobalUtils：模态登记缺少 id，忽略")
+		return
+	if open:
+		_modal_overlays[source] = true
+	else:
+		_modal_overlays.erase(source)
+
+
+## 现在有没有模态覆盖层开着（有 = 下层界面不该响应键鼠）
+func is_modal_overlay_open() -> bool:
+	return not _modal_overlays.is_empty()
+#endregion
 
 
 #region 原版动画小工具

@@ -137,6 +137,8 @@ const POT_ENDLESS_GAP_SECONDS := 1.0
 const POT_PACKET_Z_INDEX := 3000
 ## 战利品掉在棋盘上的位置兜底（最后一只僵尸的位置取不到时 = 草坪中央）
 const LOOT_FALLBACK_CELL := Vector2(400.0, 300.0)
+## 「指植物」的箭头锚点：植物原点是脚下，往上抬到头顶（箭头悬在头顶、尖朝下）
+const PLANT_ARROW_HEAD_OFFSET := Vector2(0.0, -46.0)
 ## 战利品在棋盘上的可落范围（点在屏幕外就点不到了）
 const LOOT_BOARD_X_MIN := 80.0
 const LOOT_BOARD_X_MAX := 720.0
@@ -215,6 +217,8 @@ const SFX_POINTS := "res://pak/sounds/points.ogg"
 @onready var _ui_layer: CanvasLayer = $UILayer
 @onready var _overlay: Control = $UILayer/Overlay
 @onready var _pause_dialog: OptionsDialog = $UILayer/Overlay/PauseDialog
+## 暂停菜单里的「重新开始 / 主菜单」确认框（原版 `DIALOG_CONFIRM_RESTART` / `DIALOG_CONFIRM_BACK_TO_MAIN`）
+@onready var _confirm_dialog: PvzConfirmDialog = $UILayer/Overlay/ConfirmDialog
 @onready var _result_panel: PanelContainer = $UILayer/Overlay/ResultPanel
 @onready var _result_label: Label = $UILayer/Overlay/ResultPanel/VBox/ResultLabel
 @onready var _result_button: Button = $UILayer/Overlay/ResultPanel/VBox/ResultButton
@@ -236,12 +240,21 @@ var _map: BattleMap = null
 var _hud: BattleHud = null
 ## 手持物系统（植物卡 / 铲子 / 以后的道具都从这里拿在鼠标上）
 var _hand: HandSystem = null
+## 玉米加农炮的防误点：点炮身那一拍的时间 / 位置（原版 `mCobCannonCursorDelayCounter = 30` tick、半径 100）
+var _cob_aim_ms := 0
+var _cob_aim_click := Vector2.ZERO
 ## 目标格子上的半透明幽灵（挂在草坪层里，随鼠标格子走）
 var _placement_preview: PlantPlacementPreview = null
 ## 手持物可操作格子的四角框提示（挂地形层，见 `OperationHintOverlay`）
 var _operation_hints: OperationHintOverlay = null
 ## 调试显示：植物 / 僵尸的碰撞箱与血量条（挂草坪层最上面，见 `EntityDebugOverlay`）
 var _debug_overlay: EntityDebugOverlay = null
+## 自动收集（阳光 / 钱币）：外挂节点，掉落物本体不认识这个设置（见 `AutoCollector`）
+var _auto_collector: AutoCollector = null
+## 「显示僵尸受伤」的伤害数字层：订阅 `entity.damaged`，僵尸本体不参与（见 `DamageNumberLayer`）
+var _damage_numbers: DamageNumberLayer = null
+## 原版没有的键鼠扩展（滑动收集 / 卡槽 / 铲子 / 一键收集，见 `BattleExtras`）
+var _extra_input: BattleExtras = null
 ## 本场战斗的管理器（每场一个：流程 / 卡槽 / 地图 / 植物 / 僵尸 / 胜负都归它）
 var _manager: BattleManager = null
 ## 出怪执行器（每场一个：订阅波次信号，把本波僵尸放进场）
@@ -280,6 +293,8 @@ var _hud_accum := 0.0
 var _almanac: Control = null
 ## 图鉴关掉之后要不要把暂停菜单亮回来（从暂停菜单进 = 要；从选卡界面进 = 不要）
 var _almanac_returns_to_pause := false
+## 确认框点「是」之后要执行的动作（`restart` / `menu`；空 = 没开着）
+var _confirm_action: StringName = &""
 ## 本场选卡界面（`choose_card()` 期间存在，确认后销毁）
 var _chooser: SeedChooserScreen = null
 ## 教程提示条 + 箭头（1-1 首次游玩时由流程事件逐句驱动）
@@ -334,17 +349,25 @@ func _ready() -> void:
 	_pause_dialog.close_actions.assign([KeyBindings.ACTION_PAUSE, KeyBindings.ACTION_MENU])
 	_pause_dialog.closed.connect(_on_pause_closed)
 	_pause_dialog.almanac_requested.connect(_open_almanac)
-	_pause_dialog.restart_requested.connect(_restart_level)
-	_pause_dialog.main_menu_requested.connect(_return_to_menu)
+	_pause_dialog.restart_requested.connect(_request_restart)
+	_pause_dialog.main_menu_requested.connect(_request_leave_to_menu)
+	_confirm_dialog.confirmed.connect(_on_confirm_accepted)
+	_confirm_dialog.canceled.connect(_on_confirm_canceled)
 	_hide_overlay()
 	_create_tutorial_ui()
-	ModLoader.events.subscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
-	ModLoader.events.subscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
-	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
+	ModLoader.events.subscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial, 0, self)
+	ModLoader.events.subscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial, 0, self)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial, 0, self)
 
 	_entry = BattleLauncher.take()
 	if not _setup_level():
 		return
+	## 进关装配开始前：模组想换卡池 / 改出怪表 / 调参数，挂这里（level_entered 已经装配完）
+	CoreEvents.emit(CoreEvents.BATTLE_PREPARING, {
+		"level": int(_entry.get("level", 0)),
+		"level_id": _level_def.level_id if _level_def != null else &"",
+		"is_replay": bool(_entry.get("is_replay", false)),
+	})
 	_create_seed_bank()
 	if not _create_hud():
 		return
@@ -370,6 +393,7 @@ func _ready() -> void:
 	_create_placement_preview()
 	_create_operation_hints()
 	_create_debug_overlay()
+	_create_assists()
 	_place_layers()
 	get_viewport().size_changed.connect(_place_layers)
 	_create_house_name_notice()
@@ -397,13 +421,12 @@ func _process(delta: float) -> void:
 		_refresh_hud()
 
 
-## 键盘：`空格` = 暂停 / 继续，`Esc` = 游戏菜单（本工程里两者落到同一块暂停面板），
-## 另有卡槽 1~0 与铲子 Q（动作与默认值都在 `KeyBindings`，可在设置面板改）。
+## 键盘：`空格` = 暂停 / 继续，`Esc` = 游戏菜单（本工程里两者落到同一块暂停面板）。
 ##
 ## 原版 `Board::KeyDown()`：`RETURN` / `SPACE` → `DoPauseDialog()`（GAME PAUSED 弹窗），
 ## `ESCAPE` → `DoNewOptions(false)`（游戏菜单木牌面板）；本工程两种入口落到同一块暂停面板上。
-## 数字键选卡 / Q 拿铲子原版没有（只能用鼠标点卡 / 点铲子），是本工程新增的一路，
-## 走的是和点卡 / 点按钮**完全相同**的方法，所以音效、蜂鸣、阳光红闪、换手表现都不另写。
+## 卡槽 1~0 / 铲子 Q / 一键收集 A 这些**原版没有**的键，统一由 `BattleExtras` 自己收
+## （见 `_create_assists()`），本函数只剩原版那两下。
 ##
 ## 用 `_input` 而不是 `_unhandled_input`：面板里的按钮会持有焦点，空格会被 GUI 先当成
 ## 「按下当前焦点按钮」吃掉，导致「空格呼出 / 恢复」时好时坏（`../Dream` 同款处理）。
@@ -411,10 +434,9 @@ func _input(event: InputEvent) -> void:
 	## 图鉴覆盖层开着时 ESC 归它（它自己收起来），别再叠一层暂停菜单
 	if _almanac != null:
 		return
-	## 设置面板叠在战斗上时按键全归它（Ctrl+M 关掉后战斗才重新收键）
-	if SettingsPanel.is_open():
+	## 有全屏模态面板叠在战斗上时按键全归它（关掉后战斗才重新收键）
+	if GlobalUtils.is_modal_overlay_open():
 		return
-	_try_slide_collect(event)
 	if event.is_action_pressed(KeyBindings.ACTION_MENU):
 		## 手上还拿着卡 / 铲子时 ESC 先归手持物（`HandSystem._unhandled_input` 负责放下），
 		## 空手那一下才弹暂停（原版同序：`RefreshSeedPacketFromCursor()` 在前）
@@ -426,8 +448,6 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed(KeyBindings.ACTION_PAUSE) and _can_pause_by_key():
 		accept_event()
 		_toggle_pause_menu()
-		return
-	_handle_battle_hotkeys(event)
 
 
 ## 空格只在**正式开打**后当暂停键
@@ -436,91 +456,33 @@ func _can_pause_by_key() -> bool:
 	return _flow != null and _flow.phase == BattleFlow.Phase.BATTLE
 
 
-## 卡槽 1~10 / 铲子 Q / 一键收集 A：前提和鼠标点卡一致 —— 操作已放开、没被选卡界面或暂停面板挡着。
-##
-## 走 HUD 的转发（`activate_packet()` / `toggle_shovel()`），与点卡 / 点按钮共用一条路。
-## 三个开关在 `GameplaySettings`（设置面板「操作」组）：关掉后对应按键不响应，键位本身仍可改。
-func _handle_battle_hotkeys(event: InputEvent) -> void:
-	if _leaving or not _operation_allowed:
-		return
-	if _chooser != null or _pause_dialog.visible:
-		return
-	## 一键收集：手上拿着卡 / 铲子也照样能按（这是显式按键，不是点草坪那种误触）
-	if event.is_action_pressed(KeyBindings.ACTION_COLLECT):
-		if GameplaySettings.is_hotkey_collect():
-			accept_event()
-			_collect_all_drops()
-		return
-	if _hud == null:
-		return
-	if GameplaySettings.is_hotkey_shovel() and event.is_action_pressed(KeyBindings.ACTION_SHOVEL):
-		accept_event()
-		_hud.toggle_shovel()
-		return
-	if not GameplaySettings.is_hotkey_card_slots():
-		return
-	for slot in range(1, KeyBindings.CARD_SLOT_COUNT + 1):
-		if event.is_action_pressed(KeyBindings.card_slot_action(slot)):
-			accept_event()
-			_hud.activate_packet(slot - 1)
-			return
-
-
-#region 滑动收集
-## 鼠标划过掉落物即拾取（设置页「滑动收集掉落物」，默认关）
-##
-## 不要求按键：光标扫过去就捡，和「按住左键拖」无关。
-## **不吞事件**：滑动只是「顺手捡」，这一下该种 / 该铲的点击仍按原优先级走；
-## 已经捡到的掉落物自己会 `mark_picked()`，随后 Button 那一拍不会再结算一次。
-func _try_slide_collect(event: InputEvent) -> void:
-	if not GameplaySettings.is_slide_collect():
-		return
-	if not (event is InputEventMouseMotion):
-		return
-	if not _can_slide_collect():
-		return
-	_collect_drops_under_pointer()
-
-
-## 滑动的放行条件：没在离场 / 操作已放开 / 手上没东西 / 没开暂停面板
+#region 外挂辅助（`BattleExtras` 问的几个只读条件 / 转发）
+## 滑动收集的放行条件：没在离场 / 操作已放开 / 手上没东西 / 没开暂停面板 / 没开图鉴
 func _can_slide_collect() -> bool:
-	if _leaving or not _operation_allowed:
+	if _leaving or not _operation_allowed or _almanac != null:
 		return false
 	if _hand != null and _hand.has_item():
 		return false
-	if _pause_dialog != null and _pause_dialog.visible:
+	return _pause_dialog == null or not _pause_dialog.visible
+
+
+## 战斗快捷键的放行条件：没在离场 / 操作已放开 / 没开选卡 / 暂停 / 图鉴
+func _can_use_hotkeys() -> bool:
+	if _leaving or not _operation_allowed or _almanac != null:
 		return false
-	return true
+	return _chooser == null and (_pause_dialog == null or not _pause_dialog.visible)
 
 
-## 把鼠标下所有能捡的掉落物都捡掉（阳光 / 钱币 / 战利品同一套判定）
-func _collect_drops_under_pointer() -> void:
-	var at := get_viewport().get_mouse_position()
-	for node in get_tree().get_nodes_in_group(DropItem.GROUP):
-		var item := node as DropItem
-		if item == null or not is_instance_valid(item):
-			continue
-		if item.accepts_screen_point(at):
-			item.request_collect()
+## 卡槽快捷键：第 [param slot] 槽（1 起）→ HUD 的点卡同一条路
+func _activate_card_slot(slot: int) -> void:
+	if _hud != null:
+		_hud.activate_packet(slot - 1)
 
 
-## 一键收集（默认 A）：把场上所有**能捡的**掉落物一起收走。
-##
-## 范围 = 阳光 / 钱币这类拾取物，**明确跳过关卡战利品**（`LootDrop`：要玩家亲手点开，
-## 原版 `Coin::Collect()` 之后还有掉落 / 淡出 / 颁奖一整段演出）。
-## 走的是和点击 / 滑动收集同一个入口 `DropItem.request_collect()`，飞行、入账、音效都不另写。
-func _collect_all_drops() -> void:
-	var count := 0
-	for node in get_tree().get_nodes_in_group(DropItem.GROUP):
-		var item := node as DropItem
-		if item == null or not is_instance_valid(item) or item is LootDrop:
-			continue
-		if not item.can_be_picked():
-			continue
-		item.request_collect()
-		count += 1
-	if count > 0:
-		Log.info("战斗场景：一键收集 %d 件掉落物" % count)
+## 铲子快捷键：→ HUD 的铲子按钮同一条路
+func _toggle_shovel_hotkey() -> void:
+	if _hud != null:
+		_hud.toggle_shovel()
 #endregion
 
 
@@ -846,10 +808,10 @@ func _create_bullet_collision() -> void:
 ##
 ## 走事件而不是让植物直接找阳光层：植物不认识 UI 层，阳光层也不认识植物（红线 6）。
 func _connect_sun_requests() -> void:
-	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
-	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
-	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
-	ModLoader.events.subscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_plant_morph_requested)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested, 0, self)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested, 0, self)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested, 0, self)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_plant_morph_requested, 0, self)
 
 
 func _on_sun_spawn_requested(payload: Dictionary) -> void:
@@ -922,7 +884,7 @@ func _on_coin_magnet_requested(payload: Dictionary) -> void:
 	if best == null:
 		return
 	best.request_collect()
-	payload["found"] = true
+	CoreEvents.set_flag(payload, CoreEvents.KEY_FOUND)
 
 
 ## 模仿者变身：植物只发事件，换株的记账（占格 / z 序 / 事件）由管理器做
@@ -936,13 +898,8 @@ func _on_plant_morph_requested(payload: Dictionary) -> void:
 
 
 func _exit_tree() -> void:
-	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
-	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
-	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
-	ModLoader.events.unsubscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_plant_morph_requested)
-	ModLoader.events.unsubscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
-	ModLoader.events.unsubscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
-	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
+	## 本场景注册的监听都挂了 owner = self，一条就能退干净
+	ModLoader.events.unsubscribe_owner(self)
 
 
 ## 建手持物系统：挂进 `UILayer`（CanvasLayer 10），z 只跟同层的全屏面板比较
@@ -1197,7 +1154,7 @@ func _can_show_hammer() -> bool:
 	if _hand != null and _hand.has_item():
 		return false
 	return _chooser == null and not _pause_dialog.visible and _almanac == null \
-		and not SettingsPanel.is_open()
+		and not GlobalUtils.is_modal_overlay_open()
 
 
 ## 空手点草坪：
@@ -1214,7 +1171,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _hand != null and _hand.has_item():
 		return
-	if _chooser != null or _pause_dialog.visible or _almanac != null or SettingsPanel.is_open():
+	if _chooser != null or _pause_dialog.visible or _almanac != null \
+			or GlobalUtils.is_modal_overlay_open():
 		return
 	var map := _manager.get_map() if _manager != null else null
 	if map == null:
@@ -1236,7 +1194,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	## 玉米加农炮：空手点就绪的炮身 = 进入选目标（原版 `Board::MouseDown` 的 `mCobCannonPlant` 分支）
 	var cannon := _find_ready_cob_cannon(board_point)
-	if cannon != null and _begin_cob_aim(cannon):
+	if cannon != null and _begin_cob_aim(cannon, board_point):
 		accept_event()
 
 
@@ -1256,12 +1214,15 @@ func _find_ready_cob_cannon(board_point: Vector2) -> Plant:
 
 
 ## 把一株就绪的玉米加农炮端进手里：手持物换成「瞄准光标」，下一次点草坪就开炮
-func _begin_cob_aim(cannon: Plant) -> bool:
+func _begin_cob_aim(cannon: Plant, click_point: Vector2) -> bool:
 	var behavior := cannon.behavior as PlantCobCannonComponent
 	if behavior == null or not behavior.try_begin_aim():
 		return false
 	if _hand == null:
 		return false
+	## 原版 `mCobCannonCursorDelayCounter = 30` + 100 px 半径：这 0.3 秒内的近点点击算误点
+	_cob_aim_ms = Time.get_ticks_msec()
+	_cob_aim_click = click_point
 	if _seed_bank != null:
 		_seed_bank.clear_selection()
 	var item := HeldItem.new()
@@ -1282,6 +1243,10 @@ func _make_cob_target_preview() -> CanvasItem:
 ## 瞄准光标点草坪：按点中的位置开炮（落点取鼠标点，不吸附格心）
 func _on_hand_fire_cob(item: HeldItem, at: Vector2) -> bool:
 	if _manager == null or item == null or not _operation_allowed:
+		return false
+	## 原版 `MouseDownCobcannonFire()`：点炮身 30 tick（0.3 秒）内、离原点击位置 < 100 px 的点击
+	## 判为误点，不发射（保持瞄准状态）
+	if Time.get_ticks_msec() - _cob_aim_ms < 300 and at.distance_to(_cob_aim_click) < 100.0:
 		return false
 	var cannon := item.payload as Plant
 	if cannon == null or not is_instance_valid(cannon):
@@ -1348,6 +1313,32 @@ func _create_debug_overlay() -> void:
 	if not _debug_overlay.setup(_manager):
 		_debug_overlay.queue_free()
 		_debug_overlay = null
+
+
+## 建「原版没有」的战斗辅助：自动收集 / 伤害数字 / 额外键鼠
+##
+## 三件都是外挂节点：设置的读取、计时、判定都在各自文件里，本体不出现设置分支。
+## `BattleExtras` 只拿宿主给的四个回调（能不能滑动 / 能不能用快捷键 / 激活卡槽 / 拿铲子），
+## 走的是和点卡 / 点按钮完全相同的 HUD 方法，所以音效、蜂鸣、阳光红闪这些表现都不另写。
+func _create_assists() -> void:
+	_auto_collector = AutoCollector.new()
+	_auto_collector.name = "AutoCollector"
+	add_child(_auto_collector)
+
+	if _manager != null and _manager.get_map() != null:
+		_damage_numbers = DamageNumberLayer.new()
+		_damage_numbers.name = "DamageNumberLayer"
+		add_child(_damage_numbers)
+		## 僵尸的父节点就是管理器的战场层（`map.get_lawn()`，见 `BattleManager.setup()`）
+		if not _damage_numbers.setup(_manager.get_battlefield()):
+			_damage_numbers.queue_free()
+			_damage_numbers = null
+
+	_extra_input = BattleExtras.new()
+	_extra_input.name = "BattleExtras"
+	_extra_input.setup(Callable(self, "_can_slide_collect"), Callable(self, "_can_use_hotkeys"),
+			Callable(self, "_activate_card_slot"), Callable(self, "_toggle_shovel_hotkey"))
+	add_child(_extra_input)
 
 
 ## 跑关卡流程（后台协程；`run_flow()` 自己 await 每一步，不阻塞 _ready）
@@ -1502,6 +1493,11 @@ func _run_seed_chooser(preselect: Array[CardDef] = []) -> Array:
 		_chooser.queue_free()
 		_chooser = null
 		return []
+	CoreEvents.emit(CoreEvents.BATTLE_CARD_CHOOSE_OPENED, {
+		"level_id": _level_def.level_id,
+		"slots": slots,
+		"candidate_count": candidates.size(),
+	})
 	_chooser.menu_requested.connect(_open_pause_menu)
 	_chooser.almanac_requested.connect(_open_chooser_almanac)
 	if _hud != null:
@@ -1593,7 +1589,8 @@ func gain_level_loot(loot: String) -> void:
 		return
 	## 生存没有「掉在地上的战利品」：奖杯直接记在挑战页（原版 `CheckForGameEnd()` →
 	## `ShowChallengeScreen(SURVIVAL)`），所以只锁定操作 + 播完白场就交给 `finish_level()`
-	if _is_survival_level():
+	## 自制关卡同理：奖励 / 进度都不归它，赢了直接收尾（回选关页由 `_return_to_menu()` 决定）
+	if _is_survival_level() or _is_custom_level():
 		_lock_after_win()
 		await _fade_out_level()
 		return
@@ -2189,7 +2186,13 @@ func finish_level() -> void:
 	var result: Dictionary = {}
 	if won:
 		_level_def.on_level_won(_flow)
-		if _entry.has("challenge_index"):
+		if _is_custom_level():
+			## 自制关卡（模组）：没有冒险序号 / 挑战下标可写，也不该改别人的进度。
+			## 只回一个「赢 + 没有下一关」的结果：`_on_battle_ended()` 走不到颁奖屏，
+			## 直接 `_return_to_menu()`（进关参数带 `return_scene` 就回选关页）。
+			## 本关捡到的阳光照旧记在 `_level_coins` 里，但**不入钱包**（钱归进度结算那一支）。
+			result = {"ok": true, "next_level": 0, "round": 0, "coins": _level_coins}
+		elif _entry.has("challenge_index"):
 			var challenge_index := int(_entry["challenge_index"])
 			if _is_survival_level():
 				var survival := _flow as BattleFlowSurvival
@@ -2325,6 +2328,14 @@ func _on_all_waves_spawned() -> void:
 ## 本关是不是生存模式（5 场地 × 3 难度那 15 关）
 func _is_survival_level() -> bool:
 	return _level_def != null and _level_def.is_survival
+
+
+## 这一关是不是模组自制关卡（`mods/custom_level` 一类）：进关参数带 `custom_level`
+##
+## 自制关卡不占冒险序号、不写任何进度：结算只发「战斗结束」事件，不碰 `AdventureProgress` /
+## `ChallengeProgress`，也不掉战利品（见 `finish_level()` / `gain_level_loot()`）。
+func _is_custom_level() -> bool:
+	return bool(_entry.get("custom_level", false))
 
 
 ## 守住一面旗后的过场（`BattleEventStartBattle` 在 `flow.is_waiting_next_stage()` 时 await）
@@ -2503,7 +2514,11 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 		return _manager.place_izombie(index, cell.y, cell.x) != null
 	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
-		## 原版 `Board::MouseDownWithPlant` 里不能种时出提示字幕（本工程还没接提示条）
+		## 原版 `Board::MouseDownWithPlant`：不能种时弹一句快速字幕 —— 但只有**关卡自己**的
+		## 限种才弹（观星「你只能把星星果种子种在这里」），系统原因原版也不出字幕
+		var advice := _manager.get_place_advice(index, cell.y, cell.x)
+		if not advice.is_empty():
+			show_tutorial_hint_fast(advice)
 		return false
 	return _manager.place_plant(index, cell.y, cell.x) != null
 
@@ -2936,7 +2951,8 @@ func show_tutorial_hint_fast(text: String) -> void:
 		_tutorial_advice.show_fast_hint(text)
 
 
-## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光，3 = 卡槽右边的铲子
+## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光，3 = 卡槽右边的铲子，
+## 4 = 一块能种 `plant_id` 的草地（格心），5 = 草坪上第一株活着的植物
 ##
 ## 指向某张卡时同时让那张卡按原版 `SeedPacket::Draw()` 的 PICK_UP 状态闪
 ## （`GetFlashingColor(mMainCounter, 75)`）；箭头移开 / 收起即停 —— 与原版
@@ -3024,7 +3040,8 @@ func _is_holding_tutorial_card() -> bool:
 
 
 ## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
-## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额，4 = 拿铲子，5 = 铲植物，6 = 铲光草坪
+## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额，4 = 拿铲子，5 = 铲植物，6 = 铲光草坪，
+## 7 = 场上有没有僵尸（第一只僵尸出现）
 func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
 	match kind:
 		0:
@@ -3048,6 +3065,9 @@ func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
 			return {"count": _dug_plant_count}
 		6:
 			return {"count": 1 if _count_all_plants() == 0 else 0}
+		7:
+			## 场上还站着几只僵尸（`wait_zombie_appear()` 只看「有没有」，见事件脚本的 `_satisfied`）
+			return {"count": _count_zombies()}
 	return {}
 
 
@@ -3068,6 +3088,17 @@ func _count_all_plants() -> int:
 	var count := 0
 	for plant: Plant in _manager.get_plants():
 		if plant != null and is_instance_valid(plant):
+			count += 1
+	return count
+
+
+## 场上还站着几只僵尸（`wait_zombie_appear()` 的「第一只僵尸出现」判据）
+func _count_zombies() -> int:
+	if _manager == null:
+		return 0
+	var count := 0
+	for zombie: Zombie in _manager.get_zombies():
+		if zombie != null and is_instance_valid(zombie):
 			count += 1
 	return count
 
@@ -3569,6 +3600,69 @@ func _update_tutorial_arrow() -> void:
 		var origin := Vector2(rect.position.x + rect.size.x * 0.5 - 25.0,
 			rect.position.y + rect.size.y - 65.0)
 		_tutorial_advice.point_at_shovel(_arrow_local(origin))
+	elif _arrow_target == 4:
+		## 草地上能种这一格：每帧重找（玩家把格子占了就自动换一块）
+		var screen_point := _tutorial_lawn_screen_point(_arrow_plant_id)
+		if screen_point.x < 0.0:
+			return
+		_tutorial_advice.point_at_point(_arrow_local(screen_point))
+	elif _arrow_target == 5:
+		var plant := _tutorial_first_plant()
+		if plant == null or not is_instance_valid(plant):
+			return
+		_tutorial_advice.point_at_point(_arrow_local(
+			plant.get_global_transform_with_canvas().origin + PLANT_ARROW_HEAD_OFFSET))
+
+
+## 「指草地」这一支：找一块能种下 [param plant_id] 的格子，返回格心的屏幕坐标；
+## 找不到返回 (-1, -1)。挑格顺序照原版教程的观感：先中间几行、再从第 3 列往两边铺。
+func _tutorial_lawn_screen_point(plant_id: StringName) -> Vector2:
+	if _manager == null:
+		return Vector2(-1.0, -1.0)
+	var map := _manager.get_map()
+	if map == null:
+		return Vector2(-1.0, -1.0)
+	var rows := _manager.get_row_count()
+	for lane: int in [2, 1, 3, 0, 4]:
+		if lane < 0 or lane >= rows or not map.can_use_row(lane):
+			continue
+		for col: int in [2, 1, 3, 0, 4, 5, 6, 7, 8]:
+			if col < 0 or col >= BattleManager.PLANT_COLUMNS:
+				continue
+			if _manager.get_plant_at(lane, col) != null:
+				continue
+			if not _is_lawn_cell_plantable(lane, col, plant_id):
+				continue
+			return map.get_global_transform_with_canvas() * map.get_cell_center(col, lane)
+	return Vector2(-1.0, -1.0)
+
+
+## 这一格能不能种下这种植物（「指草地」用；只判地形能不能容它，不判阳光 / 冷却）
+##
+## [param plant_id] 空 = 只要是个空草地就算。
+func _is_lawn_cell_plantable(lane: int, _col: int, plant_id: StringName) -> bool:
+	if plant_id == &"" or _manager == null:
+		return true
+	var def := PlantRegistry.find(ModLoader.registries, plant_id)
+	if def == null:
+		return true
+	var map := _manager.get_map()
+	if map == null:
+		return true
+	## 水生植物只有泳池行放得下
+	if def.is_aquatic() and not map.is_pool_row(lane):
+		return false
+	return true
+
+
+## 草坪上第一株还活着的植物（「指植物」用；没有返回 null）
+func _tutorial_first_plant() -> Plant:
+	if _manager == null:
+		return null
+	for plant: Plant in _manager.get_plants():
+		if plant != null and is_instance_valid(plant):
+			return plant
+	return null
 
 
 ## 屏幕坐标 → 提示条控件的局部坐标
@@ -3623,6 +3717,9 @@ func _set_modal(active: bool) -> void:
 
 func _hide_overlay() -> void:
 	_pause_dialog.visible = false
+	if _confirm_dialog != null:
+		_confirm_dialog.close()
+		_confirm_action = &""
 	_result_panel.hide()
 	_game_over_dialog.hide()
 	_game_over_menu.hide()
@@ -3659,6 +3756,49 @@ func _close_pause_menu() -> void:
 func _on_pause_closed() -> void:
 	get_tree().paused = false
 	CoreEvents.emit(CoreEvents.BATTLE_PAUSED, {"paused": false})
+
+
+## 暂停菜单的「重新开始关卡」：原版 `NewOptionsDialog` 先按模式取文案，
+## 再弹 `DIALOG_CONFIRM_RESTART`（`BUTTONS_YES_NO`，是 = `[RESTART_LABEL]`）
+func _request_restart() -> void:
+	var texts := _restart_confirm_texts()
+	_confirm_action = &"restart"
+	_confirm_dialog.open(texts[0], texts[1], "重新开始", "取消")
+
+
+## 暂停菜单的「主菜单」：原版 `LawnApp::DoConfirmBackToMain()` 的 `DIALOG_CONFIRM_BACK_TO_MAIN`
+##
+## 原版正文写「你的游戏已储存」；本作不做关卡内续玩（退出即放弃本关），
+## 文案改成「本关进度不会保存」，差异见 `docs/模块/选项面板.md`。
+func _request_leave_to_menu() -> void:
+	_confirm_action = &"menu"
+	_confirm_dialog.open("离开游戏？", "你想要回到\n主菜单吗？\n\n本关进度不会保存。", "离开", "取消")
+
+
+## 重开确认框的标题 / 正文（原版按谜题 / 挑战 / 生存 / 普通四种分支取串）
+func _restart_confirm_texts() -> PackedStringArray:
+	if _level_def != null and _level_def.is_survival:
+		return PackedStringArray(["重新开始生存挑战？", "你想要再次从头\n进行这次生存挑战么？"])
+	if _level_def != null and (_level_def.is_pot_mode or _level_def.is_izombie):
+		return PackedStringArray(["重新开始？", "你想要再次从头\n进行这个益智游戏么？"])
+	if _level_def != null and _level_def.adventure_level > 0:
+		return PackedStringArray(["重新开始本关？", "你想要再次从头\n进行这一关卡么？"])
+	return PackedStringArray(["重新开始挑战？", "你想要再次从头\n进行这次挑战么？"])
+
+
+func _on_confirm_accepted() -> void:
+	var action := _confirm_action
+	_confirm_action = &""
+	match action:
+		&"restart":
+			_restart_level()
+		&"menu":
+			_return_to_menu()
+
+
+## 取消：确认框自己已经隐藏，暂停面板照旧亮着
+func _on_confirm_canceled() -> void:
+	_confirm_action = &""
 
 
 ## 暂停菜单的「查看图鉴」：原版是模态子对话框，这里把图鉴场景当覆盖层叠在暂停菜单上
@@ -3704,6 +3844,11 @@ func _on_almanac_closed() -> void:
 ## 回主菜单
 func _return_to_menu() -> void:
 	if not _stop_battle():
+		return
+	## 进关参数指定了回程场景（模组关卡：打完 / 中途退出回它自己的选关页）就回那里
+	var return_scene := String(_entry.get("return_scene", ""))
+	if not return_scene.is_empty():
+		GlobalUtils.change_scene(return_scene)
 		return
 	## 生存（含输了以后的结算框「主菜单」）回生存页，原版 `ShowChallengeScreen(SURVIVAL)`
 	if _is_survival_level():
@@ -3757,6 +3902,9 @@ func _release_pause() -> void:
 	get_tree().paused = false
 	if _pause_dialog != null:
 		_pause_dialog.visible = false
+	if _confirm_dialog != null:
+		_confirm_dialog.close()
+	_confirm_action = &""
 	if _almanac != null and is_instance_valid(_almanac):
 		_almanac.queue_free()
 	_almanac = null

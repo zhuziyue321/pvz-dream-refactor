@@ -278,6 +278,7 @@ func get_current_state() -> StringName:
 enum DamageFlag {
 	BYPASSES_SHIELD = 1 << 0,        ## 原版 `DAMAGE_BYPASSES_SHIELD`：跳过护盾 / 头盔，直接打本体
 	HITS_SHIELD_AND_BODY = 1 << 1,   ## 原版 `DAMAGE_HITS_SHIELD_AND_BODY`：护盾与本体各吃满额
+	ARMOR_ONLY = 1 << 2,             ## 只吃护甲：护盾 / 头盔扣完即止，余量不落到本体（保龄球）
 	NO_FLASH = 1 << 3,               ## 原版 `DAMAGE_DOESNT_CAUSE_FLASH`：不触发受击闪白
 }
 
@@ -315,7 +316,7 @@ func take_damage(damage: Dictionary) -> int:
 		return get_health()
 	## ① 模组：事件总线。payload 就是这本字典，监听可在原地增删改
 	CoreEvents.emit(CoreEvents.ENTITY_DAMAGE, damage)
-	if bool(damage.get(ModEventBus.CANCEL_KEY, false)):
+	if CoreEvents.is_cancelled(damage):
 		return get_health()
 	if DamageKeys.amount(damage) <= 0:
 		return get_health()

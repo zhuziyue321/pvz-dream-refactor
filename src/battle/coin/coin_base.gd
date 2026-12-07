@@ -70,8 +70,6 @@ const COIN_BOX_SIZE := Vector2(60.0, 60.0)
 const PICK_SOUND := "res://pak/sounds/coin.ogg"
 ## 点击框最小边长（原版钱的 `MouseHitTest()` 用 60x60 框 + `aExtraClickSize`）
 const HIT_MIN_SIZE := 60.0
-## 开了「自动收集钱币」后，落地多久自己飞向钱袋
-const AUTO_COLLECT_DELAY := 0.3
 
 ## 面值（子类给）
 var _value := 1
@@ -94,8 +92,6 @@ var _needs_arrow := false
 var _arrow: Sprite2D = null
 ## `_ready()` 之前就装配好了（落草坪 / 推车那些一进场就该跑）
 var _armed := false
-## 自动收集的倒计时（设置里开了「自动收集钱币」才走）
-var _auto_left := AUTO_COLLECT_DELAY
 ## 转面动画（金币 / 银币才有；钻石的动画在自己那个场景里）
 var _anim_player: AnimationPlayer = null
 
@@ -271,7 +267,6 @@ func _fall_step(delta: float) -> void:
 	position.y = _ground_y
 	position.x = round(position.x)
 	_state = State.IDLE
-	_auto_left = AUTO_COLLECT_DELAY
 	_bob_arrow()
 	if plays_land_sound():
 		play_sfx(LAND_SOUND)
@@ -282,14 +277,6 @@ func _fall_step(delta: float) -> void:
 ## 停在草坪上：原地等，到点淡出（原版 `GetDisappearTime()`）
 func _idle_step(delta: float) -> void:
 	_bob_arrow()
-	## 设置里开了「自动收集钱币」：落地 0.3 秒后自己飞向钱袋
-	if GameplaySettings.is_auto_collect_coin() and not _picked:
-		_auto_left -= delta
-		if _auto_left <= 0.0:
-			_start_collect()
-			return
-	else:
-		_auto_left = AUTO_COLLECT_DELAY
 	_disappear_left -= delta
 	if _disappear_left <= 0.0:
 		_start_fade()
@@ -325,6 +312,11 @@ func _score() -> void:
 	_state = State.DONE
 	set_process(false)
 	scored.emit(_value)
+	CoreEvents.emit(CoreEvents.BATTLE_COIN_COLLECTED, {
+		"value": _value,
+		"kind": get_kind(),
+		"position": global_position,
+	})
 	queue_free()
 #endregion
 

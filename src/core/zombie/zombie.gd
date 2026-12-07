@@ -68,6 +68,22 @@ const EAT_ANIM_RATE := 36.0
 ## 原版走路 `mAnimTicksPerFrame`：`mVelX < 0.3` 时 12 tick/帧，否则 15
 const WALK_TICKS_PER_FRAME_SLOW := 12.0
 const WALK_TICKS_PER_FRAME_FAST := 15.0
+## 原版 `Zombie::UpdateGroan()`：`mGroanCounter` 在 500~1500 tick（5~15 秒）里抽一次；
+## 到期后 `Rand(zombieCount) == 0` 才真正叫，叫完重置（巨人换 `FOLEY_LOW_GROAN`）
+const GROAN_SECONDS_MIN := 5.0
+const GROAN_SECONDS_MAX := 15.0
+const GROAN_SOUNDS: Array[String] = [
+	"res://pak/sounds/groan.ogg",
+	"res://pak/sounds/groan2.ogg",
+	"res://pak/sounds/groan3.ogg",
+	"res://pak/sounds/groan4.ogg",
+	"res://pak/sounds/groan5.ogg",
+	"res://pak/sounds/groan6.ogg",
+]
+const LOW_GROAN_SOUNDS: Array[String] = [
+	"res://pak/sounds/lowgroan.ogg",
+	"res://pak/sounds/lowgroan2.ogg",
+]
 ## 原版 `Zombie::UpdateDamageStates()` / `GetBodyDamageIndex()` 的两档阈值：
 ## 掉胳膊 `< 2/3`、掉头 `< 1/3`，都是整数除法口径（判阈走 `is_body_below()`）
 
@@ -92,12 +108,15 @@ const DRAG_UNDER_SINK := 22.0
 const ZOMBIE_RECT := Rect2(36.0, 0.0, 42.0, 115.0)
 ## 潜水僵尸泳姿的啃食框（原版 `PHASE_SNORKEL_WALKING_IN_POOL` 的 `Rect(-5, 0, 55, 115)`）
 const SNORKEL_POOL_ATTACK_RECT := Rect2(-5.0, 0.0, 55.0, 115.0)
+## 腾空时的攻击框（原版 `GetZombieAttackRect()`：`PHASE_POLEVAULTER_IN_VAULT` /
+## `PHASE_DOLPHIN_JUMPING` 统一给 `(-40, 0, 100, 115)`，盖住起跳前后的整段轨迹）
+const AIRBORNE_ATTACK_RECT := Rect2(-40.0, 0.0, 100.0, 115.0)
 ## 原版 `mWidth`：走回头（`IsWalkingBackwards()`）时受击框按 `mWidth - x - w` 水平镜像
 const ZOMBIE_BODY_WIDTH := 120.0
+## 巨人（含红眼）的 `mWidth`：`ZombieInitialize()` 的巨人分支改成 180，镜像中线跟着右移
+const GARGANTUAR_BODY_WIDTH := 180.0
 ## 棋盘宽（原版 `WIDE_BOARD_WIDTH` = 800）：场外僵尸不吃伤害
 const BOARD_WIDTH := 800.0
-## 伤害数字的层级偏移：压在本行僵尸之上、下一行实体之下（行步长 50）
-const DAMAGE_NUMBER_Z_OFFSET := 2
 ## 掉胳膊：原版 `SetupReanimForLostArm()` 按类型分支 —— 只藏**下臂和手**，
 ## 大臂留着并把贴图换成断口（同函数 `SetImageOverride(..., IMAGE_REANIM_ZOMBIE_*_UPPER2)`）。
 ## 表字段：`hidden` 要藏的前缀 / `upper` 留下的大臂 track / `upper_broken` 断口贴图 /
@@ -264,6 +283,14 @@ const ANIM_WALK := &"walk"
 const ANIM_EAT := &"eat"
 const ANIM_VAULT := &"vault"
 const ANIM_DIE := &"die"
+## 原版 `PlayDeathAnim()` 的另两支倒地：`death2`（命中 51~99 且有大段动画）、
+## `superlongdeath`（命中 99、已通关过冒险或关卡 > 5、没被冻、场上活僵尸 ≤ 5）
+const ANIM_DIE_2 := &"die2"
+const ANIM_DIE_LONG := &"die_long"
+## 超长倒地的固定帧率（原版 `aDeathAnimRate = 14.0f`）
+const SUPERLONG_DEATH_RATE := 14.0
+## 「场上活僵尸 ≤ 5」的门槛（原版 `CountZombiesOnScreen() <= 5`）
+const SUPERLONG_DEATH_MAX_ZOMBIES := 5
 ## 读报：看傻（once-and-hold）与暴走后的两套动作
 const ANIM_GASP := &"gasp"
 ## 潜水僵尸上浮啃食（`uptoeat` 播完接 `eat`，见 `play_eat()`）
@@ -385,6 +412,13 @@ var catapult_target_service: Callable = Callable()
 var catapult_fire_service: Callable = Callable()
 ## 本关是不是屋顶（原版 `StageHasRoof()`）：巨人投小鬼的距离要按屋顶缩 180 px
 var stage_has_roof := false
+## 掉战利品的口子（`BattleManager` 注入 → 战斗界面真正生成金币）：掉头那一帧就该掉，
+## 不等倒地（原版 `DropHead()` 里 `DropLoot()`）
+var loot_service: Callable = Callable()
+## 这次生命有没有掉过战利品（原版 `mDroppedLoot`）：掉头 / 魅惑 / 死亡三条路只掉一次
+var _loot_dropped := false
+## 下一次低吼的倒计时（原版 `mGroanCounter`，5~15 秒）
+var _groan_left := -1.0
 ## 被迷糊菇策反（原版 `mMindControlled`）：阵营改成植物、朝右走、啃僵尸
 var mind_controlled := false
 
@@ -479,7 +513,32 @@ func setup(def: ZombieDef) -> bool:
 	if ok:
 		set_faction(Entity.Faction.ZOMBIE)
 		_setup_behavior()
+		_apply_head_override(false)
+		_groan_left = randf_range(GROAN_SECONDS_MIN, GROAN_SECONDS_MAX)
 	return ok
+
+
+## 改本体血量上限并回满（原版「只有 I, Zombie 把小鬼改成 70」一类的出生覆写）
+##
+## 必须在 `setup()` 之后、入树之前调；`set_body_scale()` 之后再调会被缩放覆盖。
+func override_body_health(value: int) -> void:
+	if health == null or value <= 0:
+		return
+	health.setup(value)
+
+
+## 头部换图（原版 `SetImageOverride("anim_head1", ...)`）：红眼巨人借普通巨人 reanim，
+## 只有头是红眼的；掉头后换成带伤口的 `..._HEAD2_REDEYE`
+func _apply_head_override(damaged: bool) -> void:
+	if definition == null:
+		return
+	var path := definition.head_override_damaged if damaged else definition.head_override
+	if path == "":
+		return
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null:
+		return
+	zombie_animator.set_texture_override(&"anim_head1", AssetRegistry.get_texture(path))
 
 
 ## 整只缩小（原版 `ZombieInitialize()` 的 `mScaleZombie = 0.5f` 一条龙）
@@ -698,6 +757,13 @@ func _setup_animation_states() -> void:
 	anim_state.register(ANIM_VAULT, ZombieDef.ROLE_JUMP, false, JUMP_ANIM_SPEED)
 	anim_state.register(ANIM_DIE, ZombieDef.ROLE_DIE, false,
 			Callable(self, "_die_anim_speed"), &"", true)
+	## 倒地另两支：只给真的转了这两段动画的僵尸登记（普通僵尸有，冰车 / 蹦极没有）
+	if definition != null and definition.has_animation(ZombieDef.ROLE_DIE_2):
+		anim_state.register(ANIM_DIE_2, ZombieDef.ROLE_DIE_2, false,
+				Callable(self, "_die_anim_speed"), &"", true)
+	if definition != null and definition.has_animation(ZombieDef.ROLE_DIE_LONG):
+		anim_state.register(ANIM_DIE_LONG, ZombieDef.ROLE_DIE_LONG, false,
+				SUPERLONG_DEATH_RATE / REANIM_FPS, &"", true)
 	## 读报：看傻是「播一次停住」（原版 `REANIM_PLAY_ONCE_AND_HOLD`, rate 8）
 	anim_state.register(ANIM_GASP, ZombieDef.ROLE_GASP, false, 8.0 / REANIM_FPS)
 	## 舞王 / 伴舞：这三段 reanim 是 24fps 导出的（关键帧步长 1/24），
@@ -855,6 +921,7 @@ func _process(delta: float) -> void:
 	if state == State.DIE:
 		_advance_death_fade(delta)
 		return
+	_advance_groan(delta)
 	if _blowing_away:
 		_advance_blown(delta)
 	if state == State.RISE:
@@ -885,6 +952,26 @@ func _advance_blown(delta: float) -> void:
 	position.x += BLOWN_SPEED * delta
 	if position.x > BLOWN_EXIT_X:
 		die()
+
+
+## 环境低吼：原版 `Zombie::UpdateGroan()` —— `mGroanCounter` 每 tick 减 1，
+## 到期先 `mGroanCounter = RandRangeInt(500, 1500)`，再 `Rand(场上僵尸数) == 0` 才叫：
+## 场上越多，同一只开口的概率越低（整体维持约每秒一次的密度）。
+## 只有有头的、非僵王、僵尸还没「掉完颁奖」时才叫；巨人换 `FOLEY_LOW_GROAN`。
+func _advance_groan(delta: float) -> void:
+	if _groan_left < 0.0:
+		_groan_left = randf_range(GROAN_SECONDS_MIN, GROAN_SECONDS_MAX)
+	_groan_left -= delta
+	if _groan_left > 0.0:
+		return
+	_groan_left = randf_range(GROAN_SECONDS_MIN, GROAN_SECONDS_MAX)
+	if not is_alive() or not has_head() or is_boss() or _dragged_under:
+		return
+	var count := _count_zombies_on_screen() + 1
+	if count <= 0 or randi() % count != 0:
+		return
+	var sounds := LOW_GROAN_SOUNDS if gargantuar != null else GROAN_SOUNDS
+	SoundManager.play_foley(AssetRegistry.get_audio(sounds[randi() % sounds.size()]))
 
 
 #region 动画 / 状态
@@ -1589,7 +1676,10 @@ func get_attack_rect() -> Rect2:
 	if is_boss():
 		return Rect2()
 	var rect: Rect2
-	if definition != null and definition.is_pole_vaulter() and not _vaulted:
+	if state == State.VAULT:
+		## 原版 `PHASE_POLEVAULTER_IN_VAULT`：腾空整段统一 `(-40, 0, 100, 115)`
+		rect = AIRBORNE_ATTACK_RECT
+	elif definition != null and definition.is_pole_vaulter() and not _vaulted:
 		rect = definition.vault_rect
 	elif pool != null and pool.is_swimming_phase():
 		## 原版 `PHASE_SNORKEL_WALKING_IN_POOL`：`mZombieAttackRect = Rect(-5, 0, 55, 115)`
@@ -1597,8 +1687,8 @@ func get_attack_rect() -> Rect2:
 		rect = SNORKEL_POOL_ATTACK_RECT
 	elif dolphin != null:
 		## 原版 `UpdateZombieDolphinRider()` 按相位改框：草地 `(30,0,30,115)`、
-		## 骑海豚 `(-29,0,70,115)`、跃起 `(50,0,20,115)`、落水行走 `(30,0,30,115)`
-		rect = dolphin.get_attack_rect()
+		## 骑海豚 `(-29,0,70,115)`、跃起 `(-40,0,100,115)`、落水行走 `(30,0,30,115)`
+		rect = AIRBORNE_ATTACK_RECT if dolphin.is_jumping() else dolphin.get_attack_rect()
 	elif _airborne and definition != null and definition.air_attack_rect.size != Vector2.ZERO:
 		## 气球飞行段整只抬高 30 px（原版 `mZombieAttackRect = Rect(20, 30, 50, 115)`）
 		rect = definition.air_attack_rect
@@ -1607,9 +1697,16 @@ func get_attack_rect() -> Rect2:
 	else:
 		rect = ZombieEatComponent.ATTACK_RECT
 	if is_walking_backwards():
-		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
+		rect.position.x = _body_width() - rect.position.x - rect.size.x
 	rect.position.y += _body_offset_y
 	return rect
+
+
+## 原版 `mWidth`：普通 120，巨人 / 红眼 180（镜像中线用）
+func _body_width() -> float:
+	if definition != null and definition.is_gargantuar():
+		return GARGANTUAR_BODY_WIDTH
+	return ZOMBIE_BODY_WIDTH
 
 
 ## 走路动画倍率：原版 `Zombie::UpdateAnimSpeed()`
@@ -1802,8 +1899,7 @@ func can_be_chilled() -> bool:
 		return false
 	if jackbox != null and jackbox.is_popping():
 		return false
-	if pogo != null and pogo.is_bouncing():
-		return false
+	## 原版 `CanBeChilled()` 不排除跳跳腾空（被冻住的下落一跳照样减速）
 	## 数据表的冰车 id 是 `pvz:zomboni`（`Zombie_zamboni` 那套动画）
 	return definition == null or definition.id != &"pvz:zomboni"
 
@@ -1820,7 +1916,10 @@ func hit_ice_trap() -> void:
 	if not can_be_frozen():
 		return
 	var seconds := 0.0
-	if was_cold:
+	if _in_pool:
+		## 原版：`mInPool` 固定 `mIceTrapCounter = 300`（水里没有「冷得更久」那套）
+		seconds = 3.0
+	elif was_cold:
 		seconds = randf_range(3.0, 4.0)
 	else:
 		seconds = randf_range(4.0, 6.0)
@@ -1863,6 +1962,10 @@ func start_mind_controlled() -> void:
 		stop_eating()
 	if eat != null:
 		eat.forget_target()
+	## 原版 `StartMindControlled()`：雪人当场掉 4 颗钻石（`DropLoot()` 对已被魅惑的雪人直接
+	## return，所以这是它唯一一次掉钻的机会）
+	if definition != null and definition.id == &"pvz:yeti":
+		request_loot(&"mind_control")
 	_refresh_anim_speed()
 
 
@@ -1884,9 +1987,9 @@ func take_hammer_hit() -> bool:
 	if not is_alive() or is_boss():
 		return false
 	if helmet_health > 0:
-		var overflow := _take_helm_damage(900)
-		_play_hit_flash(false, true, false)
-		_show_damage_number(900 - overflow)
+		## 只管头盔：`ARMOR_ONLY` 让余量不落本体（护甲碎了也还是这一下）
+		take_damage(DamageKeys.create(mini(900, helmet_health), null,
+				Entity.DamageFlag.ARMOR_ONLY))
 		return false
 	set_death_cause(&"hammer")
 	die()
@@ -2116,7 +2219,7 @@ func get_zombie_rect() -> Rect2:
 	elif definition != null and definition.zombie_rect.size != Vector2.ZERO:
 		rect = definition.zombie_rect
 	if is_walking_backwards():
-		rect.position.x = ZOMBIE_BODY_WIDTH - rect.position.x - rect.size.x
+		rect.position.x = _body_width() - rect.position.x - rect.size.x
 	return Rect2(position + rect.position + Vector2(0.0, _body_offset_y), rect.size)
 #endregion
 
@@ -2295,12 +2398,12 @@ func show_pool_tube() -> void:
 ##
 ## 气球僵尸是唯一能「飞过水、在半空被打爆」的种：原版落地那一刻 `IsOnPool()` 就
 ## `mZombieHeight = HEIGHT_IN_TO_POOL` + 水花 + `DieNoLoot()`，不会变成水面行走的普僵。
-func drown() -> void:
+func drown(sink: float = 0.0) -> void:
 	if not is_alive():
 		return
 	_in_pool = true
 	_airborne = false
-	set_visual_offset(0.0)
+	set_visual_offset(sink)
 	if shadow != null:
 		shadow.visible = false
 	pool_splash()
@@ -2356,6 +2459,12 @@ func is_flying() -> bool:
 
 #region 我是僵尸
 ## 本行还活着、还没被吃的脑子；没有返回 null
+## 被地刺扎到（原版 `Plant::CheckSpikeRock` 的载具分支）：目前只有冰车有「爆胎」反应
+func notify_spike_hit() -> void:
+	if zamboni != null:
+		zamboni.on_spike_hit()
+
+
 func get_brain_target() -> IzombieBrain:
 	if brain_target == null or not is_instance_valid(brain_target) or not brain_target.is_alive():
 		return null
@@ -2401,6 +2510,25 @@ func is_below_critical() -> bool:
 ## 是否还有头（原版 `mHasHead`）：掉头后 false —— 不触发待命推车、不判进屋负、开始残血流失
 func has_head() -> bool:
 	return _has_head
+
+
+## 掉战利品（原版 `DropLoot()`）：掉头那一帧 / 魅惑雪人当场 / 倒地，三条路只掉一次
+##
+## [param reason] `head`（掉头提前掉）/ `mind_control`（雪人 4 钻）/ `death`（常规）
+func request_loot(reason: StringName = &"death") -> bool:
+	if _loot_dropped or not loot_service.is_valid():
+		return false
+	loot_service.call(self, reason)
+	return true
+
+
+func has_dropped_loot() -> bool:
+	return _loot_dropped
+
+
+## 由真正生成战利品的一方（战斗界面）回写：之后掉头 / 倒地都不再重复掉
+func mark_loot_dropped() -> void:
+	_loot_dropped = true
 
 
 ## 这一发伤害能不能落到它身上（原版 `Zombie::EffectedByDamage()`）
@@ -2449,6 +2577,12 @@ func effected_by_damage(damage_flags: int) -> bool:
 	if jackbox != null and jackbox.is_popping():
 		return (damage_flags & (DamageRangeFlags.OFF_GROUND
 				| DamageRangeFlags.FLYING)) != 0
+	## 蹦极：原版只有落到目标格（`AT_BOTTOM`）与抓取段吃伤害，其他相位整段免疫
+	if bungee != null and not bungee.is_hittable():
+		return false
+	## 巨人扔出的小鬼：腾空段只吃 `DAMAGES_OFF_GROUND`（原版 `PHASE_IMP_GETTING_THROWN`）
+	if imp != null and imp.is_thrown() and not (damage_flags & DamageRangeFlags.OFF_GROUND):
+		return false
 	## 原版：`mZombieType != ZOMBIE_BOBSLED && GetZombieRect().mX > WIDE_BOARD_WIDTH` → 场外不挨打
 	if get_zombie_rect().position.x > BOARD_WIDTH:
 		return false
@@ -2485,7 +2619,8 @@ func take_body_damage(amount: int, damage_type: StringName = DamageKeys.TYPE_LOS
 ## 受伤修饰（继承钩子）：护盾 → 头盔 → 本体，返回真正打到本体血量的量
 ##
 ## 原版 `Zombie::TakeDamage()` 的扣除顺序；`BYPASSES_SHIELD` 直接打本体，
-## `HITS_SHIELD_AND_BODY` 让护盾与本体各吃满额（铁网门 / 烧死的 18U）。
+## `HITS_SHIELD_AND_BODY` 让护盾与本体各吃满额（铁网门 / 烧死的 18U），
+## `ARMOR_ONLY` 让护甲吃完即止（保龄球打路障 / 铁桶，余量不落本体）。
 ## 气球在飞行段先吃 20 点飞行血，溢出才落到本体。
 ## 护甲把这一发吃干净（返回 0）时本体血量不动，也不会掉胳膊 / 掉头 —— 那在 `_on_damaged()` 里判。
 func _modify_damage(damage: Dictionary) -> int:
@@ -2504,10 +2639,12 @@ func _modify_damage(damage: Dictionary) -> int:
 	if DamageKeys.has_flag(damage, Entity.DamageFlag.BYPASSES_SHIELD):
 		return amount
 	var remaining := amount
+	var armor_hit := false
 	if shield_health > 0:
 		var shield_before := shield_health
 		remaining = _take_shield_damage(remaining)
 		if shield_health < shield_before:
+			armor_hit = true
 			DamageKeys.add_hit_layer(damage, &"shield")
 		if DamageKeys.has_flag(damage, Entity.DamageFlag.HITS_SHIELD_AND_BODY):
 			remaining = amount
@@ -2515,7 +2652,11 @@ func _modify_damage(damage: Dictionary) -> int:
 		var helmet_before := helmet_health
 		remaining = _take_helm_damage(remaining)
 		if helmet_health < helmet_before:
+			armor_hit = true
 			DamageKeys.add_hit_layer(damage, &"helm")
+	## 只吃护甲的一发（保龄球打路障 / 铁桶）：护甲吃完即止，余量不落到本体
+	if armor_hit and DamageKeys.has_flag(damage, Entity.DamageFlag.ARMOR_ONLY):
+		return 0
 	return remaining
 
 
@@ -2528,9 +2669,6 @@ func _on_damaged(damage: Dictionary) -> void:
 	if not DamageKeys.has_flag(damage, Entity.DamageFlag.NO_FLASH):
 		_play_hit_flash(DamageKeys.has_hit_layer(damage, &"shield"),
 				DamageKeys.has_hit_layer(damage, &"helm"), applied > 0)
-	## 伤害数字：残血流失（每 0.05 秒一发）不弹，避免掉头后刷屏
-	if StringName(damage.get(DamageKeys.TYPE, DamageKeys.TYPE_NORMAL)) != DamageKeys.TYPE_LOSS:
-		_show_damage_number(DamageKeys.amount(damage))
 	if applied > 0 and boss == null:
 		_update_damage_states()
 	## 附加效果：减速骑在伤害上（寒冰豌豆），是字典的顶层键 `pvz:chill`；
@@ -2545,9 +2683,11 @@ func _on_damaged(damage: Dictionary) -> void:
 
 ## 坚果保龄球命中（原版 `Plant::UpdateBowling()` 的 `FindTargetZombie` 分支）：
 ##   · 铁网门 → 1800（直接穿门打本体，门和本体一起扣）；
-##   · 其他护盾（报纸 / 梯子）→ 只扣护盾 400；
+##   · 其他护盾（报纸 / 梯子）→ 只扣护盾 400（`ARMOR_ONLY`，余量不落本体）；
 ##   · 有头盔 → 只扣头盔 900（铁桶 1100 要撞两下才掉，第三次才死）；
 ##   · 都没有 → 本体 1800。
+## 全部走 `take_damage()` 这一条管线：受击闪白 / 模组事件 / 伤害数字都照常，
+## 不需要在这里补表现回调。
 ## [param source] 伤害来源（滚过来的坚果），会进 `entity.damage` payload。
 func take_bowling_hit(source: Node = null) -> void:
 	if shield_health > 0:
@@ -2555,27 +2695,15 @@ func take_bowling_hit(source: Node = null) -> void:
 			take_damage(DamageKeys.create(1800, source,
 					Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_EXPLOSION))
 		else:
-			var overflow := _take_shield_damage(400)
-			_play_hit_flash(true, false, false)
-			_show_damage_number(400 - overflow)
+			## 数量按剩余护盾夹一下：数字与结算都只算真正打在护甲上的那一截
+			take_damage(DamageKeys.create(mini(400, shield_health), source,
+					Entity.DamageFlag.ARMOR_ONLY, DamageKeys.TYPE_EXPLOSION))
 		return
 	if helmet_health > 0:
-		var overflow := _take_helm_damage(900)
-		_play_hit_flash(false, true, false)
-		_show_damage_number(900 - overflow)
+		take_damage(DamageKeys.create(mini(900, helmet_health), source,
+				Entity.DamageFlag.ARMOR_ONLY, DamageKeys.TYPE_EXPLOSION))
 		return
 	take_damage(DamageKeys.create(1800, source, 0, DamageKeys.TYPE_EXPLOSION))
-
-
-## 受伤时弹一个红色伤害数字（设置「显示僵尸受伤」开启才画）
-##
-## 挂在草坪层而不是僵尸下面：数字不跟着僵尸走，散开后留在原地淡出。
-## 数值用 `pvz:amount`（含护盾 / 头盔吃掉的量），所以打铁桶 / 铁网门也能看到数字。
-func _show_damage_number(amount: int) -> void:
-	if not GameplaySettings.is_show_damage() or amount <= 0 or not is_inside_tree():
-		return
-	DamageNumber.spawn(get_parent(), get_zombie_rect().get_center(),
-			mini(z_index + DAMAGE_NUMBER_Z_OFFSET, 4096), amount)
 
 
 ## 按实际吃伤害的那一层点亮受击反馈（护甲吃干净时本体不亮）
@@ -2763,10 +2891,15 @@ func _lost_arm_parts() -> Dictionary:
 
 ## 掉头：藏 `anim_head` / `anim_hair` / `anim_tongue`（原版 `SetupReanimForLostHead()`），
 ## 同时喷头部粒子 + `limbs_pop`（原版 `DropHead()` 末尾）
+##
+## 原版 `DropHead()` 里还有三件：`StopZombieSound()`（停掉嘴里那声低吼）、
+## `DropLoot()`（战利品当场掉，不等倒地）、换红眼「带伤口」的头贴图。
 func _drop_head() -> void:
 	_has_head = false
 	_add_hidden_prefixes(LOST_HEAD_PREFIXES)
 	ZombieParticles.drop_head(self)
+	_apply_head_override(true)
+	request_loot(&"head")
 
 
 ## 给部件遮罩追加隐藏前缀（掉头 / 掉胳膊这类运行时变化；静态遮罩仍归 `ZombieDef`）
@@ -2822,9 +2955,10 @@ func _play_default_death() -> void:
 	## 沉下去后不留尸体（`mZombieFade = 10` → 0.1 秒就淡完）
 	_swimming = false
 	var drown := _in_pool and anim_state != null and anim_state.has_state(ANIM_DIE_WATER)
-	var die_state := ANIM_DIE_WATER if drown else ANIM_DIE
+	var die_state := ANIM_DIE_WATER if drown else _pick_death_state()
 	## 倒地是动画状态机的终态（`locked`）：播完停在末帧，普通切换打不动
-	var rate := get_death_anim_rate()
+	## 超长倒地不走 `get_death_anim_rate()`，原版写死 14 fps
+	var rate := SUPERLONG_DEATH_RATE if die_state == ANIM_DIE_LONG else get_death_anim_rate()
 	var speed := rate / REANIM_FPS
 	var blend := 0.0 if pole_dropped else TRANSITION_BLEND_SECONDS
 	if not play_state(die_state, false, false, speed, blend):
@@ -2844,6 +2978,49 @@ func _play_default_death() -> void:
 		get_tree().create_timer(_death_sequence_seconds(speed)).timeout.connect(_dispose)
 
 
+## 倒地三选一（原版 `Zombie::PlayDeathAnim()` 的 `aDeathAnimHit`）：
+## 先判超长倒地（命中 99 且门槛全过），再 `> 50` 换 `death2`，否则普通 `death`。
+## 这两段不是每种僵尸都有（冰车 / 投石车 / 蹦极本来就没有 death），状态没登记就退回 `die`。
+func _pick_death_state() -> StringName:
+	var roll := randi() % 100
+	if roll == 99 and _can_play_superlong_death():
+		return ANIM_DIE_LONG
+	if roll > 50 and anim_state != null and anim_state.has_state(ANIM_DIE_2):
+		return ANIM_DIE_2
+	return ANIM_DIE
+
+
+## 原版 `aCanDoSuperLongDeath = HasFinishedAdventure() || mBoard->mLevel > 5`，
+## 另要 `mChilledCounter == 0` 且 `CountZombiesOnScreen() <= 5`。
+## 本作僵尸拿不到棋盘级 `mLevel`，用个人档关卡近似（二周目恒真）——差异见 `模块/僵尸.md` §6。
+func _can_play_superlong_death() -> bool:
+	if anim_state == null or not anim_state.has_state(ANIM_DIE_LONG):
+		return false
+	if is_chilled():
+		return false
+	if _count_zombies_on_screen() > SUPERLONG_DEATH_MAX_ZOMBIES:
+		return false
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		return false
+	return profile.finished_adventure > 0 or profile.level > 5
+
+
+## 原版 `Board::CountZombiesOnScreen()`：有头、没死 / 没在倒地、没被魅惑的场上僵尸
+func _count_zombies_on_screen() -> int:
+	var parent := get_parent()
+	if parent == null:
+		return 0
+	var count := 0
+	for child: Node in parent.get_children():
+		var other := child as Zombie
+		if other == null or other == self:
+			continue
+		if other.is_alive() and other.has_head() and not other.is_mind_controlled():
+			count += 1
+	return count
+
+
 ## 从切倒地到实体消失的秒数：倒地动画本身 + 尸体停留淡出 + 余量（兜底计时用）
 func _death_sequence_seconds(speed: float) -> float:
 	var length := 0.0
@@ -2860,7 +3037,8 @@ func _death_fade_seconds() -> float:
 
 ## 状态机报「一次性状态播完」：倒地收场；潜水僵尸上浮播完接啃食
 func _on_animation_state_finished(finished_state: StringName) -> void:
-	if finished_state == ANIM_DIE or finished_state == ANIM_DIE_WATER:
+	if finished_state == ANIM_DIE or finished_state == ANIM_DIE_WATER \
+			or finished_state == ANIM_DIE_2 or finished_state == ANIM_DIE_LONG:
 		_start_death_fade()
 	elif finished_state == ANIM_SURFACE and state == State.EAT and is_alive():
 		play_state(ANIM_EAT, false, false, AnimationStateMachine.NO_SPEED, 0.0)
