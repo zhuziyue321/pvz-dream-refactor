@@ -100,7 +100,6 @@ var registries: ModRegistries = null
 ## 场上的植物（只记本类创建的，移除后摘掉）
 var _plants: Array[Plant] = []
 ## 场上的保龄坚果（坚果保龄球模式；飞出棋盘 / 爆炸后自己摘掉）
-var _bowling_nuts: Array[BowlingNut] = []
 ## 我是僵尸：场上 / 已吃掉的脑子
 var _brains: Array[IzombieBrain] = []
 var _brains_eaten: int = 0
@@ -130,8 +129,8 @@ var _ended_emitted := false
 var _closing := false
 ## 出怪入场位置随机（原版 `Rand(ZOMBIE_START_RANDOM_OFFSET)`）
 var _spawn_rng := RandomNumberGenerator.new()
-## 僵王（`is_final_boss` 关才有；死亡演出由它自己的组件收尾）
-var _boss: Zombie = null
+## 僵王服务（`is_final_boss` 关才建；召唤 / 踩踏 / 吐球 / 清场都在 `BossServices` 里）
+var boss: BossServices = null
 
 
 #region 装配 / 生命周期
@@ -170,7 +169,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_rake_placed = false
 	_mower_wave_by_lane.clear()
 	_spawned_zombies = 0
-	_boss = null
+	boss = null
 	_started_emitted = false
 	_finished_emitted = false
 	_ended_emitted = false
@@ -624,83 +623,6 @@ func get_izombie_plant_columns() -> int:
 	return clampi(level.izombie_plant_columns, 1, PLANT_COLUMNS - 1)
 
 
-## 坚果保龄球：这一点能不能发射（空串 = 能；否则是给玩家看的原因）
-##
-## 原版 `Board::CanPlantAt()` 在 `IsWallnutBowlingLevel()` 下只判两件事：
-## 行能走、列不超过 `BOWLING_LINE_COL`（第 3 列，红线位置）。
-const BOWLING_MAX_COL := 2
-
-
-func get_bowling_launch_reject_reason(card_index: int, lane: int, col: int) -> String:
-	if _closing:
-		return "战斗已经结束"
-	if not is_bowling_level():
-		return "本关不是坚果保龄球"
-	## 开战之前（1-5 的铲子教学）只能拿铲子：原版保龄球关这一拍还不收发射
-	if flow != null and not flow.is_running():
-		return "还没开战"
-	if seed_bank == null:
-		return "卡槽不可用"
-	var reason := seed_bank.get_reject_reason(card_index)
-	if not reason.is_empty():
-		return reason
-	if lane < 0 or lane >= get_row_count():
-		return "这里不能发射（行号越界）"
-	if map != null and not map.can_use_row(lane):
-		return "这一行还没铺草皮"
-	if col < 0:
-		return "这里不能发射（列号越界）"
-	if col > BOWLING_MAX_COL:
-		return "只能在前三列发射"
-	var card := seed_bank.get_card(card_index)
-	if card == null:
-		return "卡片数据缺失"
-	if PlantRegistry.find(registries, card.plant_id) == null:
-		return "这张卡没有对应的坚果"
-	return ""
-
-
-## 坚果保龄球：在 [param lane] 行、[param col] 列放出一颗保龄坚果
-##
-## 返回场上的坚果实体（已入树、卡已消耗）；发射被拒返回 null。
-func launch_bowling(card_index: int, lane: int, col: int) -> BowlingNut:
-	var reason := get_bowling_launch_reject_reason(card_index, lane, col)
-	if not reason.is_empty():
-		Log.warn("战斗管理器：发射保龄坚果被拒（%d, %d）：%s" % [lane, col, reason])
-		return null
-	var card := seed_bank.get_card(card_index)
-	if card == null or map == null:
-		return null
-	var nut := BowlingNut.new()
-	nut.name = "BowlingNut"
-	nut.position = map.get_plant_anchor(col, lane)
-	nut.z_index = lane * 50 + 35
-	get_battlefield().add_child(nut)
-	if not nut.setup(self, card.plant_id, lane):
-		nut.queue_free()
-		return null
-	if not seed_bank.try_use(card_index):
-		nut.queue_free()
-		return null
-	_bowling_nuts.append(nut)
-	nut.finished.connect(_on_bowling_nut_finished)
-	CoreEvents.emit(CoreEvents.CARD_USED, {
-		"index": card_index,
-		"card_id": card.id,
-		"sun_cost": card.sun_cost,
-	})
-	return nut
-
-
-## 场上的保龄坚果（测试 / 关卡脚本读）
-func get_bowling_nuts() -> Array[BowlingNut]:
-	return _bowling_nuts
-
-
-func _on_bowling_nut_finished(nut: BowlingNut) -> void:
-	_bowling_nuts.erase(nut)
-
-
 #region 我是僵尸
 ## 摆一颗脑子到某一行（原版 `Challenge::IZombieInitLevel()` 的 `AddGridItem`）
 func spawn_brain(lane: int) -> IzombieBrain:
@@ -752,118 +674,6 @@ func clear_brains() -> void:
 	_brains.clear()
 
 
-## 我是僵尸：这一点能不能放这张僵尸卡（空串 = 能）
-##
-## 原版 `Challenge::CanPlantAt()` 的我是僵尸分支：
-##   · 蹦极只能投到植物区（`col < aColumns`），用来偷植物；
-##   · 其余僵尸只能放在红线右侧（`col >= aColumns`），可以叠在别的僵尸身上。
-func get_izombie_place_reject_reason(card_index: int, lane: int, col: int) -> String:
-	if _closing:
-		return "战斗已经结束"
-	if seed_bank == null:
-		return "卡槽不可用"
-	var reason := seed_bank.get_reject_reason(card_index)
-	if not reason.is_empty():
-		return reason
-	if lane < 0 or lane >= get_row_count():
-		return "这里不能放（行号越界）"
-	if map != null and not map.can_use_row(lane):
-		return "这一行还没铺草皮"
-	if col < 0 or col >= PLANT_COLUMNS:
-		return "这里不能放（列号越界）"
-	var card := seed_bank.get_card(card_index)
-	if card == null or not card.is_zombie():
-		return "这张卡不是僵尸"
-	var def := ZombieRegistry.find(registries, card.zombie_id)
-	if def == null:
-		return "这张卡没有对应的僵尸"
-	var limit := get_izombie_plant_columns()
-	if def.is_bungee():
-		if col >= limit:
-			return "蹦极僵尸只能投到植物那边"
-	else:
-		if col < limit:
-			return "僵尸只能放在红线右边"
-	return ""
-
-
-## 我是僵尸：放一只僵尸（成功返回实体，已扣阳光 / 进冷却）
-func place_izombie(card_index: int, lane: int, col: int) -> Zombie:
-	var reason := get_izombie_place_reject_reason(card_index, lane, col)
-	if not reason.is_empty():
-		Log.warn("战斗管理器：放僵尸被拒（%d, %d）：%s" % [lane, col, reason])
-		return null
-	var card := seed_bank.get_card(card_index)
-	if card == null or map == null:
-		return null
-	var def := ZombieRegistry.find(registries, card.zombie_id)
-	if def == null:
-		return null
-	var anchor := map.get_plant_anchor(col, lane)
-	## 原版 `mPosX = GridToPixelX(theGridX) - 30`（蹦极不挪，直接落在目标列）
-	var x := anchor.x - 30.0 if not def.is_bungee() else anchor.x
-	var zombie := spawn_summoned_zombie(card.zombie_id, lane, Vector2(x, 0.0), 0)
-	if zombie == null:
-		return null
-	if def.is_bungee():
-		zombie.set_izombie_bungee_target(Vector2i(col, lane))
-	if not seed_bank.try_use(card_index):
-		zombie.queue_free()
-		return null
-	CoreEvents.emit(CoreEvents.CARD_USED, {
-		"index": card_index,
-		"card_id": card.id,
-		"sun_cost": card.sun_cost,
-	})
-	izombie_zombie_placed.emit(zombie)
-	return zombie
-
-
-## 我是僵尸换轮：清掉残余僵尸 / 植物 / 脑子（原版 `PuzzleNextStageClear()`）
-##
-## 不算击杀、不掉战利品；阳光由宿主自己收（场上的太阳是宿主层）。
-func clear_izombie_field() -> void:
-	var plants := get_plants()
-	var zombies := get_zombies()
-	for plant: Plant in plants:
-		if plant != null and is_instance_valid(plant):
-			plant.set_death_cause(&"izombie_clear")
-			plant.die()
-	for zombie: Zombie in zombies:
-		if zombie != null and is_instance_valid(zombie) and zombie.is_alive():
-			zombie.set_death_cause(&"izombie_clear")
-			zombie.die()
-	clear_brains()
-	_brains_eaten = 0
-	Log.info("我是僵尸：换轮清场（植物 %d 株 / 僵尸 %d 只）" % [plants.size(), zombies.size()])
-
-
-## 僵尸咬向日葵时掉阳光（原版 `Challenge::IZombiePlantDropRemainingSun()` 的每 40 血一档）
-##
-## 由 `ZombieEatComponent` 调；位置 / 面值口径同植物产阳光（60x60 框左上角 → 根节点中心）。
-func drop_izombie_plant_sun(plant: Plant, count: int = 1) -> void:
-	if plant == null or not is_instance_valid(plant):
-		return
-	for index in maxi(count, 1):
-		CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
-			"position": plant.position + Vector2(5.0 * index, 0.0) + Sun.CENTER_OFFSET,
-			"value": Sun.DEFAULT_VALUE,
-			"scale": 1.0,
-			"plant": plant,
-		})
-
-
-## 向日葵被吃死时掉剩余阳光（原版 `Die()` 里的 `IZombiePlantDropRemainingSun()`：
-## `health/40 + 1`，啃到死时 health ≤ 0，整数除法得 1）
-func _on_izombie_plant_died(plant: Plant) -> void:
-	if plant == null or not is_instance_valid(plant):
-		return
-	if plant.id != &"pvz:sunflower":
-		return
-	## 换轮清场不算「被吃死」，不掉阳光
-	if plant.death_cause == &"izombie_clear":
-		return
-	drop_izombie_plant_sun(plant, 1)
 #endregion
 
 
@@ -1109,10 +919,6 @@ func morph_plant(plant: Plant, target_id: StringName) -> Plant:
 	_plants.append(spawned)
 	_register_plant(spawned, lane, col)
 	spawned.removed.connect(_on_plant_removed.bind(spawned))
-	## 我是僵尸的纸板植物：模仿者在这一关不该出现，但保持与本关其它植物同一套收场
-	if is_izombie_level():
-		spawned.set_izombie_paper(true)
-		spawned.died.connect(_on_izombie_plant_died.bind(spawned))
 	plant_placed.emit(spawned)
 	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
 		"plant": spawned,
@@ -1158,10 +964,6 @@ func spawn_plant_at(plant_id: StringName, lane: int, col: int) -> Plant:
 	_plants.append(plant)
 	_register_plant(plant, lane, col)
 	plant.removed.connect(_on_plant_removed.bind(plant))
-	## 我是僵尸：植物是「纸板剪影」——不产阳光、被啃掉血时掉阳光（向日葵）
-	if is_izombie_level():
-		plant.set_izombie_paper(true)
-		plant.died.connect(_on_izombie_plant_died.bind(plant))
 	plant_placed.emit(plant)
 	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
 		"plant": plant,
@@ -1519,16 +1321,19 @@ func _register_zombie(zombie: Zombie) -> void:
 	zombie.loot_service = Callable(self, "request_zombie_loot")
 	## 巨人投小鬼的距离按原版 `StageHasRoof()` 缩 180 px
 	zombie.stage_has_roof = map != null and map.is_roof_stage()
-	## 我是僵尸：接脑子 / 向日葵掉阳光 / 气球到左沿自动爆
-	if is_izombie_level():
-		zombie.is_izombie_mode = true
-		zombie.brain_target = get_brain_at(zombie.lane)
-		zombie.plant_sun_drop_service = Callable(self, "drop_izombie_plant_sun")
-		## 原版 `ZombieInitialize()`：只有 I, Zombie 关的小鬼是 70 血（普通关 270）
-		if zombie.definition != null and zombie.definition.id == &"pvz:imp":
-			zombie.override_body_health(70)
-		if zombie.definition != null and zombie.definition.is_balloon():
-			zombie.configure_izombie_balloon(50.0)
+
+
+## 外部建好的僵尸交给本场接管（僵王 / 蹦极这类要自己定位置与目标格的，建完调这个）
+func attach_zombie(zombie: Zombie) -> Zombie:
+	if zombie == null or _closing:
+		return null
+	_register_zombie(zombie)
+	return zombie
+
+
+## 出怪随机数（模式层要「原版那一套随机」时用它，别各建一个 `RandomNumberGenerator`）
+func get_spawn_rng() -> RandomNumberGenerator:
+	return _spawn_rng
 
 
 ## 僵尸请求掉战利品（原版 `DropLoot()`）：在这里转成信号，由战斗界面生成金币 / 钻石
@@ -1567,182 +1372,53 @@ func _apply_level_zombie_scale(zombie: Zombie) -> void:
 	zombie.set_body_scale(level.zombie_scale)
 
 
-#region 僵王（冒险 5-10）
-## 僵王出生点：原版 `mPosX = mPosY = 0`，活动框在 `Rect(700, 80, 90, 430)`
-const BOSS_POSITION := Vector2.ZERO
-## 僵王吐球的起点（原版 `x = 455`，y 再往上抬 90 px）
-const BOSS_BALL_X := 455.0
-const BOSS_BALL_Y_OFFSET := -90.0
 
 
+#region 僵王（转发；实现全在 `BossServices`）
 ## 开战即让僵王登场（`battle_event_start_battle` 在 `flow.start_battle()` 之后调）
-##
-## 生成位置 / 层级 / 服务注入都在这里定：组件只拿 Callable，不反向 import 本类。
 func spawn_final_boss() -> Zombie:
-	if _closing or level == null or not level.is_final_boss:
-		return null
-	if _boss != null and is_instance_valid(_boss) and _boss.is_alive():
-		return _boss
-	var zombie := ZombieRegistry.create_zombie(registries, &"pvz:boss")
-	if zombie == null:
-		Log.error("战斗管理器：僵王建不出来（`pvz:boss` 缺失）")
-		return null
-	zombie.set_shadow_night(is_night_stage())
-	zombie.set_cell(0)
-	zombie.position = BOSS_POSITION
-	zombie.z_index = ZombieBossComponent.TOP_Z_INDEX
-	if zombie.boss == null:
-		Log.error("战斗管理器：僵王没挂上行为组件")
-		zombie.free()
-		return null
-	zombie.boss.configure(_boss_services(), level.boss_zombie_pool)
-	_register_zombie(zombie)
-	_boss = zombie
-	Log.info("战斗管理器：僵王登场（血量 %d）" % zombie.get_health())
-	return zombie
+	var services := _ensure_boss()
+	return services.spawn() if services != null else null
 
 
 ## 场上的僵王（死掉 / 没出生为 null）
 func get_boss() -> Zombie:
-	if _boss != null and is_instance_valid(_boss) and _boss.is_alive():
-		return _boss
-	return null
+	var services := _ensure_boss()
+	return services.get_boss() if services != null else null
 
 
 ## 僵王血量（0 = 没出生）
 func get_boss_health() -> int:
-	var zombie := get_boss()
-	return zombie.get_health() if zombie != null else 0
+	var services := _ensure_boss()
+	return services.health() if services != null else 0
 
 
 ## 僵王血量上限（HUD 画比例用）
 func get_boss_max_health() -> int:
-	var zombie := get_boss()
-	if zombie == null:
-		return 0
-	return zombie.get_max_health()
-
-
-func _boss_services() -> Dictionary:
-	return {
-		&"has_plants": Callable(self, "boss_has_plants"),
-		&"squish_plants": Callable(self, "boss_squish_plants"),
-		&"spawn_zombie": Callable(self, "spawn_boss_zombie"),
-		&"spawn_bungee": Callable(self, "spawn_boss_bungee"),
-		&"spawn_ball": Callable(self, "spawn_boss_ball"),
-		&"kill_all": Callable(self, "burn_all_zombies_except_boss"),
-		&"boss_defeated": Callable(self, "_on_boss_defeated"),
-	}
+	var services := _ensure_boss()
+	return services.max_health() if services != null else 0
 
 
 ## 场上空花盆数（格子里只有花盆一株；5-10 传送带调权重用）
 func count_empty_flower_pots() -> int:
-	var count := 0
-	for stack: Array in _plant_cells.values():
-		if stack.size() != 1:
-			continue
-		var plant := stack[0] as Plant
-		if plant != null and is_instance_valid(plant) and plant.is_alive() \
-				and plant.id == &"pvz:flower_pot":
-			count += 1
-	return count
+	var services := _ensure_boss()
+	return services.count_empty_flower_pots() if services != null else 0
 
 
-## 一段矩形范围内还有没有活植物（原版 `BossCanStompRow()` 的 `HasPlant`）
-func boss_has_plants(lane_from: int, lane_to: int, col_from: int, col_to: int) -> bool:
-	for lane in range(lane_from, lane_to + 1):
-		for col in range(col_from, col_to + 1):
-			for plant: Plant in get_plants_at(lane, col):
-				if is_instance_valid(plant) and plant.is_alive():
-					return true
-	return false
-
-
-## 踩踏 / 砸车：把矩形范围内的植物连带花盆一起压死（原版 `KillAllPlantsNearMissile` 同类）
-func boss_squish_plants(lane_from: int, lane_to: int, col_from: int, col_to: int) -> void:
-	for lane in range(lane_from, lane_to + 1):
-		for col in range(col_from, col_to + 1):
-			for plant: Plant in get_plants_at(lane, col):
-				if is_instance_valid(plant) and plant.is_alive():
-					plant.die()
-
-
-## 僵王召唤：落点是固定 `x`（原版 `mPosX = 600`），走召唤通道（不随机错开、计入存活表）
-func spawn_boss_zombie(zombie_id: StringName, lane: int, x: float) -> Zombie:
-	return spawn_summoned_zombie(zombie_id, lane, Vector2(x, 0.0))
-
-
-## 僵王蹦极：三只分别吊到 `col` / `col+1` / `col+2`，行优先挑这一列有植物的
-func spawn_boss_bungee(col: int) -> Zombie:
-	if _closing:
+## 僵王服务按需建（只有 `is_final_boss` 关会有）
+func _ensure_boss() -> BossServices:
+	if boss != null and is_instance_valid(boss):
+		return boss
+	if level == null or not level.is_final_boss:
 		return null
-	var row := _boss_bungee_row(col)
-	if row < 0:
-		row = _spawn_rng.randi_range(0, maxi(get_row_count() - 1, 0))
-	var zombie := ZombieRegistry.create_zombie(registries, &"pvz:bungee")
-	if zombie == null or zombie.bungee == null:
+	var services := BossServices.new()
+	services.name = "BossServices"
+	add_child(services)
+	if not services.setup_mode(self, level):
+		services.queue_free()
 		return null
-	zombie.set_shadow_night(is_night_stage())
-	zombie.from_wave = 0
-	zombie.set_cell(row)
-	zombie.bungee.target_cell = Vector2i(col, row)
-	var x := 700.0
-	var y := float(row) * 100.0
-	if map != null:
-		y = map.get_zombie_y(x, row)
-	zombie.position = Vector2(x, y)
-	_register_zombie(zombie)
-	return zombie
-
-
-## 这一列最靠前的一株植物在哪一行（没有植物返回 -1）
-func _boss_bungee_row(col: int) -> int:
-	for row in get_row_count():
-		for plant: Plant in get_plants_at(row, col):
-			if is_instance_valid(plant) and plant.is_alive():
-				return row
-	return -1
-
-
-## 吐球：火 / 冰各半由组件决定，这里只管建球、摆起点
-func spawn_boss_ball(fire: bool, lane: int) -> BossBall:
-	if _closing or lane < 0 or lane >= get_row_count():
-		return null
-	var ball := BossBall.new()
-	ball.setup(fire, lane)
-	ball.squish_service = Callable(self, "squish_plants_at_ball")
-	var y := float(lane) * 100.0
-	if map != null:
-		y = map.get_zombie_y(BOSS_BALL_X, lane)
-	ball.position = Vector2(BOSS_BALL_X, y + BOSS_BALL_Y_OFFSET)
-	get_battlefield().add_child(ball)
-	return ball
-
-
-## 火 / 冰球压植物：球心与本行植物框中心横向差 ≤ `BossBall.SQUISH_HALF_WIDTH`
-func squish_plants_at_ball(lane: int, x: float) -> void:
-	for plant: Plant in _plants:
-		if not is_instance_valid(plant) or not plant.is_alive():
-			continue
-		var rect := plant.get_collision_rect()
-		if absf(rect.get_center().x - x) <= BossBall.SQUISH_HALF_WIDTH \
-				and x >= rect.position.x - 20.0 and x <= rect.position.x + rect.size.x + 20.0:
-			plant.die()
-
-
-## 僵王开死亡演出时清场（原版 `BossStartDeath()` 烧掉除自己以外的所有僵尸）
-func burn_all_zombies_except_boss() -> void:
-	## 复制一份再遍历：`die()` 会走 `_zombies` 的摘除回调，直接遍历会漏掉后面的
-	for zombie: Zombie in _zombies.duplicate():
-		if zombie == _boss or not is_instance_valid(zombie) or not zombie.is_alive():
-			continue
-		zombie.die(DeathMethods.ASH)
-
-
-## 僵王头收回完毕：本关判胜（胜负不再看波次）
-func _on_boss_defeated() -> void:
-	if flow != null and flow.is_running():
-		flow.finish_battle()
+	boss = services
+	return boss
 #endregion
 
 
@@ -1894,7 +1570,8 @@ func _attach_map(map_instance: BattleMap) -> void:
 	if map == null:
 		return
 	## 浓雾的左沿按冒险关号分档（原版 `LeftFogColumn()`）：4-1 / 4-2~4-6 / 4-7 起各不同
-	map.set_fog_stage_level(level.adventure_level if level != null else 0)
+	map.set_fog_stage_level(level.adventure_level if level != null else 0,
+		level.fog_left_column() if level != null else 0)
 	if not map.activate(scene):
 		Log.warn("BattleManager：地图没有装配（场景 %s）"
 			% (String(scene.id) if scene != null else "?"))

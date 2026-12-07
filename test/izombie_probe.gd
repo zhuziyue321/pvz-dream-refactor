@@ -46,9 +46,9 @@ func _ready() -> void:
 	var ok := plants.size() == expected and cells.size() == expected \
 		and _manager.get_brain_count() == _manager.get_row_count()
 	## 红线左侧放普通僵尸必须被拒
-	var left_reason := _manager.get_izombie_place_reject_reason(0, 0, 0)
+	var left_reason := _director.reject_reason(0, 0, 0)
 	## 右侧放第一张卡（普通僵尸 50）
-	var zombie := _manager.place_izombie(0, 0, level.izombie_plant_columns)
+	var zombie := _director.place_card(0, 0, level.izombie_plant_columns)
 	Log.info("PROBE 左侧拒绝=%s 右侧放怪=%s 阳光=%d"
 		% [left_reason, str(zombie != null), _manager.seed_bank.sun])
 	ok = ok and not left_reason.is_empty() and zombie != null \

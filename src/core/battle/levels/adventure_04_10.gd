@@ -40,6 +40,8 @@ func _init() -> void:
 		&"pvz:jack_in_the_box", &"pvz:balloon", &"pvz:digger", &"pvz:pogo"]
 	## 迷你 boss：二周目波数停在 20（原版 `PickZombieWaves()` 的 `!IsMiniBossLevel()` 分支）
 	is_mini_boss = true
+	## 暴雨夜：雨 + 黑幕 + 闪电整关挂上（原版 `IsStormyNightLevel()`）
+	has_storm = true
 	## 传送带关：不选卡、没有阳光账户、不掉天降阳光（原版传送带卡不花阳光）
 	can_choose_cards = false
 	starting_sun = 0

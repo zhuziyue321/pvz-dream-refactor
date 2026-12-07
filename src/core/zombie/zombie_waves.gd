@@ -66,7 +66,9 @@ const ROOF_BLOCKED_IDS: Array[StringName] = [&"pvz:zomboni", &"pvz:bobsled"]
 ##   · `absolute_wave_index`：生存模式跨阶的 0 起波号（点数按它算，原版
 ##     `mSurvivalStage * 每阶波数 + aWave`）；
 ##   · `survival_points`：按生存的 `wave * 2 / 5 + 1` 算点数；
-##   · `allow_missing_fill`：最后一波是否补齐没出过的类型（生存无限关不补）。
+##   · `allow_missing_fill`：最后一波是否补齐没出过的类型（生存无限关不补）；
+##   · `mini_boss`：迷你 boss 关的点数 ×3（关卡数据 `BattleLevel.is_mini_boss`）；
+##   · `final_boss`：最后一波固定补一只巨人（关卡数据 `BattleLevel.is_final_boss`）。
 static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		adventure_level: int, round_index: int,
 		wave_number: int, is_flag: bool, total_waves: int,
@@ -98,7 +100,8 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 	points = roundi(float(points) * maxf(points_multiplier, 0.0))
 
 	## 迷你 boss 关（1-10 / 2-10 / 3-10 / 4-10）：旗帜波补完后再乘 3（原版同序）
-	if is_mini_boss_level(adventure_level):
+	## 由关卡数据 `BattleLevel.is_mini_boss` 经 `opts["mini_boss"]` 传进来
+	if bool(opts.get("mini_boss", false)):
 		points *= MINI_BOSS_MULTIPLIER
 
 	## 本关新登场的僵尸：中间波与最后一波各固定一只
@@ -111,7 +114,7 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 	## 最后一波：5-10 固定一只巨人，再把本关允许、但没出过的各补一只
 	## （原版 `mLevel == 50` 的固定刷怪 + `PutInMissingZombies()` 同序）
 	if wave_index == total_waves - 1:
-		if adventure_level == FINAL_BOSS_LEVEL and allowed.has(FINAL_BOSS_ZOMBIE) \
+		if bool(opts.get("final_boss", false)) and allowed.has(FINAL_BOSS_ZOMBIE) \
 				and ids.size() < MAX_ZOMBIES_IN_WAVE:
 			ids.append(FINAL_BOSS_ZOMBIE)
 			points -= value_of(registries, FINAL_BOSS_ZOMBIE)
@@ -143,6 +146,9 @@ static func base_wave_points(wave_index: int, round_index: int, adventure_level:
 
 
 ## 迷你 boss 关（原版 `LawnApp::IsMiniBossLevel()`）：冒险 10 / 20 / 30 / 40
+##
+## 出怪 / 预览实际都读关卡数据 `BattleLevel.is_mini_boss`；这个静态判定留给没有关卡对象
+## 的调用方做兜底（例如只拿关号算波数的测试），不要再往业务里加调用点。
 static func is_mini_boss_level(adventure_level: int) -> bool:
 	return adventure_level > 0 and adventure_level % 10 == 0 and adventure_level < 50
 

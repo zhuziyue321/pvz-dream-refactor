@@ -1,6 +1,6 @@
 class_name ScaryPotDirector
-extends Node
-## 砸罐子关的「罐子层」（原版 `Challenge::ScaryPotterPopulate()` / `ScaryPotterOpenPot()`）
+extends BattleMode
+## 砸罐子（4-5 + 益智 10 关 + 无尽）的罐子层与整关流程（原版 `Challenge` 的 ScaryPotter 那一支）
 ##
 ## 一关分几批罐子，每批配置写在关卡脚本里（[member BattleLevel.pot_batches]）：
 ##
@@ -24,13 +24,23 @@ signal seed_packet_dropped(plant_id: StringName, board_position: Vector2)
 ## 阳光罐砸开：格子左上角 + 要几颗阳光（原版 `SCARYPOT_SUN` 的 `AddCoin(..., COIN_SUN)`）
 signal sun_pot_dropped(board_position: Vector2, count: int)
 
+## 罐子里崩出的可用种子包：卡面场景 / 落点（相对罐子底边中点）/ 层级
+const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
+const PACKET_START_OFFSET := Vector2(-25.0, -215.0)
+const PACKET_REST_OFFSET := Vector2(-25.0, -178.0)
+const PACKET_Z_INDEX := 3000
+## 无尽一轮清完到下一轮罐子落下之间停多久（留 1 秒让「挑战更多花瓶」看得清）
+const ENDLESS_GAP_SECONDS := 1.0
+## 手持种子包的跟手偏移（原版 `(-35, -60)`）
+const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
+
 ## 罐子行号从 0 到 `get_row_count()-1`
-var _manager: BattleManager = null
-var _host: Node = null
 ## 批次配置（深拷贝，关卡脚本之后改字段不影响本关）
 var _batches: Array = []
 ## 场上还立着的罐子
 var _pots: Array[ScaryPot] = []
+## 草坪上还没捡的可用种子包（换批 / 退出时一起清）
+var _packets: Array[SeedPacketWidget] = []
 ## 这一批现在能不能砸（开场前 / 换批对话期间关掉）
 var _active := false
 ## 这一批已经清完（`wait_batch_cleared()` 之前就清完时靠它直接返回）
@@ -39,28 +49,35 @@ var _cleared := false
 var _hammer_busy := false
 
 
-func setup(manager: BattleManager, host: Node, batches: Array) -> bool:
-	if manager == null or host == null:
+func setup(battle_manager: BattleManager, host_node: Node, batches: Array) -> bool:
+	if not setup_mode(battle_manager, _level_from_host(host_node), host_node):
 		Log.error("砸罐子：管理器或宿主为空，罐子层没有装上")
 		return false
-	_manager = manager
-	_host = host
 	_batches = batches.duplicate(true)
 	## 僵尸死 / 离场都要重判「这一批清完没有」；管理器没有 `zombie_removed`，
 	## 死亡那一拍 + 宿主每帧的 `is_batch_cleared()` 轮询足够（推车把僵尸推走也走 `died`）
-	_manager.zombie_died.connect(_on_zombie_gone)
+	manager.zombie_died.connect(_on_zombie_gone)
 	## 小丑僵尸炸开要带着 3×3 的罐子一起开（原版 `Challenge::ScaryPotterJackExplode()`）；
 	## 事件是全局总线，出场时记得退订（`_exit_tree`）
 	if ModLoader.events != null:
-		ModLoader.events.subscribe(CoreEvents.BATTLE_JACKBOX_EXPLODED, _on_jackbox_exploded)
+		ModLoader.events.subscribe(CoreEvents.BATTLE_JACKBOX_EXPLODED, _on_jackbox_exploded, 0, self)
+	## 罐子里的东西由导演自己放（种子包 / 阳光），宿主只提供手 / 阳光层
+	seed_packet_dropped.connect(_on_seed_packet_dropped)
+	sun_pot_dropped.connect(_on_sun_pot_dropped)
 	return true
+
+
+func _level_from_host(host_node: Node) -> BattleLevel:
+	if host_node != null and host_node.has_method("get_battle_level"):
+		return host_node.get_battle_level()
+	return null
 
 
 func _exit_tree() -> void:
 	if ModLoader.events != null:
-		ModLoader.events.unsubscribe(CoreEvents.BATTLE_JACKBOX_EXPLODED, _on_jackbox_exploded)
-	if _manager != null and is_instance_valid(_manager) and _manager.zombie_died.is_connected(_on_zombie_gone):
-		_manager.zombie_died.disconnect(_on_zombie_gone)
+		ModLoader.events.unsubscribe_owner(self)
+	if manager != null and is_instance_valid(manager) and manager.zombie_died.is_connected(_on_zombie_gone):
+		manager.zombie_died.disconnect(_on_zombie_gone)
 
 
 ## 换一份罐子配置（无尽关每轮按 `BattleLevel.get_pot_stage()` 重设）
@@ -74,7 +91,7 @@ func set_batches(batches: Array) -> void:
 ## 同一格不会叠两只；已经有植物的格子跳过（上一批留下的植物在清场后才会消失）。
 ## 返回真实摆出来的数量。
 func spawn_batch(index: int) -> int:
-	if _manager == null or index < 0 or index >= _batches.size():
+	if manager == null or index < 0 or index >= _batches.size():
 		Log.warn("砸罐子：批次 %d 不存在，摆罐被跳过" % index)
 		return 0
 	var config: Dictionary = _batches[index]
@@ -86,7 +103,7 @@ func spawn_batch(index: int) -> int:
 	var cells: Array[Vector2i] = []
 	for column: Variant in columns:
 		var col := int(column)
-		for lane in _manager.get_row_count():
+		for lane in manager.get_row_count():
 			if not _is_cell_free(lane, col):
 				continue
 			cells.append(Vector2i(col, lane))
@@ -165,7 +182,7 @@ func _apply_zombie_hint(hint_count: int) -> void:
 
 
 func _is_cell_free(lane: int, col: int) -> bool:
-	if _manager.get_plant_at(lane, col) != null:
+	if manager.get_plant_at(lane, col) != null:
 		return false
 	return pot_at_cell(lane, col) == null
 
@@ -180,14 +197,14 @@ func _create_pot(content: Dictionary, lane: int, col: int) -> bool:
 	if kind == &"sun":
 		## 原版 `ScaryPotterPlacePot()`：`mSunCount = Rand(3) + 1`
 		pot.sun_count = randi_range(1, 3)
-	var map := _manager.get_map()
+	var map := manager.get_map()
 	if map == null:
 		pot.free()
 		return false
 	## 罐子底边中点 = 格子底边中点（原版 `PlantCell` 里 `(size.x/2, size.y)`）
 	pot.position = map.get_plant_anchor(col, lane) \
 		+ Vector2(map.cell_width * 0.5, map.cell_height)
-	_manager.get_battlefield().add_child(pot)
+	manager.get_battlefield().add_child(pot)
 	pot.opened.connect(_on_pot_opened)
 	_pots.append(pot)
 	return true
@@ -270,7 +287,7 @@ func _on_pot_opened(pot: ScaryPot) -> void:
 ##
 ## 原版落点是格子左上角，第 i 颗往右偏 15；宿主给太阳根节点（60x60 的中心）再补偏移。
 func _spawn_pot_suns(pot: ScaryPot) -> void:
-	var map := _manager.get_map()
+	var map := manager.get_map()
 	var at := pot.position
 	if map != null:
 		at = pot.position + Vector2(-map.cell_width * 0.5, -map.cell_height)
@@ -279,13 +296,13 @@ func _spawn_pot_suns(pot: ScaryPot) -> void:
 
 ## 罐子里开出僵尸：放在罐子那一格（原版 `ScaryPotterOpenZombiePot()` 用格子左边当 x）
 func _spawn_pot_zombie(pot: ScaryPot) -> void:
-	if _manager == null:
+	if manager == null:
 		return
-	var map := _manager.get_map()
+	var map := manager.get_map()
 	var at := pot.position
 	if map != null:
 		at = Vector2(pot.position.x - map.cell_width * 0.5, pot.position.y)
-	var zombie := _manager.spawn_summoned_zombie(pot.zombie_id, pot.lane, at)
+	var zombie := manager.spawn_summoned_zombie(pot.zombie_id, pot.lane, at)
 	if zombie == null:
 		Log.warn("砸罐子：僵尸 %s 放不出来" % String(pot.zombie_id))
 #endregion
@@ -310,8 +327,8 @@ func clear_field() -> void:
 		if pot != null and is_instance_valid(pot):
 			pot.queue_free()
 	_pots.clear()
-	if _manager != null:
-		_manager.clear_pot_field()
+	if manager != null:
+		manager.clear_pot_field()
 
 
 ## 场上还立着几只罐子（HUD / 探针用）
@@ -332,9 +349,9 @@ func _on_zombie_gone(_zombie: Zombie = null) -> void:
 ## 连锁也走这一条：炸开的罐子里再冒出小丑 → 再炸 → 再把周围的罐子掀开。
 ## 这里不走锤子（`break_pot()` 有「同一时刻只允许一把锤子」），直接 `open()`。
 func _on_jackbox_exploded(payload: Dictionary) -> void:
-	if not _active or _manager == null:
+	if not _active or manager == null:
 		return
-	var map := _manager.get_map()
+	var map := manager.get_map()
 	if map == null:
 		return
 	var cell := map.get_cell_at(payload.get("position", Vector2.ZERO))
@@ -349,13 +366,223 @@ func _on_jackbox_exploded(payload: Dictionary) -> void:
 
 
 func _check_cleared() -> void:
-	if _cleared or not _active or _manager == null:
+	if _cleared or not _active or manager == null:
 		return
 	if get_pot_count() > 0:
 		return
-	if _manager.get_living_zombie_count() > 0:
+	if manager.get_living_zombie_count() > 0:
 		return
 	_cleared = true
 	_active = false
 	batch_cleared.emit()
+#endregion
+
+
+#region 整关流程
+## 砸罐子整关：开打 → 一批批清 → 批间清场 / 戴夫台词 / 摆下一批 → 判胜
+##
+## 原版时序（`Challenge::Update()` 2700 / 2800 那两段）：
+##   第 1 批清完 → 戴夫进场念「更多花瓶」→ 念到某句时摆第 2 批；
+##   第 2 批清完 → 戴夫念「最后一批」→ 摆第 3 批；
+##   第 3 批清完 → `SpawnLevelAward()`。
+## 本作把「摆下一批」放在台词念完之后（延时差一次对话，其余一致）。
+##
+## [param endless] = true 走无尽（花瓶终结者(无限)）：一轮清完不判胜，清场、记轮数、
+## 喊一句「挑战更多花瓶」再摆下一轮，只有被僵尸进屋才结束。
+func run_battle(_batches: Array = [], dialogs: Array = [], endless: bool = false) -> void:
+	start_flow_if_idle()
+	if endless:
+		await _run_endless()
+		return
+	var configs: Array = _batches
+	for index in configs.size():
+		if index > 0:
+			clear_field()
+			var dialog_index := index - 1
+			if dialog_index < dialogs.size():
+				await dave(dialogs[dialog_index])
+				if is_battle_over():
+					return
+			spawn_batch(index)
+		await _wait_batch_cleared()
+		if is_battle_over():
+			return
+	finish_flow()
+
+
+## 无尽：一轮一轮打（原版 `FadeOutLevel()` → `mNextSurvivalStageCounter` 那段）
+##
+## 每轮清完：记轮数（`BattleLevel.on_pot_round_cleared()`）→ 清场（植物 / 僵尸 / 地上种子包）
+## → 喊「挑战更多花瓶！N」→ 按 `BattleLevel.get_pot_stage()` 摆下一轮。
+func _run_endless() -> void:
+	var round := 0
+	while true:
+		await _wait_batch_cleared()
+		if is_battle_over() or flow_is_lost():
+			return
+		round += 1
+		if level != null:
+			level.on_pot_round_cleared(round)
+		clear_field()
+		var config: Dictionary = level.get_pot_stage(round) if level != null else {}
+		if config.is_empty():
+			Log.error("砸罐子无尽：第 %d 轮没有罐子配置，流程停住" % (round + 1))
+			return
+		set_batches([config])
+		hint("挑战更多花瓶！%d" % (round + 1))
+		await wait(ENDLESS_GAP_SECONDS)
+		if is_battle_over() or flow_is_lost():
+			return
+		spawn_batch(0)
+
+
+## 等这一批清完；失败 / 退出时也立刻返回，别把流程挂死
+func _wait_batch_cleared() -> void:
+	await wait_frames_until(func() -> bool: return is_batch_cleared())
+#endregion
+
+
+#region 罐子里的东西（种子包 / 阳光）
+## 摆第 [param index] 批罐子（流程 `spawn_pots()` 调；第一批在戴夫开场前就摆）
+##
+## [param batches] 非空时先换一份配置（无尽关每轮按 `BattleLevel.get_pot_stage()` 递新盘）。
+func spawn_batch_with(index: int, batches: Array = []) -> void:
+	if not batches.is_empty():
+		set_batches(batches)
+	spawn_batch(index)
+
+
+## 罐子里开出一株植物：在罐口上方崩一张**可用种子包**（原版 `COIN_USABLE_SEED_PACKET`）
+func _on_seed_packet_dropped(plant_id: StringName, board_position: Vector2) -> void:
+	if manager == null or is_battle_over():
+		return
+	var battlefield := manager.get_battlefield()
+	var card := CardRegistry.find(ModLoader.registries, plant_id)
+	if battlefield == null:
+		return
+	if card == null:
+		Log.error("砸罐子：植物 %s 没有登记卡片，种子包没有崩出来" % String(plant_id))
+		return
+	var scene := AssetRegistry.get_scene(PACKET_SCENE)
+	var packet := AssetRegistry.instantiate(PACKET_SCENE) as SeedPacketWidget
+	if packet == null:
+		Log.error("砸罐子：卡面场景取不到，种子包没有崩出来")
+		return
+	packet.name = "PotSeedPacket_%s" % String(plant_id)
+	packet.z_index = PACKET_Z_INDEX
+	packet.position = board_position + PACKET_START_OFFSET
+	battlefield.add_child(packet)
+	if not packet.setup(0, card):
+		packet.queue_free()
+		return
+	## 传送带卡面口径：不画价格（这是免费卡），也没有「刚能点」的白闪
+	packet.set_conveyor_mode()
+	packet.clicked.connect(_on_packet_clicked.bind(packet))
+	_packets.append(packet)
+	## 从罐口弹上来一点：原版钱币先往上抛 30~50 px 再停住
+	var tween := create_tween()
+	tween.tween_property(packet, "position", board_position + PACKET_REST_OFFSET, 0.32) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## 阳光罐砸开：按原版 `AddCoin(aXPos + 15*i, aYPos, COIN_SUN, COIN_MOTION_FROM_PLANT)` 冒阳光
+func _on_sun_pot_dropped(top_left: Vector2, count: int) -> void:
+	var spawner := _sun_spawner()
+	if spawner == null or is_battle_over():
+		return
+	for i in count:
+		spawner.spawn_from_plant(
+			top_left + Vector2(15.0 * i, 0.0) + Sun.CENTER_OFFSET, Sun.DEFAULT_VALUE)
+
+
+## 点草坪上的可用种子包：拿在手上
+func _on_packet_clicked(_index: int, packet: SeedPacketWidget) -> void:
+	var hand := _hand()
+	if not _operation_allowed() or is_battle_over():
+		return
+	if packet == null or not is_instance_valid(packet) or hand == null:
+		return
+	var card := packet.card
+	if card == null or hand.has_item():
+		return
+	var item := HeldItem.new()
+	item.setup(card.id, card.display_name, _on_hand_place)
+	## 字典标记「这是罐子里崩出来的」：换批清场时要把它收回
+	item.payload = {"plant_id": card.plant_id, "pot_packet": true}
+	item.preview_node = _make_preview(card)
+	item.cursor_offset = HAND_PREVIEW_OFFSET
+	item.hint_filter = _can_plant_hint
+	if not hand.take(item):
+		if item.preview_node != null and is_instance_valid(item.preview_node):
+			item.preview_node.free()
+		return
+	if item.preview_node is PlantAnimator:
+		(item.preview_node as PlantAnimator).play_static(card.thumbnail_animation)
+	_packets.erase(packet)
+	packet.queue_free()
+
+
+## 手持「可用种子包」点草坪：空格就能种，不扣阳光、不进冷却
+func _on_hand_place(item: HeldItem, at: Vector2) -> bool:
+	if manager == null or item == null or not _operation_allowed():
+		return false
+	if not (item.payload is Dictionary):
+		return false
+	var plant_id := StringName((item.payload as Dictionary).get("plant_id", &""))
+	var map := manager.get_map()
+	if map == null:
+		return false
+	var cell := map.get_cell_at(at)
+	if cell.x < 0 or pot_at_cell(cell.y, cell.x) != null:
+		return false
+	var plant := manager.spawn_plant_at(plant_id, cell.y, cell.x)
+	if plant == null:
+		return false
+	PlantingEffect.spawn(manager.get_battlefield(), plant.position, plant_id,
+		map.is_pool_cell(cell.x, cell.y), map.needs_flower_pot())
+	return true
+
+
+## 操作提示：手里这张可用种子包能种在哪（空格、没罐子、行已铺草皮）
+func _can_plant_hint(cell: Vector2i) -> bool:
+	if manager == null or not _operation_allowed() or cell.x < 0:
+		return false
+	if pot_at_cell(cell.y, cell.x) != null:
+		return false
+	var map := manager.get_map()
+	if map == null or not map.can_use_row(cell.y):
+		return false
+	return manager.get_plant_at(cell.y, cell.x) == null
+
+
+## 换批 / 退出时清掉草坪上还没捡的种子包，手里拿的那张也一起收回
+func clear_packets() -> void:
+	for packet: SeedPacketWidget in _packets:
+		if packet != null and is_instance_valid(packet):
+			packet.queue_free()
+	_packets.clear()
+	var hand := _hand()
+	if hand != null and hand.has_item():
+		var item := hand.get_item()
+		if item != null and item.payload is Dictionary \
+				and bool((item.payload as Dictionary).get("pot_packet", false)):
+			hand.clear()
+#endregion
+
+
+#region 宿主引用
+func _hand() -> HandSystem:
+	return host.get_hand_system() if host != null and host.has_method("get_hand_system") else null
+
+
+func _sun_spawner() -> SkySunSpawner:
+	return host.get_sun_spawner() if host != null and host.has_method("get_sun_spawner") else null
+
+
+func _operation_allowed() -> bool:
+	return host != null and host.has_method("is_operation_allowed") and host.is_operation_allowed()
+
+
+func _make_preview(card: CardDef) -> Node2D:
+	return host.make_plant_preview(card) if host != null and host.has_method("make_plant_preview") else null
 #endregion

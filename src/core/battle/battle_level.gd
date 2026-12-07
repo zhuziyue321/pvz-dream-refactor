@@ -184,6 +184,12 @@ var zombie_scale: float = 1.0
 ## 「小烦恼」关（原版 `IsLittleTroubleLevel()`：冒险 3-5 / 迷你游戏「小小大僵尸」）：
 ## 僵尸掉钱只有 1/4、预览容量 15（见 `battle_screen._drop_zombie_coin()` / `ZombiePreview`）
 var is_little_trouble: bool = false
+## 第几波之后的僵尸必掉一枚带箭头的金币（2-1 的「第一枚钱」教学）；0 = 没有这条
+var first_coin_after_wave: int = 0
+## 暴雨夜（4-10）：雨 + 黑幕 + 闪电整关挂上；出怪预览按原版放大容量
+var has_storm: bool = false
+## 蹦极狂欢（5-5，原版 `IsBungeeBlitzLevel()`）：出怪预览给每只蹦极同一行补两只
+var is_bungee_blitz: bool = false
 ## 随机抽怪是否受僵尸 `first_wave` 限制
 ## （冒险关要限制；坚果保龄球这类挑战关原版允许列表里直接全开）
 var respect_zombie_first_wave: bool = true
@@ -247,6 +253,32 @@ func get_wave_count(round_index: int = 1) -> int:
 	return convert_wave_count(wave_count, round_index)
 
 
+## 纸条关（每大关第 9 关）：胜利淡出时补的那口 `SOUND_LIGHTFILL` 不播
+##
+## 原版 `Board::FadeOutLevel()` 里就是按 `mLevel % 10 == 9` 判的；这里落成关卡数据，
+## 战斗界面不再比较关号。
+func is_note_level() -> bool:
+	return adventure_level > 0 and adventure_level % 10 == 9
+
+
+## 掉钱的稀薄度：小小大僵尸关只有 1/4 的僵尸掉钱，其余关每只都掷
+func coin_drop_divisor() -> int:
+	return 4 if is_little_trouble else 1
+
+
+## 浓雾左沿列（原版 4-1~4-4 是 6、4-5~4-9 是 5、4-10 起 4；非迷雾关不参与）
+##
+## 地图只认这个数（`BattleManager._attach_map()` 把它传给 `BattleMap.set_fog_stage_level()`）。
+func fog_left_column() -> int:
+	if adventure_level <= 0:
+		return 4
+	if adventure_level <= 31:
+		return 6
+	if adventure_level <= 36:
+		return 5
+	return 4
+
+
 ## 把「首周目波数」换算成某一周目的实际波数
 ##
 ## 流程里 `start_battle(wave_count)` 显式传数时也走这一支，二周目加波不会被绕过。
@@ -302,19 +334,9 @@ func is_first_time_early_level() -> bool:
 ## 原版从关卡号推：每大关 8 种，1-5 / 1-10 这两小关的奖励不是新植物；
 ## 1-1 只有豌豆射手（`GetAwardSeedForLevel(1) = 1`），1-2 再加向日葵。
 ## 非冒险模式（`adventure_level <= 0`）视为全部植物可用。
+## 公式本体在 `PlayerProfile.plant_count_for_level()`，主菜单图鉴用同一份口径。
 func get_unlocked_plant_count() -> int:
-	var total := CardRegistry.get_data_count()
-	if adventure_level <= 0:
-		return total
-	var level := maxi(adventure_level, 1)
-	var area := floori(float(level - 1) / float(LEVELS_PER_AREA)) + 1
-	var sub := (level - 1) % LEVELS_PER_AREA + 1
-	var count := (area - 1) * 8 + sub
-	if sub >= 10:
-		count -= 2
-	elif sub >= 5:
-		count -= 1
-	return clampi(count, 1, total)
+	return PlayerProfile.plant_count_for_level(adventure_level, CardRegistry.get_data_count())
 
 
 ## 本关实际的卡槽格数：写了 [member card_slot_count] 就照它（特殊关写死），
@@ -707,6 +729,22 @@ func hint(text: String = "") -> void:
 	await _run_event(event, "提示：" + text)
 
 
+## 收起屏幕底部的提示条（`hint("")` 的同义写法，读流程时更直白，对齐 Dream `hide_hint()`）
+func hide_hint() -> void:
+	await hint("")
+
+
+## 底部**小**提示条（原版 `MESSAGE_STYLE_HINT_FAST`：贴底、5 秒自己收起、不占流程）
+##
+## 与 [method hint] 的区别：那条是通栏教程条、要自己收；这条是战斗中随手一句
+## （原版「捡到第一枚金币」那种）。不需要 await，调用即弹。
+func fast_hint(text: String) -> void:
+	if _host == null or not is_instance_valid(_host):
+		return
+	if _host.has_method("show_tutorial_hint_fast"):
+		_host.show_tutorial_hint_fast(text)
+
+
 ## 关卡戴夫对话：播完一段台词（逐句点击 / 空格推进）才继续流程
 ##
 ## [param lines] 每项 `{"text": String, "event": StringName}`；`event` 可省，非空时宿主在
@@ -872,6 +910,24 @@ func hide_arrow() -> void:
 	await _run_event(BattleEventArrow.new(), "收起箭头")
 
 
+## 箭头指向一块**能种下 plant_id 的草地**（plant_id 空 = 随便一块空草地）
+##
+## 对齐 Dream `arrow_lawn()`：落点由宿主每帧重找（格子被占了就跟着换一块），
+## 关卡脚本只写「指草坪」。
+func arrow_lawn(plant_id: StringName = &"") -> void:
+	var event := BattleEventArrow.new()
+	event.target = BattleEventArrow.Target.LAWN
+	event.plant_id = plant_id
+	await _run_event(event, "箭头指向草地")
+
+
+## 箭头指向草坪上第一株还活着的植物（对齐 Dream `arrow_plant()`）
+func arrow_plant() -> void:
+	var event := BattleEventArrow.new()
+	event.target = BattleEventArrow.Target.PLANT
+	await _run_event(event, "箭头指向草坪上的植物")
+
+
 ## 教程专属：草皮闪烁（原版「点草地种下种子」那一步整条草皮一明一暗）
 func sod_flash(active: bool = true) -> void:
 	var event := BattleEventSodFlash.new()
@@ -937,6 +993,15 @@ func wait_dig_all() -> void:
 		"等待玩家铲光草坪")
 
 
+## 等场上出现第一只僵尸（超时也放行；对齐 Dream `wait_zombie_appear()`）
+##
+## 给「僵尸一来就收提示条 / 放下一句台词」用：[param timeout] 默认 30 秒，
+## 到点还没等到就不卡流程（首波 18 秒 + 旗帜波前的波动都在这个窗口里）。
+func wait_zombie_appear(timeout: float = 30.0) -> void:
+	await _wait_action(BattleEventWaitAction.Kind.ZOMBIE_APPEAR, 1, &"", 0, timeout,
+		"等待第一只僵尸出现")
+
+
 ## 流程中途直接摆植物（原版 `Board::NewPlant()`）：不花阳光、不经过卡槽
 ##
 ## 进关就该在那儿的（1-5 铲子教学那 3 株豌豆射手）别用这里，写 `_init()` 的 `initial_plants`：
@@ -984,6 +1049,55 @@ func is_cleared() -> bool:
 	if _host.has_method("is_level_cleared"):
 		return bool(_host.is_level_cleared())
 	return false
+
+
+## 冒险**另一关**有没有通关过（对齐 Dream `is_level_success(level_save_key)`）
+##
+## 本作存档按「关号 + 周目」记、不用存档名：1-1 = 1 …… 5-10 = 50（[member adventure_level] 同口径）。
+## 给「本关演不演某段要看前置关通没通过」用：
+##   if is_adventure_level_cleared(12):    ## 2-2 打过 → 商店已经开门
+##       ...
+## [param round_index] 1 = 首周目（与 [method is_cleared] 同口径，查首周目那份记录）。
+func is_adventure_level_cleared(level_number: int, round_index: int = 1) -> bool:
+	if level_number <= 0:
+		return false
+	var dir := UserManager.get_current_user_dir()
+	if dir.is_empty():
+		return false
+	return AdventureSave.load_from_dir(dir).is_cleared(level_number, maxi(round_index, 1))
+#endregion
+
+
+#region 一关专属的胜负 / 格子限种（观星这类关卡挂在这里，跨关复用的别抄进各关）
+
+## 本关是否用「关卡自己的判胜条件」替代「最后一波清完就赢」（原版 `Challenge::Update()` 的轮询关）
+##
+## true 时流程每帧问一次 [method is_custom_victory_met]，达标立刻判胜 ——
+## 也就是说这类关**不必等出怪走到最后一波**（观星：星星轮廓点种满就赢）。
+func has_custom_victory() -> bool:
+	return false
+
+
+## 关卡自定义判胜条件现在达没达成（只有 [method has_custom_victory] 为 true 时会被问）
+func is_custom_victory_met() -> bool:
+	return false
+
+
+## 波次全打完、僵尸也清光了，但自定义判胜条件还没达成时，判负还是照常判胜
+##
+## 默认 false（照常判胜）；观星这类「有限波次内要达标」的关覆写成 true。
+func loses_when_waves_cleared() -> bool:
+	return false
+
+
+## 格子级的种植限制（原版 `Board::CanPlantAt()` 里按关卡模式挡的那几支）：
+## 返回非空 = 这一格不能种这张卡，串就是拒因；默认什么都不挡。
+##
+## 与 `BattleManager.get_place_reject_reason()` 里那些系统规则（越界 / 已有植物 / 墓碑…）并列，
+## 由 [`BattleManager`](../battle_manager.gd) 在解出植物定义之后问一次。
+## [param lane] 行（0 起）、[param col] 列（0 起）。
+func get_cell_plant_reject_reason(_def: PlantDef, _lane: int, _col: int) -> String:
+	return ""
 #endregion
 
 
@@ -1048,6 +1162,10 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 		flow.use_health_skip = false
 		flow.wave_interval_seconds = 20.0
 		flow.wave_interval_range_seconds = 0.0
+	## 关卡自定义判胜（观星：轮廓点种满就赢，不等最后一波）：接上就每帧问一次
+	if has_custom_victory():
+		flow.victory_provider = is_custom_victory_met
+		flow.lose_on_waves_cleared = loses_when_waves_cleared()
 
 
 #region 流程钩子（子类按需覆写；默认什么都不做）

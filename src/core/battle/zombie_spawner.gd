@@ -165,7 +165,8 @@ func _build_wave_plan() -> void:
 				manager.level.adventure_level, manager.round_index,
 				wave, is_flag, total, _rng,
 				manager.level.zombie_points_multiplier,
-				manager.level.respect_zombie_first_wave),
+				manager.level.respect_zombie_first_wave,
+				{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss}),
 			wave, total, manager.round_index))
 
 
@@ -203,6 +204,8 @@ func _build_survival_plan(stage: int) -> void:
 					"absolute_wave_index": stage * total + wave,
 					"survival_points": true,
 					"allow_missing_fill": not endless,
+					"mini_boss": manager.level.is_mini_boss,
+					"final_boss": manager.level.is_final_boss,
 				}),
 			wave, total, manager.round_index))
 
@@ -219,7 +222,8 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 			manager.level.adventure_level, manager.round_index,
 			wave, is_flag, total, _rng,
 			manager.level.zombie_points_multiplier,
-			manager.level.respect_zombie_first_wave)
+			manager.level.respect_zombie_first_wave,
+			{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss})
 		ids = manager.level.decorate_wave(ids, wave, total, manager.round_index)
 	manager.level.spawn_wave_zombies(self, ids, wave, is_flag)
 #endregion
@@ -315,3 +319,4 @@ func _row_allows(zombie_id: StringName, row: int, wave_index: int,
 		return row > 0 and row < rows - 1
 	return true
 #endregion
+

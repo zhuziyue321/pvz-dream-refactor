@@ -57,11 +57,6 @@ const ORIGINAL_VIEW_WIDTH := 800.0
 const CAPACITY := 10
 const CAPACITY_LITTLE_TROUBLE := 15
 const CAPACITY_BIG := 18
-## 触发大容量的关卡（`IsLittleTroubleLevel` / `IsStormyNightLevel` / `IsBungeeBlitzLevel`）
-const LITTLE_TROUBLE_LEVEL := 25
-const STORMY_NIGHT_LEVEL := 40
-const BUNGEE_BLITZ_LEVEL := 45
-const FINAL_BOSS_LEVEL := 50
 ## 2x2 大僵尸（原版 `Is2x2Zombie`）
 const BIG_ZOMBIE_IDS: Array[StringName] = [&"pvz:gargantuar", &"pvz:redeye_gargantuar"]
 
@@ -128,7 +123,7 @@ func build(all_ids: Array[StringName]) -> int:
 	clear()
 	if _manager == null:
 		return 0
-	if _adventure_level() == FINAL_BOSS_LEVEL:
+	if _manager.level != null and _manager.level.is_final_boss:
 		return 0
 	var summary := _count_types(all_ids)
 	var total: int = summary["total"]
@@ -209,7 +204,7 @@ func _ordered_ids(counts: Dictionary) -> Array[StringName]:
 func _preview_capacity() -> int:
 	if _is_little_trouble():
 		return CAPACITY_LITTLE_TROUBLE
-	if _is_stormy_night() or ZombieWaves.is_mini_boss_level(_adventure_level()):
+	if _is_stormy_night() or _is_mini_boss():
 		return CAPACITY_BIG
 	return CAPACITY
 
@@ -225,7 +220,7 @@ func _find_and_place(zombie_id: StringName, grid: Array) -> void:
 		grid[cell.x - 1][cell.y - 1] = true
 	_place(zombie_id, cell.x, cell.y)
 	## 蹦极狂欢：同一行再补两只（原版 `IsBungeeBlitzLevel()`）
-	if zombie_id == ZOMBIE_BUNGEE and _adventure_level() == BUNGEE_BLITZ_LEVEL:
+	if zombie_id == ZOMBIE_BUNGEE and _manager.level != null and _manager.level.is_bungee_blitz:
 		_place(ZOMBIE_BUNGEE, 1, cell.y)
 		_place(ZOMBIE_BUNGEE, 2, cell.y)
 
@@ -443,16 +438,19 @@ func _is_fog_stage() -> bool:
 	return _manager.get_map() != null and _manager.get_map().is_fog()
 
 
-## 原版 `IsStormyNightLevel()`：冒险 4-10
+## 原版 `IsStormyNightLevel()`：关卡数据 `has_storm`（冒险 4-10）
 func _is_stormy_night() -> bool:
-	return _adventure_level() == STORMY_NIGHT_LEVEL
+	return _manager != null and _manager.level != null and _manager.level.has_storm
 
 
-## 原版 `IsLittleTroubleLevel()`：冒险 3-5 / 迷你游戏「小小大僵尸」（关卡脚本写 `is_little_trouble`）
+## 原版 `IsMiniBossLevel()`：关卡数据 `is_mini_boss`（1-10 / 2-10 / 3-10 / 4-10）
+func _is_mini_boss() -> bool:
+	return _manager != null and _manager.level != null and _manager.level.is_mini_boss
+
+
+## 原版 `IsLittleTroubleLevel()`：关卡数据 `is_little_trouble`（3-5 / 迷你游戏「小小大僵尸」）
 func _is_little_trouble() -> bool:
-	if _manager != null and _manager.level != null and _manager.level.is_little_trouble:
-		return true
-	return _adventure_level() == LITTLE_TROUBLE_LEVEL
+	return _manager != null and _manager.level != null and _manager.level.is_little_trouble
 
 
 ## 本关僵尸缩放（`BattleLevel.zombie_scale`）：预览与场上同一份口径

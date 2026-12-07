@@ -75,6 +75,8 @@ const POOL_SHADING_NIGHT := "res://assets/image/background/pool_shading_night.pn
 const POOL_CAUSTIC := "res://pak/images/pool_caustic_effect.jpg"
 ## 三层合成 + 水波 UV 扰动的 shader（原版 `PoolEffectDraw()` / `UpdateWaterEffect()` 的逐像素版）
 const POOL_WATER_SHADER := "res://src/battle/maps/shaders/pool_water.gdshader"
+## 水面时间轴的原版口径：逻辑帧 100 tick/秒（`SexyAppBase` 的 `mFrameTime = 10`）
+const POOL_TICKS_PER_SECOND := 100.0
 #endregion
 
 #region 雾（原版 `Board::StageHasFog()` + `mFogOffset` / `ClearFogAroundPlant()`）
@@ -159,6 +161,10 @@ var cell_height: float = 100.0
 var roof_slope: bool = false
 ## 水道行号（泳池 / 浓雾是 [2, 3]；其余空）
 var pool_rows: Array[int] = []
+## 水面材质（没有水面时为 null）：每帧把 `pool_ticks` 写进去
+var _pool_material: ShaderMaterial = null
+## 水面时间轴已经走到第几逻辑帧（原版 `mPoolCounter`；本节点不在树上时自然停表）
+var _pool_ticks := 0.0
 
 @onready var background: TextureRect = $Background
 @onready var terrain: Control = $Terrain
@@ -435,16 +441,28 @@ func set_sod_flash(active: bool) -> void:
 		return
 	_sod_flash = active
 	_sod_flash_seconds = 0.0
-	set_process(active or _fog_field != null)
+	set_process(active or _fog_field != null or _pool_material != null)
 	_apply_sod_flash(active)
 
 
-## 每帧推进：草皮闪烁相位 + 雾的淡入 / 吹散 / 回长
+## 每帧推进：草皮闪烁相位 + 水面时间轴 + 雾的淡入 / 吹散 / 回长
 func _process(delta: float) -> void:
 	if _sod_flash:
 		_sod_flash_seconds += delta
 		_apply_sod_flash(true)
+	_advance_pool(delta)
 	_advance_fog(delta)
+
+
+## 水面时间轴：照原版 `mPoolCounter` 按 100 tick/秒累加，再写进 shader。
+##
+## 不用 shader 的 `TIME`：原版这个计数器是**逻辑帧**，暂停 / 判负过场（原版那几处条件）
+## 会停表；这里本节点一进 `get_tree().paused` 就不 `_process`，同样停下来。
+func _advance_pool(delta: float) -> void:
+	if _pool_material == null or delta <= 0.0:
+		return
+	_pool_ticks += delta * POOL_TICKS_PER_SECOND
+	_pool_material.set_shader_parameter("pool_ticks", _pool_ticks)
 
 
 ## 把灰度写到每一层草皮；关掉时恢复原色
@@ -577,7 +595,8 @@ func needs_flower_pot() -> bool:
 ## 只在泳池场地（后院 / 浓雾）出现；夜晚（浓雾）换 night 版贴图。
 ##
 ## 三层（底色 / 明暗 / 焦散）+ 水波 UV 扰动全在一张 shader 里合成，
-## 节点就一个 `PoolWater`（原版也是一次 `PoolEffectDraw()` 画完三层）。
+## 节点就一个 `PoolWater`（原版也是一次 `PoolEffectDraw()` 画完三层）；
+## 白天再补一层常驻波光 `PoolSparkly`（原版 `PARTICLE_POOL_SPARKLY`）。
 func _build_pool_water() -> void:
 	if terrain == null:
 		return
@@ -585,6 +604,9 @@ func _build_pool_water() -> void:
 	_remove_child_named(terrain, "PoolBase")
 	_remove_child_named(terrain, "PoolShading")
 	_remove_child_named(terrain, "PoolWater")
+	_remove_child_named(terrain, "PoolSparkly")
+	_pool_material = null
+	_pool_ticks = 0.0
 	if not is_pool_stage():
 		return
 	var water := _add_terrain_texture("PoolWater",
@@ -592,6 +614,20 @@ func _build_pool_water() -> void:
 	if water == null:
 		return
 	water.material = _make_pool_material()
+	_pool_material = water.material as ShaderMaterial
+	if _pool_material != null:
+		_pool_material.set_shader_parameter("pool_ticks", 0.0)
+		set_process(true)
+	## 波光只有白天泳池有（原版 `mBackground == BACKGROUND_3_POOL` 才加）
+	if not is_night():
+		_add_pool_sparkly()
+
+
+## 白天泳池的常驻波光：压在植物下面（`Terrain` 层、水面之后）
+func _add_pool_sparkly() -> void:
+	var sparkly := PoolSparkly.attach(terrain)
+	if sparkly == null:
+		Log.warn("BattleMap：泳池波光没建起来（缺贴图）")
 
 
 ## 水面 shader 材质：底色走节点自己的贴图，明暗层 / 焦散 / 昼夜当 uniform 传
@@ -652,7 +688,6 @@ func _build_fog() -> void:
 	if effects == null or not is_fog():
 		return
 	_remove_child_named(effects, "FogOverlay")
-	_fog_left_column = _resolve_fog_left_column(_fog_stage_level)
 	var field := Control.new()
 	field.name = &"FogField"
 	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -708,22 +743,14 @@ func _teardown_fog() -> void:
 	_fog_sprites.clear()
 	_fog_alpha.clear()
 	_fog_looks.clear()
-	set_process(_sod_flash)
+	set_process(_sod_flash or _pool_material != null)
 
 
-## 本关的雾从哪一列开始（原版 `Board::LeftFogColumn()`：31 → 6、32~36 → 5、37~40 → 4）
-func _resolve_fog_left_column(level: int) -> int:
-	if level <= 31:
-		return 6
-	if level <= 36:
-		return 5
-	return 4
-
-
-## 由 `BattleManager` 在进关前写（雾的左沿按冒险关号分档）
-func set_fog_stage_level(level: int) -> void:
+## 由 `BattleManager` 在进关前写（左沿列由关卡数据 `BattleLevel.fog_left_column()` 给，地图不再认关号）
+func set_fog_stage_level(level: int, left_column: int = 0) -> void:
 	_fog_stage_level = level
-	_fog_left_column = _resolve_fog_left_column(level)
+	if left_column > 0:
+		_fog_left_column = left_column
 
 
 ## 当前雾浓度（0~1）；没有雾返回 0
@@ -862,6 +889,12 @@ func get_ice_min_x(row: int) -> float:
 ## 某个 x 在不在冰上
 func has_ice_at(row: int, x: float) -> bool:
 	return _ice_trail.has_ice(row, x) if _ice_trail != null else false
+
+
+## 火爆辣椒：把这一行的冰道压到 20 tick 化完（原版 `mIceTimer[row] = min(..., 20)`）
+func melt_ice_row(row: int) -> void:
+	if _ice_trail != null:
+		_ice_trail.melt(row)
 #endregion
 
 

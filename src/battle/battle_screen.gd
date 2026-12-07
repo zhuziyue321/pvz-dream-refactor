@@ -101,8 +101,6 @@ const GAME_OVER_MENU_OFFSET := Vector2(635.0, -10.0)
 ## 植物锚点 = 格子左上（R2GA 场景原点就是 reanim 原点），所以悬停格子中心时它正对格子。
 ## 缩放保持 1.0：跟手这株必须和种下去的**一样大**，原版也不缩。
 const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
-## 教程提示条 / 箭头场景
-const TUTORIAL_ADVICE_SCENE := "res://src/battle/tutorial/tutorial_advice.tscn"
 ## 进关「{用户名}的房子」白字（原版 `MessageWidget` 的 HOUSE_NAME 档）
 const HOUSE_NAME_NOTICE_SCENE := "res://src/battle/hud/house_name_notice.tscn"
 ## 没有用户档时的兜底名字（与主菜单的同名常量同口径）
@@ -111,9 +109,6 @@ const PLACEHOLDER_PLAYER_NAME := "玩家"
 ## 由 R2GA 烤成一条整轴动画，三张字卡的出现 / 弹跳 / 缩放全在轨道里
 ## （转换口径见 `docs/模块/植物.md` §3，产物与其他一次性特效同放 `assets/reanim/effects/`）
 const READY_SET_SCENE := "res://assets/reanim/effects/ready_set_plant/StartReadySetPlant.tscn"
-## 坚果保龄球的红色发射线（原版 `IMAGE_WALLNUT_BOWLINGSTRIPE` 22x502 画在 (268, 77)）
-const BOWLING_STRIPE_TEXTURE := "res://pak/images/Wallnut_bowlingstripe.png"
-const BOWLING_STRIPE_POSITION := Vector2(268.0, 77.0)
 ## R2GA 产物里的动画名：这条 reanim 没有 `anim_*` 分段，整条时间轴就叫 `ALL_ANIMS`
 const READY_SET_ANIMATION := &"ALL_ANIMS"
 ## 原版 `CutScene::Update()`：`AddReanimation(400, 324, RENDER_LAYER_SCREEN_FADE, REANIM_READYSETPLANT)`
@@ -127,18 +122,8 @@ const READY_SET_SOUND := "res://pak/sounds/readysetplant.ogg"
 const LOOT_SCENE := "res://src/battle/loot/loot_drop.tscn"
 ## 卡面场景：种子包类战利品直接掉整张卡（原版 `DrawSeedPacket()`，不套礼盒）
 const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
-## 砸罐子：罐子里崩出的可用种子包，落点相对罐子底边中点（卡面 50×70，左上角坐标）
-const POT_PACKET_START_OFFSET := Vector2(-25.0, -215.0)
-const POT_PACKET_REST_OFFSET := Vector2(-25.0, -178.0)
-## 无尽砸罐子：一轮清完到下一轮罐子落下之间停多久（原版 `mNextSurvivalStageCounter = 500` 的一半，
-## 本作没有那段 tick 计时，留 1 秒让「挑战更多花瓶」看得清）
-const POT_ENDLESS_GAP_SECONDS := 1.0
-## 压在植物 / 罐子 / 僵尸之上、HUD 之下（草坪层的道具，跟地图走）
-const POT_PACKET_Z_INDEX := 3000
 ## 战利品掉在棋盘上的位置兜底（最后一只僵尸的位置取不到时 = 草坪中央）
 const LOOT_FALLBACK_CELL := Vector2(400.0, 300.0)
-## 「指植物」的箭头锚点：植物原点是脚下，往上抬到头顶（箭头悬在头顶、尖朝下）
-const PLANT_ARROW_HEAD_OFFSET := Vector2(0.0, -46.0)
 ## 战利品在棋盘上的可落范围（点在屏幕外就点不到了）
 const LOOT_BOARD_X_MIN := 80.0
 const LOOT_BOARD_X_MAX := 720.0
@@ -168,9 +153,8 @@ const ZOMBIE_COIN_DROP_RANGE := 30000
 ## 所以盆栽与巧克力两支恒为 0，「钻石」那一支退回金币）
 const ZOMBIE_COIN_GOLD_CHANCE := 250
 const ZOMBIE_COIN_SILVER_CHANCE := 2500
-## 首周目第 11 关（2-1）第 6 波后的第一枚钱必掉（原版把 `aDropHit` 直接写 1000）
-const ZOMBIE_COIN_FIRST_LEVEL := 11
-const ZOMBIE_COIN_FIRST_WAVE := 5
+## 首周目第 11 关（2-1）第 6 波后的第一枚钱必掉（原版把 `aDropHit` 直接写 1000）；
+## 「哪一关 / 第几波之后」由关卡数据 `BattleLevel.first_coin_after_wave` 给
 const ZOMBIE_COIN_FIRST_HIT := 1000
 ## 雪人僵尸倒地必掉的钻石数（原版 `DropLoot()`：`COIN_DIAMOND` × 4）
 const YETI_DIAMOND_COUNT := 4
@@ -186,8 +170,6 @@ const COIN_GROUND_Y_MAX := 521.0
 ## 落地高度 = 出生点 + 45 + Rand(20)（原版 `COIN_MOTION_COIN`）
 const COIN_GROUND_DROP := 45.0
 const COIN_GROUND_JITTER := 20
-## 小烦恼关（原版 `IsLittleTroubleLevel()`：冒险第 25 关 / 挑战「小烦恼」）只有 1/4 掉
-const LITTLE_TROUBLE_LEVEL := 25
 ## 点开后棋盘淡出的总时长（原版 `mBoardFadeOutCounter = 600` tick）
 const LOOT_FADE_SECONDS := 6.0
 ## 淡出里「转白」的那一段（原版 `DrawFadeOut()` 只取 counter 200..0）
@@ -297,44 +279,28 @@ var _almanac_returns_to_pause := false
 var _confirm_action: StringName = &""
 ## 本场选卡界面（`choose_card()` 期间存在，确认后销毁）
 var _chooser: SeedChooserScreen = null
-## 教程提示条 + 箭头（1-1 首次游玩时由流程事件逐句驱动）
-var _tutorial_advice: TutorialAdvice = null
+## 教程（1-1 / 1-2 / 1-5）：提示条 + 箭头 + 草皮闪烁 + 进度计数，全在导演里
+var _tutorial: TutorialDirector = null
 ## 展示僵尸阶段摆在街道上的预览群（相机归位时清掉）
 var _zombie_preview: ZombiePreview = null
-## 坚果保龄球发射红线（首周目 1-5 要等戴夫说到保龄球才显示）
-var _bowling_stripe: TextureRect = null
+## 坚果保龄球：红线 + 发射（原版 `IsWallnutBowlingLevel()` 那一支）
+var _bowling: BowlingMode = null
 ## 打僵尸：墓碑放怪 / 锤子命中
 var _whack: WhackAZombieDirector = null
 ## 打僵尸：锤子光标（UILayer，屏幕坐标）
 var _hammer: HammerCursor = null
-## 砸罐子：罐子层（批次 / 砸罐 / 内容放出；挂在本场景下，不占战斗管理器）
+## 砸罐子：罐子层 + 整关批次流程（挂在本场景下，不占战斗管理器）
 var _pots: ScaryPotDirector = null
 ## 砸罐子：草坪上还没捡的可用种子包（换批 / 退出时一起清）
-var _pot_packets: Array[SeedPacketWidget] = []
-## 我是僵尸：植物纸板盘 + 脑子导演
+## 我是僵尸：植物纸板盘 + 脑子 + 轮次流程
 var _izombie: IzombieDirector = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
-## 教程等待条件用的计数：捡起的卡 / 收走的阳光
-var _taken_cards: Dictionary = {}
-var _sun_collect_count := 0
-var _last_sun_value := -1
-## 铲子教学的计数：拿起过几次铲子 / 铲掉过几株植物（累计，教程只看增量）
-var _shovel_take_count := 0
-var _dug_plant_count := 0
-## 当前箭头指向（0 = 收起，1 = 卡，2 = 阳光，3 = 铲子）与目标
-var _arrow_target := 0
-var _arrow_plant_id: StringName = &""
-var _arrow_sun: Sun = null
-## 教程「种草」闪烁期是否已开（见 `set_tutorial_sod_flash()`）
-var _sod_flash_phase := false
 
 ## 失败过场是否已经起过（`_on_battle_ended` 可能被补发，只起一次）
 var _zombies_won_started := false
 ## 失败过场最后压在画面上的黑场（结算面板下面那层）
 var _zombies_won_fade: ColorRect = null
-## 教程教的是哪张卡：草皮闪烁判「手里拿的是不是它」（= 原版 `mTutorialState` 里那一步的对象）
-var _tutorial_packet_plant_id: StringName = &""
 
 
 func _ready() -> void:
@@ -354,10 +320,6 @@ func _ready() -> void:
 	_confirm_dialog.confirmed.connect(_on_confirm_accepted)
 	_confirm_dialog.canceled.connect(_on_confirm_canceled)
 	_hide_overlay()
-	_create_tutorial_ui()
-	ModLoader.events.subscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial, 0, self)
-	ModLoader.events.subscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial, 0, self)
-	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial, 0, self)
 
 	_entry = BattleLauncher.take()
 	if not _setup_level():
@@ -381,7 +343,7 @@ func _ready() -> void:
 		return
 	## 开局预置植物要在流程起播前就摆好（过场第一帧就得看得见，见 `initial_plants`）
 	_apply_initial_plants()
-	_create_bowling_markers()
+	_create_modes()
 	_create_spawner()
 	_create_sun_spawner()
 	_create_bullet_collision()
@@ -411,8 +373,6 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_update_tutorial_arrow()
-	_update_tutorial_sod_flash()
 	if _flow == null or _leaving:
 		return
 	_hud_accum += delta
@@ -702,8 +662,6 @@ func _create_manager() -> bool:
 	## 战利品落在最后一只僵尸倒下的地方（原版 `last_battle_finish_glo_pos`）
 	_manager.zombie_died.connect(_on_zombie_died_for_loot)
 	_manager.zombie_loot_requested.connect(_on_zombie_loot_requested)
-	## 铲子教学的「铲掉一株 / 铲光」按实际拔掉的植物计数
-	_manager.plant_removed.connect(_on_plant_removed_for_tutorial)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
 	## 进关默认落在原版过场起点（底图最左侧的房子）；关卡 `camera_init_x` 配了值就停在那儿
 	if _camera != null:
@@ -714,36 +672,32 @@ func _create_manager() -> bool:
 	return true
 
 
-## 坚果保龄球的发射红线（原版 `Challenge::Draw()`：`IMAGE_WALLNUT_BOWLINGSTRIPE` 画在 (268, 77)）
+## 建本关的「模式节点」：只有某些关 / 某个模式才成立的东西都住进各自的目录
+## （`src/battle/bowling` / `pot` / `whack` / `izombie` / `tutorial` / `boss`）。
 ##
-## 只做视觉提示，不参与判定；判定用 `BattleManager.BOWLING_MAX_COL = 2`。
-## 首周目 1-5 的红线要等戴夫在惊喜台词里说到「我们去玩保龄球！」才出现
-## （原版 `mShowBowlingLine` 由那句台词的 on_talk_event 打开）；重打 / 迷你游戏一进关就有。
-func _create_bowling_markers() -> void:
-	if _level_def == null or not _level_def.is_bowling or _map == null:
-		return
-	var texture := AssetRegistry.get_texture(BOWLING_STRIPE_TEXTURE)
-	if texture == null:
-		Log.error("战斗场景：坚果保龄球红线贴图缺失（%s）" % BOWLING_STRIPE_TEXTURE)
-		return
-	var stripe := TextureRect.new()
-	stripe.name = "BowlingStripe"
-	stripe.texture = texture
-	stripe.position = BOWLING_STRIPE_POSITION
-	stripe.size = texture.get_size()
-	stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stripe.z_index = -1
-	stripe.visible = not (_level_def.adventure_level == 5 and not is_level_cleared())
-	_bowling_stripe = stripe
-	var lawn := _map.get_lawn()
-	lawn.add_child(stripe)
-	lawn.move_child(stripe, 0)
+## 本函数只做「按关卡开关建节点 + 交给它管理器 / 关卡 / 宿主」；模式内部的流程与表现
+## 全在节点里。加新迷你游戏时**不要**往本脚本里加分支，照这些节点写一个新的。
+func _create_modes() -> void:
+	_tutorial = TutorialDirector.new()
+	_tutorial.name = "TutorialDirector"
+	add_child(_tutorial)
+	if not _tutorial.setup_mode(_manager, _level_def, self) or not _tutorial.mount(_overlay):
+		_tutorial.queue_free()
+		_tutorial = null
+
+	if _level_def != null and _level_def.is_bowling:
+		_bowling = BowlingMode.new()
+		_bowling.name = "BowlingMode"
+		add_child(_bowling)
+		if not _bowling.setup_mode(_manager, _level_def, self):
+			_bowling.queue_free()
+			_bowling = null
 
 
 ## 显示 / 隐藏保龄球红线（1-5 戴夫台词「我们去玩保龄球！」念到时显示；幂等）
 func show_bowling_stripe(visible: bool = true) -> void:
-	if _bowling_stripe != null and is_instance_valid(_bowling_stripe):
-		_bowling_stripe.visible = visible
+	if _bowling != null:
+		_bowling.show_stripe(visible)
 
 
 ## 建出怪执行器：本关允许种类取 `_level_def.allowed_zombies`，每波由关卡的
@@ -956,12 +910,9 @@ func _create_pot_system() -> void:
 	if not _pots.setup(_manager, self, _level_def.pot_batches):
 		_pots.queue_free()
 		_pots = null
-		return
-	_pots.seed_packet_dropped.connect(_on_pot_seed_packet_dropped)
-	_pots.sun_pot_dropped.connect(_on_pot_sun_dropped)
 
 
-## 建我是僵尸的导演（纸板植物盘 / 脑子 / 一轮吃完判定）
+## 建我是僵尸的导演（纸板植物盘 / 脑子 / 一轮吃完判定 / 整关流程）
 ##
 ## 与砸罐子同一分工：逻辑挂在场景下，场上东西由导演摆；不再画额外 UI。
 func _create_izombie_system() -> void:
@@ -975,177 +926,26 @@ func _create_izombie_system() -> void:
 		_izombie = null
 
 
-## 我是僵尸整关：摆盘 → 放 5 颗脑子 → 玩家放僵尸吃脑 → 普通关吃完判胜 / 无尽关换轮
-##
-## 原版解谜没有波次、没有小推车：僵尸走进房子不判负，只从场上消失（见
-## `BattleManager._on_zombie_reached_house()`），输只有一种可能——阳光花光且一只僵尸都放不出。
-func run_izombie_battle(endless: bool = false) -> void:
-	if _izombie == null:
-		Log.warn("战斗场景：不是我是僵尸关，流程被跳过")
-		return
-	if _flow != null and _flow.phase == BattleFlow.Phase.IDLE:
-		_flow.start_battle()
-	var stage := 0
-	while true:
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if not _izombie.start_round(stage):
-			return
-		if endless and stage > 0:
-			show_tutorial_hint_fast("第 %d 轮" % (stage + 1))
-		else:
-			show_tutorial_hint_fast("我是僵尸：吃掉所有脑子！")
-		await _wait_izombie_round()
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
-			return
-		if not endless:
-			if _flow != null:
-				_flow.finish_battle()
-			return
-		stage += 1
-		if _level_def != null:
-			_level_def.on_izombie_round_cleared(stage)
-		show_tutorial_hint_fast("第 %d 轮完成！" % stage)
-		await get_tree().create_timer(POT_ENDLESS_GAP_SECONDS, false).timeout
-
-
-## 等这一轮 5 颗脑子吃完；输 / 退出也立刻返回，别把流程挂死
-##
-## 死局兜底：场上没有僵尸、阳光又买不起最便宜的一张卡，且持续 4 秒（留时间捡场上
-## 已经掉的太阳），按「僵尸进屋」判负。原版解谜也是这样收场，不然会一直干等。
-func _wait_izombie_round() -> void:
-	var stuck_since := -1
-	while true:
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if _izombie == null or _izombie.is_round_cleared():
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.BATTLE \
-				and _is_izombie_stuck():
-			if stuck_since < 0:
-				stuck_since = Time.get_ticks_msec()
-			elif Time.get_ticks_msec() - stuck_since >= 4000:
-				show_tutorial_hint_fast("没有阳光了……")
-				_flow.notify_house_reached()
-				return
-		else:
-			stuck_since = -1
-		await get_tree().process_frame
-
-
-## 我是僵尸死局：没有活僵尸，阳光又买不起卡槽里最便宜的一张
-func _is_izombie_stuck() -> bool:
-	if _manager == null or _manager.seed_bank == null:
-		return false
-	if not _manager.get_zombies().is_empty():
-		return false
-	var cheapest := 1 << 30
-	for index in _manager.seed_bank.get_count():
-		var card := _manager.seed_bank.get_card(index)
-		if card != null:
-			cheapest = mini(cheapest, card.sun_cost)
-	if cheapest == 1 << 30:
-		return true
-	return _manager.seed_bank.sun < cheapest
-
-
-## 摆第 [param index] 批罐子（流程 `spawn_pots()` 调；第一批在戴夫开场前就摆）
-##
-## [param batches] 非空时先换一份配置（无尽关每轮按 `BattleLevel.get_pot_stage()` 递新盘）。
+#region 解谜模式转发（关卡脚本只认这几个名字，实现全在导演里）
+## 砸罐子：摆第 [param index] 批罐子（流程 `spawn_pots()` 调）
 func spawn_pot_batch(index: int, batches: Array = []) -> void:
-	if _pots == null:
-		Log.warn("战斗场景：不是砸罐子关，摆罐被跳过")
-		return
-	if not batches.is_empty():
-		_pots.set_batches(batches)
-	_pots.spawn_batch(index)
+	if _pots != null:
+		_pots.spawn_batch_with(index, batches)
 
 
 ## 砸罐子整关：开打 → 一批批清 → 批间清场 / 戴夫台词 / 摆下一批 → 判胜
-##
-## 原版时序（`Challenge::Update()` 2700 / 2800 那两段）：
-##   第 1 批清完 → 戴夫进场念「更多花瓶」→ 念到某句时摆第 2 批；
-##   第 2 批清完 → 戴夫念「最后一批」→ 摆第 3 批；
-##   第 3 批清完 → `SpawnLevelAward()`（4-5 的玉米卷已在 4-4 拿过，这里是分裂豌豆）。
-## 本作把「摆下一批」放在台词念完之后（延时差一次对话，其余一致）。
-##
-## [param endless] = true 走无尽（益智「花瓶终结者(无限)」）：一轮清完不判胜，
-## 清场、记轮数、喊一句「挑战更多花瓶」再摆下一轮，只有被僵尸进屋才结束。
-func run_pot_battle(_batches: Array = [], dialogs: Array = [], endless: bool = false) -> void:
-	if _pots == null:
-		Log.warn("战斗场景：不是砸罐子关，砸罐子流程被跳过")
-		return
-	if _flow != null and _flow.phase == BattleFlow.Phase.IDLE:
-		_flow.start_battle()
-	if endless:
-		await _run_pot_endless()
-		return
-	var configs: Array = _level_def.pot_batches
-	for index in configs.size():
-		if index > 0:
-			_pots.clear_field()
-			_clear_pot_packets()
-			var dialog_index := index - 1
-			if dialog_index < dialogs.size():
-				await play_dave_dialog(dialogs[dialog_index])
-				if _leaving or not is_instance_valid(self):
-					return
-			_pots.spawn_batch(index)
-		await _wait_pot_batch_cleared()
-		if _leaving or not is_instance_valid(self):
-			return
-	if _flow != null:
-		_flow.finish_battle()
+func run_pot_battle(batches: Array = [], dialogs: Array = [], endless: bool = false) -> void:
+	if _pots != null:
+		await _pots.run_battle(batches, dialogs, endless)
 
 
-## 无尽砸罐子：一轮一轮打（原版 `FadeOutLevel()` → `mNextSurvivalStageCounter` 那段）
-##
-## 每轮清完：记轮数（`BattleLevel.on_pot_round_cleared()`）→ 清场（植物 / 僵尸 / 地上种子包）
-## → 喊「挑战更多花瓶！N」→ 按 `BattleLevel.get_pot_stage()` 摆下一轮。
-## 无尽关永远不判胜，只有僵尸进屋才结束；轮数每轮都落盘，输了也不丢。
-func _run_pot_endless() -> void:
-	var round := 0
-	while true:
-		await _wait_pot_batch_cleared()
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
-			return
-		round += 1
-		if _level_def != null:
-			_level_def.on_pot_round_cleared(round)
-		_pots.clear_field()
-		_clear_pot_packets()
-		var config: Dictionary = _level_def.get_pot_stage(round) if _level_def != null else {}
-		if config.is_empty():
-			Log.error("砸罐子无尽：第 %d 轮没有罐子配置，流程停住" % (round + 1))
-			return
-		_pots.set_batches([config])
-		show_tutorial_hint_fast("挑战更多花瓶！%d" % (round + 1))
-		await get_tree().create_timer(POT_ENDLESS_GAP_SECONDS, false).timeout
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
-			return
-		_pots.spawn_batch(0)
+## 我是僵尸整关：摆盘 → 放 5 颗脑子 → 玩家放僵尸吃脑 → 普通关吃完判胜 / 无尽关换轮
+func run_izombie_battle(endless: bool = false) -> void:
+	if _izombie != null:
+		await _izombie.run_battle(endless)
+#endregion
 
 
-## 等这一批清完；失败 / 退出时也立刻返回，别把流程挂死
-func _wait_pot_batch_cleared() -> void:
-	while true:
-		if _leaving or _level_finished or not is_instance_valid(self):
-			return
-		if _pots == null:
-			return
-		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
-			return
-		if _pots.is_batch_cleared():
-			return
-		await get_tree().process_frame
 
 
 ## 锤子光标现在该不该露：操作已放开、空手、没被选卡 / 暂停 / 图鉴 / 设置挡着
@@ -1275,9 +1075,22 @@ func _create_placement_preview() -> void:
 	_placement_preview = PlantPlacementPreview.new()
 	_placement_preview.name = "PlantPlacementPreview"
 	_manager.get_battlefield().add_child(_placement_preview)
-	if not _placement_preview.setup(_manager):
+	if not _placement_preview.setup(_manager, _placement_reject_reason):
 		_placement_preview.queue_free()
 		_placement_preview = null
+
+
+## 「这一格能不能用这张卡」的统一出口：模式节点回答，普通关退回管理器
+##
+## `PlantPlacementPreview` 与 `_can_plant_hint` 都走这里，省得各自记一套模式分支。
+func _placement_reject_reason(card_index: int, lane: int, col: int) -> String:
+	if _bowling != null:
+		return _bowling.reject_reason(card_index, lane, col)
+	if _izombie != null:
+		return _izombie.reject_reason(card_index, lane, col)
+	if _manager == null:
+		return "战斗已经结束"
+	return _manager.get_place_reject_reason(card_index, lane, col)
 
 
 ## 收起目标格子幽灵（放下卡 / 换铲子 / 种下之后）
@@ -1355,6 +1168,51 @@ func _run_level_flow() -> void:
 ## 玩法代码仍走各自注入的引用，不从这里取；`_manager` 建好之前返回 null。
 func get_battle_manager() -> BattleManager:
 	return _manager
+
+
+## 模式节点（教程 / 保龄球 / 砸罐子 / 我是僵尸…）读宿主这几样东西；别让它们直接摸私有字段
+func get_battle_hud() -> BattleHud:
+	return _hud
+
+
+func get_battle_map() -> BattleMap:
+	return _map
+
+
+func get_seed_bank() -> SeedBank:
+	return _seed_bank
+
+
+func get_hand_system() -> HandSystem:
+	return _hand
+
+
+func get_sun_spawner() -> SkySunSpawner:
+	return _sun_spawner
+
+
+func get_ui_overlay() -> Control:
+	return _overlay
+
+
+## 本关定义（模式节点读自己的开关与配置，别让它们从管理器里摸）
+func get_battle_level() -> BattleLevel:
+	return _level_def
+
+
+## 玩家操作是否已放开（教程 / 过场里是锁着的）
+func is_operation_allowed() -> bool:
+	return _operation_allowed
+
+
+## 手持植物的跟手预览（砸罐子的可用种子包用它；与卡槽拿卡同一套）
+func make_plant_preview(card: CardDef) -> CanvasItem:
+	return _make_plant_preview(card)
+
+
+## 本场是不是该收手了（离场 / 已结算）；模式里的等待循环靠它兜底退出
+func is_battle_over() -> bool:
+	return _leaving or _result_panel.visible or _game_over_dialog.visible
 #endregion
 
 
@@ -1745,7 +1603,7 @@ func _on_coin_advice_check(_value: int, coin: CoinBase) -> void:
 func _can_show_coin_advice() -> bool:
 	if _entry.has("challenge_index"):
 		return false
-	if int(_entry.get("level", 0)) != ZOMBIE_COIN_FIRST_LEVEL:
+	if _level_def == null or _level_def.first_coin_after_wave <= 0:
 		return false
 	return int(_entry.get("round", 1)) <= 1
 
@@ -1944,16 +1802,16 @@ func _drop_zombie_coin(zombie: Zombie, reason: StringName = &"death") -> void:
 		return
 	if not _can_drop_loot():
 		return
-	var level := int(_entry.get("level", 0))
-	if _is_little_trouble_level() and randi() % 4 != 0:
+	var divisor := _level_def.coin_drop_divisor() if _level_def != null else 1
+	if divisor > 1 and randi() % divisor != 0:
 		return
-	if _manager != null and _manager.is_bowling_level():
+	if _bowling != null:
 		return
 	## 原版 `DropLoot()` 一进来就置 `mDroppedLoot`：这次没掷中也不会在倒地时再掷一次
 	zombie.mark_loot_dropped()
 	## 原版 `aDropHit` 按 `theDropFactor`（僵尸价值）放大阈值
 	var value := maxi(zombie.get_value(), 1)
-	var first := _is_first_zombie_coin(level)
+	var first := _is_first_zombie_coin()
 	var hit := ZOMBIE_COIN_FIRST_HIT if first else randi() % ZOMBIE_COIN_DROP_RANGE
 	var kind: StringName = &"gold"
 	if hit < ZOMBIE_COIN_GOLD_CHANCE * value:
@@ -2020,18 +1878,18 @@ func _drop_yeti_diamonds(zombie: Zombie) -> void:
 	Log.info("战斗场景：雪人掉钻石 ×%d" % YETI_DIAMOND_COUNT)
 
 
-## 2-1 那枚「必掉」的资格：首周目、正在打的第 11 关、第 6 波之后、还没掉过
-func _is_first_zombie_coin(level: int) -> bool:
-	if _first_coin_dropped or _entry.has("challenge_index"):
+## 2-1 那枚「必掉」的资格：关卡数据要求（`first_coin_after_wave`）、首周目、那一波之后、还没掉过
+func _is_first_zombie_coin() -> bool:
+	if _first_coin_dropped or _entry.has("challenge_index") or _level_def == null:
 		return false
-	if level != ZOMBIE_COIN_FIRST_LEVEL or _flow == null:
+	if _level_def.first_coin_after_wave <= 0 or _flow == null:
 		return false
-	if _flow.wave <= ZOMBIE_COIN_FIRST_WAVE:
+	if _flow.wave <= _level_def.first_coin_after_wave:
 		return false
 	var profile := UserManager.get_current_profile()
 	if profile != null and profile.finished_adventure > 0:
 		return false
-	return not AdventureProgress.is_replay(level)
+	return not AdventureProgress.is_replay(int(_entry.get("level", 0)))
 #endregion
 
 
@@ -2048,7 +1906,6 @@ func _wait(seconds: float) -> void:
 ## 600 tick：整段播胜利音乐；300 tick 补一口 `SOUND_LIGHTFILL`（纸条关不播）；
 ## 200 tick 后转白；同时 200 tick 起每 40 tick 把一辆没用的小推车换成金币。
 func _fade_out_level() -> void:
-	var level := int(_entry.get("level", 0))
 	var fade := _ensure_fade_rect()
 	fade.visible = true
 	fade.color = Color(1.0, 1.0, 1.0, 0.0)
@@ -2057,7 +1914,7 @@ func _fade_out_level() -> void:
 	await _wait(LOOT_LIGHTFILL_AT)
 	if not is_instance_valid(self) or _leaving:
 		return
-	if not (level in [9, 19, 29, 39, 49]):
+	if _level_def == null or not _level_def.is_note_level():
 		_play_sfx(SFX_LIGHTFILL)
 	await _wait(LOOT_FADE_SECONDS - LOOT_FADE_WHITE_SECONDS - LOOT_LIGHTFILL_AT)
 	if not is_instance_valid(self) or _leaving:
@@ -2101,14 +1958,6 @@ func _can_drop_loot() -> bool:
 	if profile != null and profile.finished_adventure > 0:
 		return true
 	return int(_entry.get("level", 0)) >= MOWER_COIN_MIN_LEVEL
-
-
-## 是不是「小烦恼」关（原版 `IsLittleTroubleLevel()`）：冒险 3-5 / 迷你游戏「小小大僵尸」。
-## 关卡脚本写了 `is_little_trouble` 就算；冒险 3-5 也写了标记，关卡号兜底留给旧存档。
-func _is_little_trouble_level() -> bool:
-	if _level_def != null and _level_def.is_little_trouble:
-		return true
-	return not _entry.has("challenge_index") and int(_entry.get("level", 0)) == LITTLE_TROUBLE_LEVEL
 
 
 ## 全屏白场（点开后棋盘被它盖住，颁奖屏再盖上来）
@@ -2458,8 +2307,8 @@ func _on_shovel_toggled(held: bool) -> void:
 		if _hud != null:
 			_hud.clear_shovel()
 		return
-	if held:
-		_shovel_take_count += 1
+	if held and _tutorial != null:
+		_tutorial.note_shovel_taken()
 	CoreEvents.emit(CoreEvents.HAND_SHOVEL_TOGGLED, {"held": held})
 	if held:
 		if _seed_bank != null:
@@ -2518,147 +2367,23 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 	if cell.x < 0:
 		return false
 	var index := int(item.payload)
-	## 坚果保龄球：手持卡点草坪 = 沿点击的行发射一颗坚果，不种进格子
-	if _manager.is_bowling_level():
-		if not _manager.get_bowling_launch_reject_reason(index, cell.y, cell.x).is_empty():
-			return false
-		return _manager.launch_bowling(index, cell.y, cell.x) != null
-	## 我是僵尸：点草坪 = 放一只僵尸（红线右侧；蹦极投到植物区）
-	if _manager.is_izombie_level():
-		if not _manager.get_izombie_place_reject_reason(index, cell.y, cell.x).is_empty():
-			return false
-		return _manager.place_izombie(index, cell.y, cell.x) != null
-	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
+	var reason := _placement_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
 		## 原版 `Board::MouseDownWithPlant`：不能种时弹一句快速字幕 —— 但只有**关卡自己**的
-		## 限种才弹（观星「你只能把星星果种子种在这里」），系统原因原版也不出字幕
-		var advice := _manager.get_place_advice(index, cell.y, cell.x)
+		## 限种才弹（观星「你只能把星星果种子种在这里」），系统原因原版也不出字幕；
+		## 放僵尸 / 发保龄坚果没有「种植物」这张表，不问
+		var advice := ""
+		if _bowling == null and _izombie == null:
+			advice = _manager.get_place_advice(index, cell.y, cell.x)
 		if not advice.is_empty():
 			show_tutorial_hint_fast(advice)
 		return false
+	## 坚果保龄球 = 沿点击的行发射；我是僵尸 = 放一只僵尸；其余 = 种进格子
+	if _bowling != null:
+		return _bowling.launch(index, cell.y, cell.x) != null
+	if _izombie != null:
+		return _izombie.place_card(index, cell.y, cell.x) != null
 	return _manager.place_plant(index, cell.y, cell.x) != null
-
-
-## 罐子里开出一株植物：在罐口上方崩一张**可用种子包**（原版 `COIN_USABLE_SEED_PACKET`）
-##
-## 原版这是一枚 `COIN_MOTION_FROM_PLANT` 的钱币，点开变成手持的种子包、随便找格子种；
-## 本作直接用卡面控件（传送带模式：不画价格、不看阳光），点一下就拿在手上。
-func _on_pot_seed_packet_dropped(plant_id: StringName, board_position: Vector2) -> void:
-	if _leaving or _level_finished or _manager == null:
-		return
-	var battlefield := _manager.get_battlefield()
-	if battlefield == null:
-		return
-	var card := CardRegistry.find(ModLoader.registries, plant_id)
-	if card == null:
-		Log.error("砸罐子：植物 %s 没有登记卡片，种子包没有崩出来" % String(plant_id))
-		return
-	var scene := load(PACKET_SCENE) as PackedScene
-	var packet := scene.instantiate() as SeedPacketWidget if scene != null else null
-	if packet == null:
-		Log.error("砸罐子：卡面场景取不到，种子包没有崩出来")
-		return
-	packet.name = "PotSeedPacket_%s" % String(plant_id)
-	packet.z_index = POT_PACKET_Z_INDEX
-	packet.position = board_position + POT_PACKET_START_OFFSET
-	battlefield.add_child(packet)
-	if not packet.setup(0, card):
-		packet.queue_free()
-		return
-	## 传送带卡面口径：不画价格（这是免费卡），也没有「刚能点」的白闪
-	packet.set_conveyor_mode()
-	packet.clicked.connect(_on_pot_packet_clicked.bind(packet))
-	_pot_packets.append(packet)
-	## 从罐口弹上来一点：原版钱币先往上抛 30~50 px 再停住
-	var tween := create_tween()
-	tween.tween_property(packet, "position", board_position + POT_PACKET_REST_OFFSET, 0.32) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-
-
-## 阳光罐砸开：按原版 `AddCoin(aXPos + 15*i, aYPos, COIN_SUN, COIN_MOTION_FROM_PLANT)` 冒阳光
-##
-## [param top_left] 是格子左上角（`ScaryPotDirector` 已经换算好），太阳根节点是 60x60 的中心。
-func _on_pot_sun_dropped(top_left: Vector2, count: int) -> void:
-	if _sun_spawner == null or _leaving or _level_finished:
-		return
-	for i in count:
-		_sun_spawner.spawn_from_plant(
-			top_left + Vector2(15.0 * i, 0.0) + Sun.CENTER_OFFSET, Sun.DEFAULT_VALUE)
-
-
-## 点草坪上的可用种子包：拿在手上（原版 `Board::MouseDown()` 的 `COIN_USABLE_SEED_PACKET` 分支）
-func _on_pot_packet_clicked(_index: int, packet: SeedPacketWidget) -> void:
-	if not _operation_allowed or _leaving or _level_finished:
-		return
-	if packet == null or not is_instance_valid(packet) or _hand == null:
-		return
-	var card := packet.card
-	if card == null or _hand.has_item():
-		return
-	var item := HeldItem.new()
-	item.setup(card.id, card.display_name, _on_hand_place_pot_plant)
-	## 字典标记「这是罐子里崩出来的」：换批清场时要把它收回（原版 `RefreshSeedPacketFromCursor()`）
-	item.payload = {"plant_id": card.plant_id, "pot_packet": true}
-	item.preview_node = _make_plant_preview(card)
-	item.cursor_offset = HAND_PREVIEW_OFFSET
-	item.hint_filter = _can_pot_plant_hint
-	if not _hand.take(item):
-		if item.preview_node != null and is_instance_valid(item.preview_node):
-			item.preview_node.free()
-		return
-	if item.preview_node is PlantAnimator:
-		(item.preview_node as PlantAnimator).play_static(card.thumbnail_animation)
-	_pot_packets.erase(packet)
-	packet.queue_free()
-
-
-## 手持「可用种子包」点草坪：空格就能种，不扣阳光、不进冷却（原版 `Plant::PlantInitialize` 直接种）
-func _on_hand_place_pot_plant(item: HeldItem, at: Vector2) -> bool:
-	if _manager == null or item == null or not _operation_allowed:
-		return false
-	if not (item.payload is Dictionary):
-		return false
-	var payload: Dictionary = item.payload
-	var plant_id := StringName(payload.get("plant_id", &""))
-	var map := _manager.get_map()
-	if map == null:
-		return false
-	var cell := map.get_cell_at(at)
-	if cell.x < 0:
-		return false
-	if _pots != null and _pots.pot_at_cell(cell.y, cell.x) != null:
-		return false
-	var plant := _manager.spawn_plant_at(plant_id, cell.y, cell.x)
-	if plant == null:
-		return false
-	PlantingEffect.spawn(_manager.get_battlefield(), plant.position, plant_id,
-		map.is_pool_cell(cell.x, cell.y), map.needs_flower_pot())
-	return true
-
-
-## 操作提示：手里这张可用种子包能种在哪（空格、没罐子、行已铺草皮）
-func _can_pot_plant_hint(cell: Vector2i) -> bool:
-	if _manager == null or not _operation_allowed or cell.x < 0:
-		return false
-	if _pots != null and _pots.pot_at_cell(cell.y, cell.x) != null:
-		return false
-	var map := _manager.get_map()
-	if map == null or not map.can_use_row(cell.y):
-		return false
-	return _manager.get_plant_at(cell.y, cell.x) == null
-
-
-## 换批 / 退出时清掉草坪上还没捡的种子包，手里拿的那张也一起收回
-func _clear_pot_packets() -> void:
-	for packet: SeedPacketWidget in _pot_packets:
-		if packet != null and is_instance_valid(packet):
-			packet.queue_free()
-	_pot_packets.clear()
-	if _hand != null and _hand.has_item():
-		var item := _hand.get_item()
-		if item != null and item.payload is Dictionary \
-				and bool((item.payload as Dictionary).get("pot_packet", false)):
-			_hand.clear()
 
 
 ## 手持铲子点草坪：这一格有植物就拔掉（铲子一次一株，用完自动放下）
@@ -2687,12 +2412,8 @@ func _on_hand_dig(_item: HeldItem, at: Vector2) -> bool:
 func _can_plant_hint(cell: Vector2i, card_index: int) -> bool:
 	if _manager == null or not _operation_allowed or cell.x < 0:
 		return false
-	## 坚果保龄球：能点的是「前三列里任意一行」，框照点击判定画，不按格子占用算
-	if _manager.is_bowling_level():
-		return _manager.get_bowling_launch_reject_reason(card_index, cell.y, cell.x).is_empty()
-	if _manager.is_izombie_level():
-		return _manager.get_izombie_place_reject_reason(card_index, cell.y, cell.x).is_empty()
-	return _manager.get_place_reject_reason(card_index, cell.y, cell.x).is_empty()
+	## 坚果保龄球 / 我是僵尸：能点的不是格子，是「前三列任意一行」「红线右侧」
+	return _placement_reject_reason(card_index, cell.y, cell.x).is_empty()
 
 
 ## 操作提示：这一格有没有能铲的东西（与 `_on_hand_dig` 同一口径）
@@ -2823,7 +2544,7 @@ func _play_zombies_won_cutscene() -> void:
 	## 教程箭头 / 提示条收掉：原版 `TutorialArrowRemove()` 那段在 `Zombie::WalkIntoHouse()` 里是
 	## 注释掉的（`StartZombiesWon()` 也没收），但本作的提示条挂在 `Overlay`(4096) 上，会压在血字
 	## (4094) 之上，冻结后一直挡着 —— 这里按「过场里不留教程 UI」处理（差异见 `模块/失败过场.md`）
-	if _tutorial_advice != null and is_instance_valid(_tutorial_advice):
+	if _tutorial != null:
 		show_tutorial_hint("")
 		point_tutorial_arrow(0, &"")
 	## 原版 `DrawHouseDoorBottom()` / `DrawHouseDoorTop()`：只在 `SCENE_ZOMBIES_WON` 里画
@@ -2942,58 +2663,30 @@ func _shake_zombies_won(splash: Node2D, seconds: float) -> void:
 #endregion
 
 
-#region 1-1 教程 / 演出宿主能力（关卡脚本只认这几个方法）
-## 建教程提示条：挂在 Overlay 上（HUD 之上），内部自己吃 IGNORE，不会挡草坪点击
-func _create_tutorial_ui() -> void:
-	var instance := AssetRegistry.instantiate(TUTORIAL_ADVICE_SCENE)
-	_tutorial_advice = instance as TutorialAdvice
-	if _tutorial_advice == null:
-		Log.error("战斗场景：教程提示条场景实例化失败（%s）" % TUTORIAL_ADVICE_SCENE)
-		if instance != null:
-			instance.free()
-		return
-	_overlay.add_child(_tutorial_advice)
-
-
+#region 1-1 教程 / 演出宿主能力（关卡脚本只认这几个方法；实现全在 `TutorialDirector`）
 ## 提示条显示一句台词（空串 = 收起）
 func show_tutorial_hint(text: String) -> void:
-	if _tutorial_advice != null:
-		_tutorial_advice.show_advice(text)
+	if _tutorial != null:
+		_tutorial.show_advice(text)
 
 
 ## 底部小提示条（原版 `MESSAGE_STYLE_HINT_FAST`）：5 秒后自己收起，不占流程
 func show_tutorial_hint_fast(text: String) -> void:
-	if _tutorial_advice != null and is_instance_valid(_tutorial_advice):
-		_tutorial_advice.show_fast_hint(text)
+	if _tutorial != null:
+		_tutorial.show_fast_hint(text)
 
 
 ## 箭头指向：0 = 收起，1 = 卡槽里的植物卡，2 = 场上的阳光，3 = 卡槽右边的铲子，
 ## 4 = 一块能种 `plant_id` 的草地（格心），5 = 草坪上第一株活着的植物
-##
-## 指向某张卡时同时让那张卡按原版 `SeedPacket::Draw()` 的 PICK_UP 状态闪
-## （`GetFlashingColor(mMainCounter, 75)`）；箭头移开 / 收起即停 —— 与原版
-## `TUTORIAL_LEVEL_1_PICK_UP_PEASHOOTER` 的状态进出同拍。
 func point_tutorial_arrow(target: int, plant_id: StringName) -> void:
-	_arrow_target = target
-	_arrow_plant_id = plant_id
-	if target == 0:
-		_arrow_sun = null
-		if _tutorial_advice != null:
-			_tutorial_advice.hide_pointer()
-	if target == 1:
-		## 记住教程教的是哪张卡：草皮闪烁判「手里拿的是不是它」
-		_tutorial_packet_plant_id = plant_id
-	if _hud != null:
-		_hud.set_tutorial_flash(plant_id if target == 1 else &"")
-	if target != 0:
-		_update_tutorial_arrow()
+	if _tutorial != null:
+		_tutorial.point_at(target, plant_id)
 
 
 ## 教程专属：按关卡给的落点掉一颗阳光，顺便记下箭头要跟的那颗
 func spawn_tutorial_sun(position: Vector2, value: int) -> void:
-	if _sun_spawner == null:
-		return
-	_arrow_sun = _sun_spawner.spawn_tutorial(position, value)
+	if _tutorial != null:
+		_tutorial.spawn_sun(position, value)
 
 
 ## 摆上本关的「开局预置植物」（`BattleLevel.initial_plants`）：装配完管理器就调，流程起播前
@@ -3029,100 +2722,15 @@ func spawn_system_plants(plant_id: StringName, cells: Array[Vector2i]) -> void:
 		_manager.spawn_plant_at(plant_id, cell.y, cell.x)
 
 
-## 教程「种草」闪烁期开 / 关：这一段里**只要手里拿着教程那张卡**，草皮就一明一暗
-##
-## 对应原版 `SeedPacket::MouseDown` → `SetTutorialState(TUTORIAL_LEVEL_1_PLANT_PEASHOOTER)`
-## 进这个状态（`Board::DrawBackdrop()` 开始把草皮按 `GetFlashingColor()` 再画一遍），
-## 种下 / 把卡放回 / 教程结束离开这个状态就停。所以是「跟着手里那张卡」，不是「跟着流程走了几步」——
-## 玩家拿起第二株豌豆射手、或者 4 秒窗口里提前拿卡，草皮照样要闪。
+## 教程「种草」闪烁期开 / 关（细节见 `TutorialDirector.set_sod_flash()`）
 func set_tutorial_sod_flash(active: bool) -> void:
-	_sod_flash_phase = active
-	_update_tutorial_sod_flash()
+	if _tutorial != null:
+		_tutorial.set_sod_flash(active)
 
 
-## 每帧（`_process`）与开关时都调一次：手里拿着教程那张卡 → 草皮闪
-func _update_tutorial_sod_flash() -> void:
-	if _map == null or not is_instance_valid(_map):
-		return
-	_map.set_sod_flash(_sod_flash_phase and _is_holding_tutorial_card())
-
-
-## 手里拿着的卡是不是教程教的那张
-func _is_holding_tutorial_card() -> bool:
-	if _tutorial_packet_plant_id == &"" or _seed_bank == null:
-		return false
-	var card := _seed_bank.get_card(_seed_bank.selected_index)
-	return card != null and card.plant_id == _tutorial_packet_plant_id
-
-
-## 教程等待条件的唯一数据源：kind 与 `BattleEventWaitAction.Kind` 同序
-## 0 = 捡卡，1 = 种植物，2 = 收阳光，3 = 阳光余额，4 = 拿铲子，5 = 铲植物，6 = 铲光草坪，
-## 7 = 场上有没有僵尸（第一只僵尸出现）
+## 教程等待条件的唯一数据源；kind 与 `BattleEventWaitAction.Kind` 同序
 func get_tutorial_progress(kind: int, plant_id: StringName) -> Dictionary:
-	match kind:
-		0:
-			var taken := 0
-			if plant_id == &"":
-				for value: int in _taken_cards.values():
-					taken += value
-			else:
-				taken = int(_taken_cards.get(plant_id, 0))
-			## 玩家手快「拿卡 → 种下」连着点完时，种下也算捡过卡（Dream `_wait_select_plant` 同口径）
-			return {"count": maxi(taken, _count_plants(plant_id))}
-		1:
-			return {"count": _count_plants(plant_id)}
-		2:
-			return {"count": _sun_collect_count}
-		3:
-			return {"value": _seed_bank.sun if _seed_bank != null else 0}
-		4:
-			return {"count": _shovel_take_count}
-		5:
-			return {"count": _dug_plant_count}
-		6:
-			return {"count": 1 if _count_all_plants() == 0 else 0}
-		7:
-			## 场上还站着几只僵尸（`wait_zombie_appear()` 只看「有没有」，见事件脚本的 `_satisfied`）
-			return {"count": _count_zombies()}
-	return {}
-
-
-func _count_plants(plant_id: StringName) -> int:
-	if _manager == null or plant_id == &"":
-		return 0
-	var count := 0
-	for plant: Plant in _manager.get_plants():
-		if plant != null and is_instance_valid(plant) and plant.id == plant_id:
-			count += 1
-	return count
-
-
-## 草坪上还剩几株植物（铲子教学「铲光」用；不分种类）
-func _count_all_plants() -> int:
-	if _manager == null:
-		return 0
-	var count := 0
-	for plant: Plant in _manager.get_plants():
-		if plant != null and is_instance_valid(plant):
-			count += 1
-	return count
-
-
-## 场上还站着几只僵尸（`wait_zombie_appear()` 的「第一只僵尸出现」判据）
-func _count_zombies() -> int:
-	if _manager == null:
-		return 0
-	var count := 0
-	for zombie: Zombie in _manager.get_zombies():
-		if zombie != null and is_instance_valid(zombie):
-			count += 1
-	return count
-
-
-## 铲子教学计数：只有「被铲掉」的植物才算（被吃 / 被炸不算，原版也只看铲子那一路）
-func _on_plant_removed_for_tutorial(plant: Plant) -> void:
-	if plant != null and plant.death_cause == &"shovel":
-		_dug_plant_count += 1
+	return _tutorial.get_progress(kind, plant_id) if _tutorial != null else {}
 
 
 ## 放开玩家操作（教程排在开战之前，靠这一步把草坪打开）
@@ -3593,132 +3201,6 @@ func is_level_cleared() -> bool:
 	return save.is_cleared(level, 1)
 
 
-## 每帧重算箭头落点：卡槽栏会滑入 / 窗口会改尺寸、阳光会掉下来，所以要跟着走
-func _update_tutorial_arrow() -> void:
-	if _tutorial_advice == null:
-		return
-	if _arrow_target == 1:
-		var rect := _tutorial_card_rect(_arrow_plant_id)
-		if rect.size.x <= 0.0:
-			return
-		## 原版箭头系统原点 = 种子包左上角（`TutorialArrowShow(mSeedBank->mX + packet.mX, ...)`）
-		_tutorial_advice.point_at_seed_packet(_arrow_local(rect.position))
-	elif _arrow_target == 2 and _arrow_sun != null and is_instance_valid(_arrow_sun):
-		## 阳光在世界画布上（受相机平移），先换成屏幕位置再进提示条
-		_tutorial_advice.point_at_sun(
-				_arrow_local(_arrow_sun.get_global_transform_with_canvas().origin))
-	elif _arrow_target == 3 and _hud != null:
-		## 铲子：原版 `TutorialArrowShow(shovelRect.x + w/2 - 25, shovelRect.y + h - 65)`
-		## （`Board::SetTutorialState` 的 TUTORIAL_SHOVEL_PICKUP 分支）
-		var rect := _hud.get_shovel_rect()
-		if rect.size.x <= 0.0:
-			return
-		var origin := Vector2(rect.position.x + rect.size.x * 0.5 - 25.0,
-			rect.position.y + rect.size.y - 65.0)
-		_tutorial_advice.point_at_shovel(_arrow_local(origin))
-	elif _arrow_target == 4:
-		## 草地上能种这一格：每帧重找（玩家把格子占了就自动换一块）
-		var screen_point := _tutorial_lawn_screen_point(_arrow_plant_id)
-		if screen_point.x < 0.0:
-			return
-		_tutorial_advice.point_at_point(_arrow_local(screen_point))
-	elif _arrow_target == 5:
-		var plant := _tutorial_first_plant()
-		if plant == null or not is_instance_valid(plant):
-			return
-		_tutorial_advice.point_at_point(_arrow_local(
-			plant.get_global_transform_with_canvas().origin + PLANT_ARROW_HEAD_OFFSET))
-
-
-## 「指草地」这一支：找一块能种下 [param plant_id] 的格子，返回格心的屏幕坐标；
-## 找不到返回 (-1, -1)。挑格顺序照原版教程的观感：先中间几行、再从第 3 列往两边铺。
-func _tutorial_lawn_screen_point(plant_id: StringName) -> Vector2:
-	if _manager == null:
-		return Vector2(-1.0, -1.0)
-	var map := _manager.get_map()
-	if map == null:
-		return Vector2(-1.0, -1.0)
-	var rows := _manager.get_row_count()
-	for lane: int in [2, 1, 3, 0, 4]:
-		if lane < 0 or lane >= rows or not map.can_use_row(lane):
-			continue
-		for col: int in [2, 1, 3, 0, 4, 5, 6, 7, 8]:
-			if col < 0 or col >= BattleManager.PLANT_COLUMNS:
-				continue
-			if _manager.get_plant_at(lane, col) != null:
-				continue
-			if not _is_lawn_cell_plantable(lane, col, plant_id):
-				continue
-			return map.get_global_transform_with_canvas() * map.get_cell_center(col, lane)
-	return Vector2(-1.0, -1.0)
-
-
-## 这一格能不能种下这种植物（「指草地」用；只判地形能不能容它，不判阳光 / 冷却）
-##
-## [param plant_id] 空 = 只要是个空草地就算。
-func _is_lawn_cell_plantable(lane: int, _col: int, plant_id: StringName) -> bool:
-	if plant_id == &"" or _manager == null:
-		return true
-	var def := PlantRegistry.find(ModLoader.registries, plant_id)
-	if def == null:
-		return true
-	var map := _manager.get_map()
-	if map == null:
-		return true
-	## 水生植物只有泳池行放得下
-	if def.is_aquatic() and not map.is_pool_row(lane):
-		return false
-	return true
-
-
-## 草坪上第一株还活着的植物（「指植物」用；没有返回 null）
-func _tutorial_first_plant() -> Plant:
-	if _manager == null:
-		return null
-	for plant: Plant in _manager.get_plants():
-		if plant != null and is_instance_valid(plant):
-			return plant
-	return null
-
-
-## 屏幕坐标 → 提示条控件的局部坐标
-##
-## `Control` 没有 `Node2D` 的 `to_local()`；卡槽在 `HudLayer`、提示条在 `UILayer`、阳光在
-## 默认画布（带相机变换），三者坐标系互不相干。调用方各自先换成屏幕坐标（卡槽层没有变换，
-## `get_global_rect()` 就是屏幕坐标），这里再用「含画布变换的全局变换」求逆落进提示条自己那儿。
-func _arrow_local(screen_point: Vector2) -> Vector2:
-	if _tutorial_advice == null or not is_instance_valid(_tutorial_advice):
-		return screen_point
-	return _tutorial_advice.get_global_transform_with_canvas().affine_inverse() * screen_point
-
-
-## 某张植物卡在屏幕上的矩形；卡槽栏还没建 / 没有这张卡返回空矩形
-func _tutorial_card_rect(plant_id: StringName) -> Rect2:
-	if _hud == null:
-		return Rect2()
-	return _hud.get_card_rect(plant_id)
-
-
-func _on_card_taken_for_tutorial(payload: Dictionary) -> void:
-	var id := StringName(payload.get("card_id", &""))
-	_taken_cards[id] = int(_taken_cards.get(id, 0)) + 1
-	## 原版拿起种子包就离开 PICK_UP 状态（`SeedPacket::MouseDown` →
-	## `SetTutorialState(TUTORIAL_LEVEL_1_PLANT_PEASHOOTER)` → `TutorialArrowRemove()`）：
-	## 指着这张卡的箭头与卡面闪烁同拍收掉，别跟着手一直指
-	if _arrow_target == 1 and id == _arrow_plant_id:
-		point_tutorial_arrow(0, &"")
-
-
-func _on_card_used_for_tutorial(payload: Dictionary) -> void:
-	var id := StringName(payload.get("card_id", &""))
-	_taken_cards[id] = maxi(int(_taken_cards.get(id, 0)), 1)
-
-
-func _on_sun_changed_for_tutorial(payload: Dictionary) -> void:
-	var value := int(payload.get("value", 0))
-	if _last_sun_value >= 0 and value > _last_sun_value:
-		_sun_collect_count += 1
-	_last_sun_value = value
 #endregion
 
 

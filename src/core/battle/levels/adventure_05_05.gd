@@ -66,6 +66,8 @@ func _init() -> void:
 	allowed_zombies = [&"pvz:normal", &"pvz:flag", &"pvz:cone", &"pvz:bucket", &"pvz:ladder"]
 	## 蹦极闪电战出怪点数 ×2（原版 `Board::PickZombieWaves()` 的同一支）
 	zombie_points_multiplier = 2.0
+	## 蹦极狂欢：出怪预览给每只蹦极在同一行补两只（原版 `IsBungeeBlitzLevel()`）
+	is_bungee_blitz = true
 	## 传送带关：不选卡、没有阳光账户、不掉天降阳光
 	can_choose_cards = false
 	starting_sun = 0

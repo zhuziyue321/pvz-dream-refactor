@@ -124,9 +124,6 @@ var is_imitater_copy := false
 var imitater_target: StringName = &""
 ## 待机用的动作名（阳光菇长大后切成 `bigidle`；默认 `idle`）
 var idle_role := PlantDef.ROLE_IDLE
-## 我是僵尸的「纸板植物」（原版 `BITVARIATION_IZOMBIE`）：棕褐色剪影、不产阳光；
-## 向日葵被啃掉血时掉阳光（见 `_on_izombie_damaged`）
-var _izombie_paper := false
 
 ## 外部给的闪白强度（0~1；产阳光的「憋亮」走这里）
 var _flash_amount := 0.0
@@ -411,17 +408,6 @@ func set_imitater_copy(value: bool, less_washed: bool = false) -> void:
 		animator.modulate = tint
 
 
-## 我是僵尸的纸板植物：原版 `IZombieDrawPlant()` 的四层棕褐剪影，这里用 `modulate` 近似
-func set_izombie_paper(value: bool) -> void:
-	_izombie_paper = value
-	if animator != null:
-		animator.modulate = Color(0.88, 0.74, 0.56, 1.0) if value else Color.WHITE
-
-
-func is_izombie_paper() -> bool:
-	return _izombie_paper
-
-
 ## 碾压（原版 `Plant::Squish()`）：不扣血，按规则改成「整株压扁 / 触发爆炸 / 免疫」
 ##
 ## 压扁伤害由冰车等载具用 `DamageKeys.TYPE_SQUISH` 发；这一钩子把血条完全让开，
@@ -477,29 +463,6 @@ func _squish() -> void:
 ## 被压扁了没有（僵尸不再啃它、别的系统也别再把它当活植物）
 func is_squished() -> bool:
 	return _squished
-
-
-## 我是僵尸：向日葵每掉 40 血掉一颗阳光（原版 `Zombie::EatPlant()` 的
-## `IZombiePlantDropRemainingSun()` 每 40 血一档；啃到 0 也算一档）
-func _on_damaged(damage: Dictionary) -> void:
-	if not _izombie_paper or id != &"pvz:sunflower":
-		return
-	var applied := int(damage.get(DamageKeys.APPLIED, 0))
-	if applied <= 0:
-		return
-	var after := int(damage.get(DamageKeys.HEALTH, get_health()))
-	var before := after + applied
-	@warning_ignore("integer_division")
-	var drops := maxi(before / 40 - maxi(after, 0) / 40, 0)
-	if drops <= 0:
-		return
-	for index in drops:
-		CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
-			"position": position + Vector2(5.0 * index, 0.0) + Sun.CENTER_OFFSET,
-			"value": Sun.DEFAULT_VALUE,
-			"scale": 1.0,
-			"plant": self,
-		})
 
 
 ## 被僵尸咬一口：整株 additive 闪一下白 + 待机动画定住 0.5 秒

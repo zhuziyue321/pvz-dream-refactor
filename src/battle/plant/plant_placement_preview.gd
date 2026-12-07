@@ -25,6 +25,9 @@ const GHOST_TINT := Color(1.0, 1.0, 1.0, 100.0 / 255.0)
 var _manager: BattleManager = null
 ## 本关地图（格子几何直接问它）
 var _map: BattleMap = null
+## 「这一格能不能用这张卡」的判定出口（砸罐子 / 保龄球 / 我是僵尸各自由模式节点回答；
+## 没注入时退回管理器的普通种植判定）
+var _reason_provider := Callable()
 ## 当前预览的卡槽下标（-1 = 没有预览）
 var _card_index := -1
 ## 幽灵的动画实例（定格在 idle 首帧）
@@ -34,13 +37,14 @@ var _zombie_animator: ZombieAnimator = null
 var _is_zombie := false
 
 
-## 装配：接上管理器（要求它已经带地图）；失败返回 false（已打日志）
-func setup(manager: BattleManager) -> bool:
+## 装配：接上管理器（要求它已经带地图）；[param reason_provider] = `(card_index, lane, col) -> String`
+func setup(manager: BattleManager, reason_provider: Callable = Callable()) -> bool:
 	if manager == null or manager.get_map() == null:
 		Log.error("植物落点预览：管理器或地图为空，预览不可用")
 		return false
 	_manager = manager
 	_map = manager.get_map()
+	_reason_provider = reason_provider
 	visible = false
 	set_process(false)
 	return true
@@ -127,10 +131,8 @@ func _sync_target() -> void:
 		visible = false
 		return
 	var reason := ""
-	if _manager.is_izombie_level():
-		reason = _manager.get_izombie_place_reject_reason(_card_index, cell.y, cell.x)
-	elif _manager.is_bowling_level():
-		reason = _manager.get_bowling_launch_reject_reason(_card_index, cell.y, cell.x)
+	if _reason_provider.is_valid():
+		reason = String(_reason_provider.call(_card_index, cell.y, cell.x))
 	else:
 		reason = _manager.get_place_reject_reason(_card_index, cell.y, cell.x)
 	if not reason.is_empty():
@@ -138,7 +140,7 @@ func _sync_target() -> void:
 		return
 	var anchor := _map.get_plant_anchor(cell.x, cell.y)
 	if _is_zombie:
-		## 原版 `mPosX = GridToPixelX(col) - 30`；蹦极落在格中心（`BattleManager.place_izombie()`
+		## 原版 `mPosX = GridToPixelX(col) - 30`；蹦极落在格中心（`IzombieDirector.place_card()`
 		## 里同一口径），这里用 -30 的近似已经够看
 		position = Vector2(anchor.x - 30.0, _map.get_zombie_y(anchor.x - 30.0, cell.y))
 	else:

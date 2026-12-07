@@ -9,7 +9,7 @@ extends BattleLevel
 ##   · 允许的僵尸：普通 / 路障 / 铁桶 / 撑杆跳 / 读报（旗帜僵尸由旗帜波固定放）；
 ##   · 旗帜波之后 45 秒才来下一波（原版 `ZOMBIE_COUNTDOWN_BEFORE_FLAG`）。
 ##
-## 点击草坪不是种植：`BattleManager.launch_bowling()` 会在点击的那一行放出一颗
+## 点击草坪不是种植：`BowlingMode.launch()` 会在点击的那一行放出一颗
 ## `BowlingNut`，沿行向右滚，撞到僵尸后向相邻行弹开（规则见 `docs/模块/坚果保龄球.md`）。
 
 
