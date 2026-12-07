@@ -16,8 +16,13 @@ const BALL_X := 455.0
 const BALL_Y_OFFSET := -90.0
 ## 开死亡演出那发爆炸（原版 `BossStartDeath()`：`AddTodParticle(700, 150, 400000, ...)`）
 const EXPLOSION_SOUND := "res://pak/sounds/bossexplosion.ogg"
-## 同一拍还播僵尸喊叫（原版 `FOLEY_GARGANTUDEATH`）
+## 同事还播僵尸喊叫（原版 `FOLEY_GARGANTUDEATH`）
 const DEATH_FOLEY := "res://pak/sounds/gargantudeath.ogg"
+## 死亡动画里那 8 发小爆炸（原版 `PlayDeathAnim()` 的 `PARTICLE_BOSS_EXPLOSION`）
+const SMALL_EXPLOSION_SOUND := "res://pak/sounds/bossexplosion.ogg"
+## 僵王投放的蹦极：起始高度 / 下落速度（原版 `mAltitude = mPosY - 30`、8 px/tick）
+const BUNGEE_START_HEIGHT := 30.0
+const BUNGEE_DROP_SPEED := 800.0
 
 var _boss: Zombie = null
 ## 场上那一颗火 / 冰球（原版只留一个 `mBossFireBallReanimID`，吐新球时先把旧的销毁）
@@ -78,6 +83,8 @@ func services() -> Dictionary:
 		&"kill_all": Callable(self, "burn_all_except_boss"),
 		&"kill_balls": Callable(self, "destroy_balls"),
 		&"boss_explosion": Callable(self, "boss_explosion"),
+		&"boss_small_explosion": Callable(self, "boss_small_explosion"),
+		&"boss_shake": Callable(self, "boss_shake"),
 		&"boss_defeated": Callable(self, "notify_defeated"),
 	}
 
@@ -130,10 +137,13 @@ func spawn_zombie(zombie_id: StringName, lane: int, x: float) -> Zombie:
 
 ## 蹦极：三只分别吊到 `col` / `col+1` / `col+2`，每只在这一列里按原版权重挑格
 ## （原版 `BossBungeeSpawn()` → `PickBungeeZombieTarget(mTargetCol + i)`，行不固定）
+##
+## 僵王投放的蹦极起始高度只有 30 px（原版 `mAltitude = mPosY - 30`，8 px/tick 落，约 4 tick），
+## 不是波次蹦极从 600 px 吊下来的那套。
 func spawn_bungee(col: int) -> Zombie:
 	var cell := manager.pick_bungee_target([], col)
 	if cell.x < 0:
-		cell = Vector2i(col, manager.spawn_rng.randi_range(0, maxi(manager.get_row_count() - 1, 0)))
+		cell = Vector2i(col, manager.get_spawn_rng().randi_range(0, maxi(manager.get_row_count() - 1, 0)))
 	var row := cell.y
 	var zombie := ZombieRegistry.create_zombie(manager.registries, &"pvz:bungee")
 	if zombie == null or zombie.bungee == null:
@@ -142,6 +152,8 @@ func spawn_bungee(col: int) -> Zombie:
 	zombie.from_wave = 0
 	zombie.set_cell(row)
 	zombie.bungee.target_cell = cell
+	zombie.bungee.start_height = BUNGEE_START_HEIGHT
+	zombie.bungee.dive_seconds = BUNGEE_START_HEIGHT / BUNGEE_DROP_SPEED
 	var x := 700.0
 	var map := manager.get_map()
 	var y := float(row) * 100.0
@@ -180,6 +192,9 @@ func destroy_balls() -> void:
 
 
 ## 火 / 冰球压植物：球心与本行植物框中心横向差 ≤ `BossBall.SQUISH_HALF_WIDTH`
+##
+## 顺带照原版 `UpdateBossFireball()` 压推车：同一行、`mPosX > aPosX && mPosX < aPosX + 50`
+## 的车直接 `SquishMower()`（屋顶买了清洁车才会有车，没车时这段是空转）。
 func squish_plants_at_ball(lane: int, x: float) -> void:
 	for plant: Plant in manager.get_plants():
 		if not is_instance_valid(plant) or not plant.is_alive() or plant.lane != lane:
@@ -188,6 +203,10 @@ func squish_plants_at_ball(lane: int, x: float) -> void:
 		if absf(rect.get_center().x - x) <= BossBall.SQUISH_HALF_WIDTH \
 				and x >= rect.position.x - 20.0 and x <= rect.position.x + rect.size.x + 20.0:
 			plant.die()
+	var mower := manager.get_mower_for_lane(lane)
+	if mower != null and is_instance_valid(mower) \
+			and mower.position.x > x and mower.position.x < x + 50.0:
+		mower.squish_by_ball()
 
 
 ## 开死亡演出时清场（原版 `BossStartDeath()` 烧掉除自己以外的所有僵尸）
@@ -204,6 +223,30 @@ func boss_explosion() -> void:
 	BossParticles.explode(manager.get_battlefield(), BossParticles.EXPLOSION_AT)
 	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(EXPLOSION_SOUND))
 	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(DEATH_FOLEY))
+
+
+## 死亡动画里的小爆炸（原版 `PlayDeathAnim()` 的僵王分支：8 个定时点各放一发，
+## 位置随机撒在 `(600~750, 50~300)`，渲染层同样压顶）
+func boss_small_explosion() -> void:
+	var battlefield := manager.get_battlefield()
+	if battlefield == null:
+		return
+	var rng := manager.get_spawn_rng()
+	var at := Vector2(rng.randf_range(600.0, 750.0), rng.randf_range(50.0, 300.0))
+	BossParticles.explode(battlefield, at)
+	SoundManager.play_sfx_with_pool(AssetRegistry.get_audio(SMALL_EXPLOSION_SOUND))
+
+
+## 原版 `Board::ShakeBoard(1, n)`：落地 / 砸车 / 死亡收尾的抖屏
+func boss_shake() -> void:
+	var source: Node = _boss if _boss != null and is_instance_valid(_boss) else null
+	if source == null:
+		source = manager.get_battlefield()
+	if source == null or not source.is_inside_tree():
+		return
+	var camera := source.get_viewport().get_camera_2d() as BattleCamera
+	if camera != null:
+		camera.shake(Vector2(2.0, -3.0), 0.2)
 
 
 ## 头收回完毕：本关判胜（胜负不再看波次）

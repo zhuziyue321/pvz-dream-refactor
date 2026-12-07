@@ -64,6 +64,31 @@ func _ready() -> void:
 	if bungee != null and bungee.bungee != null:
 		_expect(bungee.bungee.target_cell.x == 0, "蹦极落在目标列（%s）"
 			% str(bungee.bungee.target_cell))
+		## 原版 `BossBungeeSpawn()`：`mAltitude = mPosY - 30`，8 px/tick，四帧就落地
+		_expect(is_equal_approx(bungee.bungee.start_height, BossServices.BUNGEE_START_HEIGHT)
+			and bungee.bungee.dive_seconds < 0.1, "僵王蹦极只从 30 px 起吊")
+
+	## 原版 `BossBungeeLeave()`：收队时把被黄油定住的那几只直接 `DieWithLoot()`
+	var buttered: Zombie = manager.boss.spawn_bungee(3) if manager.boss != null else null
+	_expect(buttered != null and buttered.bungee != null, "第二只蹦极生成")
+	if buttered != null and boss.boss != null:
+		buttered.apply_butter(5.0)
+		_expect(buttered.is_buttered(), "第二只蹦极被黄油定住")
+		boss.boss._kill_buttered_bungees()
+		_expect(not buttered.is_alive() or buttered.is_queued_for_deletion(), "收队时被黄油的蹦极当场死")
+
+	## 火球压推车：原版 `UpdateBossFireball()` → `SquishMower()`（屋顶关要先有车）
+	manager.roof_cleaner_owned = true
+	manager._create_mowers()
+	var mower := manager.get_mower_for_lane(0)
+	_expect(mower != null, "临时补一辆推车（%s）" % str(mower))
+	if mower != null:
+		mower.position.x = 60.0
+		manager.boss.squish_plants_at_ball(0, 20.0)
+		_expect(mower.state == LawnMower.State.SQUISHED, "火球压到同格推车 → SQUISHED")
+		_expect(mower._animator != null
+			and mower._animator.scale.is_equal_approx(LawnMower.SQUISH_SCALE),
+			"压扁后缩放 0.85×0.22")
 	_finish()
 
 
@@ -123,6 +148,8 @@ func _probe_boss() -> void:
 	_expect(manager.get_boss() == boss, "get_boss() 取得到")
 	_expect(boss.position == Vector2.ZERO, "僵王站位 (0,0)")
 	_expect(boss.z_index == ZombieBossComponent.TOP_Z_INDEX, "僵王在最高渲染层")
+	## 驾驶员：原版 `BossSetup()` 的 `AttachReanim(REANIM_BOSS_DRIVER, Boss_head2, 28, -84)`
+	_expect(boss.boss._driver != null and boss.boss._driver.is_inside_tree(), "驾驶员挂在 Boss_head2 上")
 	_expect(boss.get_max_health() == 40000, "僵王 40000 血（%d）" % boss.get_max_health())
 	_expect(boss.get_attack_rect() == Rect2(), "僵王没有攻击框")
 	var rect := boss.get_zombie_rect()
@@ -148,6 +175,23 @@ func _probe_boss() -> void:
 	_expect(boss.take_damage(DamageKeys.create(5000, null, 0, DamageKeys.TYPE_NORMAL)) == 35000,
 		"低头时正常扣血")
 	_expect(boss.get_health() == 35000, "扣到 35000（%d）" % boss.get_health())
+
+	## 阶段 1 破损贴图：原版 `EffectedByDamage()` 跨过 4/5（32000）当帧换 damage1
+	boss.take_damage(DamageKeys.create(5000, null, 0, DamageKeys.TYPE_NORMAL))
+	await _wait(0.2)
+	_expect(boss.boss._stage == 1, "血 30000 → 第 1 阶段（%d）" % boss.boss._stage)
+	var head_sprite := boss.animator.get_node_or_null("Body/Boss_head") as Sprite2D
+	_expect(head_sprite != null and head_sprite.texture != null
+		and head_sprite.texture.resource_path.ends_with("Zombie_boss_head_damage1.png"),
+		"阶段 1 换上 head_damage1")
+	## 冰球眼发光：原版 `BossHeadAttack()` 把 `Boss_eyeglow_red` 换成蓝图，火球还原
+	boss.boss._override_glow(false)
+	var eye := boss.animator.get_node_or_null("Body/Boss_eyeglow_red") as Sprite2D
+	_expect(eye != null and eye.texture != null
+		and eye.texture.resource_path.ends_with("Zombie_boss_eyeglow_blue.png"), "冰球把眼发光换蓝")
+	boss.boss._override_glow(true)
+	_expect(eye != null and eye.texture != null
+		and not eye.texture.resource_path.ends_with("Zombie_boss_eyeglow_blue.png"), "火球把眼发光换回红")
 
 	## 台上先放一只普通僵尸：死亡演出会把它烧掉
 	var bystander := manager.spawn_summoned_zombie(&"pvz:normal", 3, Vector2(300.0, 0.0), 0)

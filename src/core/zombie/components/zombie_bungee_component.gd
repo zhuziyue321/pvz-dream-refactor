@@ -23,6 +23,14 @@ extends Node
 const ENTRY_HEIGHT := 600.0
 ## 降落时长（原版 3000 / 8 px per tick = 375 tick）
 const DIVE_SECONDS := 3.75
+
+## 这一只的进场高度与降落时长（由投放方改；默认 600 px / 3.75 秒）。
+##
+## 僵王 `BossBungeeSpawn()` 写 `mAltitude = mPosY - 30`：只有 30 px 高、8 px/tick 落，
+## 约 4 tick（0.04 秒）就落地，和波次蹦极从 600 px 高空吊下来完全不是一回事。
+var start_height := ENTRY_HEIGHT
+## 从 `start_height` 落到地面的时长（投放方按 30 px / 800 px/s 折算，约 0.0375 秒）
+var dive_seconds := DIVE_SECONDS
 ## 落地停留（原版 `mPhaseCounter = 300`）
 const IDLE_SECONDS := 3.0
 ## 升空时长（原版 `mAltitude += 8` 到 600）
@@ -124,7 +132,7 @@ func _begin() -> void:
 	_zombie.position = Vector2(x, y)
 	_zombie.set_motion_hold(true)
 	_zombie.set_eat_blocked(true)
-	_zombie.set_visual_offset(-ENTRY_HEIGHT)
+	_zombie.set_visual_offset(-start_height)
 	if _zombie.shadow != null:
 		_zombie.shadow.visible = false
 	_zombie.play_bungee_drop()
@@ -132,7 +140,7 @@ func _begin() -> void:
 		_stage_carry(x, lane)
 	_zombie.visible = true
 	_phase = Phase.DIVING
-	_timer = DIVE_SECONDS
+	_timer = dive_seconds
 	_play(SOUND_SCREAMS[randi() % SOUND_SCREAMS.size()])
 
 
@@ -169,7 +177,7 @@ func _process(delta: float) -> void:
 	match _phase:
 		Phase.DIVING:
 			_timer -= delta
-			_height = ENTRY_HEIGHT * clampf(_timer / DIVE_SECONDS, 0.0, 1.0)
+			_height = start_height * clampf(_timer / maxf(dive_seconds, 0.001), 0.0, 1.0)
 			_zombie.set_visual_offset(-_height)
 			if _timer <= 0.0:
 				_land()

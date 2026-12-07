@@ -124,6 +124,12 @@ func remove_shown_prefix(prefix: StringName) -> void:
 	_apply_mask()
 
 
+## 某个 track 现在挂的贴图（原版没有对应接口；覆盖前先存一份，之后好还原）
+func get_track_texture(node_name: StringName) -> Texture2D:
+	var sprite := _sprite_cache.get(String(node_name)) as Sprite2D
+	return sprite.texture if sprite != null else null
+
+
 ## 运行时替换某个 track 的贴图（原版 `SetImageOverride()`；传 null 清掉覆盖回到动画原图）
 func set_texture_override(node_name: StringName, texture: Texture2D) -> void:
 	var text := String(node_name)
@@ -142,18 +148,23 @@ func set_texture_override(node_name: StringName, texture: Texture2D) -> void:
 ## 所以挂件自己的贴图坐标是按僵尸原点写死的；这里跟着 track 的「位移 / 旋转变化量」走，
 ## 不是把挂件原点直接放到 track 上 —— 否则旗杆会整体往右下挪一大截、歪得离谱。
 ## 绘制层级跟着 track 走（原版 `mRenderInBack`：旗手和旗一起画在身体后面）。
-func attach_to_track(node: Node2D, track: StringName, offset: Vector2 = Vector2.ZERO) -> void:
+func attach_to_track(node: Node2D, track: StringName, offset: Vector2 = Vector2.ZERO,
+		scale: float = 1.0, behind: bool = true) -> void:
 	if node == null or _body == null:
 		return
 	if node.get_parent() != _body:
 		_body.add_child(node)
 	var track_sprite := _sprite_cache.get(String(track)) as Sprite2D
 	if track_sprite != null:
-		_body.move_child(node, track_sprite.get_index())
+		## 原版 `DrawRenderGroup()`：`mRenderInBack` 的 track 先画挂件再画自己（挂件在后面），
+		## 其余 track 先画自己再画挂件（挂件压在上面）
+		var index := track_sprite.get_index()
+		_body.move_child(node, index if behind else index + 1)
 	_attachments.append({
 		"node": node,
 		"track": String(track),
 		"offset": offset,
+		"scale": scale,
 		"base": track_sprite.transform if track_sprite != null else Transform2D.IDENTITY,
 	})
 	_sync_attachments()
@@ -347,6 +358,11 @@ func _sync_attachments() -> void:
 			continue
 		var base: Transform2D = entry.get("base", Transform2D.IDENTITY)
 		var overlay := track.transform * base.affine_inverse()
+		## 原版 `AttachEffect::mOffset.m00/m11`：缩放作用在挂件自身坐标系上，再加偏移
+		var attach_scale := float(entry.get("scale", 1.0))
+		if not is_equal_approx(attach_scale, 1.0):
+			overlay = Transform2D(overlay.x * attach_scale, overlay.y * attach_scale,
+				overlay.origin)
 		overlay.origin += entry.get("offset", Vector2.ZERO) as Vector2
 		node.transform = overlay
 

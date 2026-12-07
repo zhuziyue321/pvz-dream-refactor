@@ -28,7 +28,7 @@ signal triggered(lane: int)
 ## 冲出棋盘（这一行彻底没有推车了）
 signal finished(lane: int)
 
-enum State { ROLLING_IN, READY, TRIGGERED, DONE }
+enum State { ROLLING_IN, READY, TRIGGERED, SQUISHED, DONE }
 ## 车的种类（原版 `LawnMowerType`）：草坪车 / 泳池清洁车 / 屋顶清洁车
 enum Kind { LAWN, POOL, ROOF }
 ## 清洁车的四种高度（原版 `MowerHeight`）：陆地 / 下沉中 / 水里 / 上浮中
@@ -95,6 +95,13 @@ const POOL_TRIGGERED_OFFSET := Vector2(-4.0, 11.0)
 const POOL_SHADOW_OFFSET := Vector2(-24.0, 39.0)
 ## 泳池清洁车速度：原版 `Update()` 对 `LAWNMOWER_POOL` 用 `aSpeed = 2.5`（250 px/s）
 const POOL_SPEED := 250.0
+## 被僵王火球压扁后的残留时长（原版 `SquishMower()` 写 `mSquishedCounter = 500`）
+const SQUISH_SECONDS := 5.0
+## 压扁后的车体变换（原版 `OverrideScale(0.85, 0.22)` + `SetPosition(-11, 65)`）
+const SQUISH_SCALE := Vector2(0.85, 0.22)
+const SQUISH_OFFSET := Vector2(-11.0, 65.0)
+## 压扁音（原版 `FOLEY_SQUISH`；pak 里没有同名文件，用碾压的 splat 代替）
+const SQUISH_SOUND := "res://pak/sounds/splat.ogg"
 
 ## 屋顶清洁车（`pak/reanim/RoofCleaner.reanim` → `-om auto`）。这份 reanim 没有命名动作，
 ## 只有一条 9 帧的整轴循环，R2GA 把它装进 `AnimLib` 的 `ALL_ANIMS`。
@@ -147,6 +154,8 @@ var _pool_height: PoolHeight = PoolHeight.LAND
 var _altitude := 0.0
 
 var _chomp_left := 0.0
+## 被压扁后还要留多久（原版 `mSquishedCounter`）
+var _squish_left := 0.0
 ## 入场插值（手写而非 `Tween`：原版曲线 `S(S(t))` 在 Godot 里没有对应的 ease/trans）
 var _intro_running := false
 var _intro_delay := 0.0
@@ -281,6 +290,11 @@ func _process(delta: float) -> void:
 					_finish(true)
 				elif position.x >= EXIT_X:
 					_finish(false)
+		State.SQUISHED:
+			## 原版 `Update()` 的 `MOWER_SQUISHED` 分支：压扁后数 500 tick 才彻底消失
+			_squish_left -= delta
+			if _squish_left <= 0.0:
+				_finish(false)
 
 
 func _finish(drowned: bool = false) -> void:
@@ -445,6 +459,27 @@ func _align_to_row() -> void:
 ## 这一行还能不能救（进屋判定用它）
 func can_save() -> bool:
 	return state == State.READY or state == State.ROLLING_IN
+
+
+## 被僵王火球压扁（原版 `LawnMower::SquishMower()`）：车不再能救场，压成薄片留 5 秒再消失。
+##
+## 原版只改 reanim 的缩放 / 落点并播 `FOLEY_SQUISH`，不触发冲刺、也不掉钱。
+func squish_by_ball() -> void:
+	if state == State.DONE or state == State.SQUISHED:
+		return
+	_intro_running = false
+	state = State.SQUISHED
+	_squish_left = SQUISH_SECONDS
+	_chomp_left = 0.0
+	if _animator != null:
+		_animator.scale = SQUISH_SCALE
+		_animator.position = SQUISH_OFFSET
+	if _shadow != null:
+		_shadow.visible = false
+	var stream := AssetRegistry.get_audio(SQUISH_SOUND)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
+	set_process(true)
 
 
 ## 被触发：开始向右冲，并立刻碾掉撞上来的那只
