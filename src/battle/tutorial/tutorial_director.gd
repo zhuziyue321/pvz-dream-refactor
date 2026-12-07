@@ -98,6 +98,9 @@ func point_at(target: int, plant_id: StringName) -> void:
 	var hud := _hud()
 	if hud != null:
 		hud.set_tutorial_flash(plant_id if target == 1 else &"")
+		## 指到铲子时同时让铲子图标按原版 `GetFlashingColor()` 闪
+		## （`mChallengeState == 15` 那一段，见 `Board::DrawShovel()`）
+		hud.set_shovel_flashing(target == 3)
 	if target != 0:
 		update_arrow()
 

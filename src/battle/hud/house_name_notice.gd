@@ -26,6 +26,8 @@ extends Control
 
 ## 文字基线（原版 `aPosY = 550` 再减 `ascentPadding = 3`，见 `HouseofTerror28.txt`）
 const BASELINE_Y := 547.0
+## 第二行（生存模式「N面旗帜完成」）的基线：原版 `aPosY + 26` = 576
+const SUB_BASELINE_Y := 576.0
 ## 黑色副本相对白字的偏移（原版字模的黑边在右下更厚）
 const SHADOW_OFFSET := Vector2(2.0, 3.0)
 ## 显示总时长（原版 `SetLabel()` 的 `mDuration = 250` tick）
@@ -39,6 +41,7 @@ const Z_INDEX := 4091
 
 var _text_label: Label = null
 var _shadow_label: Label = null
+var _sub_label: Label = null
 
 var _tween: Tween = null
 
@@ -59,6 +62,8 @@ func _ensure_labels() -> void:
 		_text_label = get_node_or_null("Text") as Label
 	if _shadow_label == null:
 		_shadow_label = get_node_or_null("Shadow") as Label
+	if _sub_label == null:
+		_sub_label = get_node_or_null("Sub") as Label
 
 
 ## 按字体度量把一行字摆到原版基线上（Label 没有基线对齐，只能从框顶反推）
@@ -82,10 +87,22 @@ func _layout() -> void:
 	_shadow_label.offset_right = SHADOW_OFFSET.x
 	_shadow_label.offset_top = SHADOW_OFFSET.y
 	_shadow_label.offset_bottom = SHADOW_OFFSET.y + line_height
+	## 第二行（生存模式）：原版 `TodDrawString(aPosY + 26, FONT_HOUSEOFTERROR16)`，
+	## 屏幕居中、色 `(224, 187, 62)`，跟着主行的 alpha 一起淡出
+	if _sub_label != null:
+		var sub_font := _sub_label.get_theme_font("font")
+		if sub_font != null:
+			var sub_size := _sub_label.get_theme_font_size("font_size")
+			var sub_ascent := sub_font.get_ascent(sub_size)
+			var sub_top := SUB_BASELINE_Y - sub_ascent - offset_top
+			_sub_label.offset_left = 0.0
+			_sub_label.offset_right = 0.0
+			_sub_label.offset_top = sub_top
+			_sub_label.offset_bottom = sub_top + sub_ascent + sub_font.get_descent(sub_size)
 
 
-## 显示一句房屋名（空串 = 不显示）
-func show_house_name(text: String) -> void:
+## 显示一句房屋名（空串 = 不显示）；[param sub_text] 是第二行的生存旗数，留空就不画
+func show_house_name(text: String, sub_text: String = "") -> void:
 	if text.is_empty():
 		hide()
 		return
@@ -95,6 +112,9 @@ func show_house_name(text: String) -> void:
 	_layout()
 	_text_label.text = text
 	_shadow_label.text = text
+	if _sub_label != null:
+		_sub_label.text = sub_text
+		_sub_label.visible = not sub_text.is_empty()
 	modulate.a = 1.0
 	show()
 	if _tween != null and _tween.is_valid():

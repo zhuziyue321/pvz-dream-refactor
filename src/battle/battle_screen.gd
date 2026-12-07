@@ -579,7 +579,21 @@ func _create_house_name_notice() -> void:
 	## 挂 `UILayer`（屏幕坐标）：原版 `aRect.x = -mBoard->mX` 正好抵掉棋盘平移，
 	## 字钉在屏幕上，镜头右移看僵尸时不跟草坪跑（层级见 `HouseNameNotice.Z_INDEX`）
 	_ui_layer.add_child(notice)
-	notice.show_house_name(_level_def.display_name if is_challenge else _house_name_text())
+	## 生存模式从第二阶起，原版在主行下面再画一行「N面旗帜完成」
+	## （`MessageWidget::Draw()` 的 HOUSE_NAME 分支：`aPosY + 26`、
+	## `GetNumWavesPerSurvivalStage() * mSurvivalStage / GetNumWavesPerFlag()`）
+	notice.show_house_name(
+		_level_def.display_name if is_challenge else _house_name_text(), _survival_flags_text())
+
+
+## 生存模式「已完成几面旗」：原版按**已完成阶数**算，不算本阶正在打的进度
+func _survival_flags_text() -> String:
+	var survival := _flow as BattleFlowSurvival
+	if survival == null or survival.survival_stage <= 0:
+		return ""
+	var flags := int(float(survival.survival_stage * survival.waves_per_stage) \
+		/ float(BattleFlow.FLAG_WAVE_EVERY))
+	return _flags_completed_text(flags)
 
 
 ## 进关房屋名 = 当前用户名 + 场地后缀
@@ -625,7 +639,33 @@ func _create_flow() -> bool:
 		## 生存换阶：出怪计划按新一阶的允许表重生成，进度条归零
 		survival.next_stage_started.connect(_on_survival_next_stage)
 	_level_def.on_flow_started(_flow)
+	if _hud != null:
+		_hud.set_level_name(_level_name_text())
 	return true
+
+
+## 右下角关卡名（原版 `Board::DrawLevel()`：`[LEVEL] + GetStageString()`）
+##
+## 冒险 = 「关卡1-1」；生存 = 挑战名 + 「 - N面旗帜完成」（原版 `GetSurvivalFlagsCompleted()`）；
+## 迷你游戏 / 其它挑战直接用关卡显示名。
+func _level_name_text() -> String:
+	if _level_def == null:
+		return ""
+	if _level_def.is_survival and _flow != null:
+		var survival := _flow as BattleFlowSurvival
+		if survival != null:
+			return "%s - %s" % [_level_def.display_name, _flags_completed_text(survival.get_flags_completed())]
+		return _level_def.display_name
+	if _level_def.adventure_level > 0:
+		return "关卡%s" % _level_def.display_name
+	return _level_def.display_name
+
+
+## 原版 `[FLAGS_COMPLETED]`：`{FLAGS}面旗帜完成`，`{FLAGS}` 由 `Pluralize` 给「1轮 / N轮」
+func _flags_completed_text(flags: int) -> String:
+	var count := maxi(flags, 0)
+	var word := "1轮" if count == 1 else "%d轮" % count
+	return "%s面旗帜完成" % word
 
 
 ## 建本场战斗的管理器：把已经装配好的流程 / 卡槽 / 地图交给它，事件从它转发
@@ -2475,6 +2515,11 @@ func _refresh_hud() -> void:
 	if _flow == null or _hud == null:
 		return
 	_hud.set_wave(_flow.wave, _flow.wave_count)
+	## 进度段的**连续**长度（原版 `mProgressMeterWidth / PROGRESS_METER_COUNTER`）：
+	## 倒计时与本波僵尸掉血都会让它往前爬，不是发一波跳一格（见 `BattleFlow._step_meter()`）
+	_hud.set_meter_ratio(_flow.get_meter_progress())
+	## 原版 `ProgressMeterHasFlags()`：首周目 1-1 不插旗
+	_hud.set_flags_enabled(_flow.progress_meter_has_flags())
 	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
 	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
 	## 僵王战：没有波次，进度条改画僵王血条
@@ -2963,8 +3008,16 @@ func play_dave_dialog(lines: Array) -> void:
 		return
 	var dave := _spawn_dave(lines)
 	await dave.finished
-	if is_instance_valid(dave):
-		dave.queue_free()
+	_dismiss_dave(dave)
+
+
+## 戴夫离场：释放角色，钱库回左下（原版 `DrawUICoinBank()` 只在 `mCrazyDaveState != OFF` 时让位）
+func _dismiss_dave(dave: BattleCrazyDave) -> void:
+	if not is_instance_valid(dave):
+		return
+	dave.queue_free()
+	if _hud != null:
+		_hud.set_dave_talking(false)
 
 
 ## 把戴夫摆到 UI 层（棋盘原点）并开始念 [param lines]；调用方负责 await / 释放
@@ -2978,6 +3031,9 @@ func _spawn_dave(lines: Array) -> BattleCrazyDave:
 	dave.position = origin
 	_ui_layer.add_child(dave)
 	dave.talk_event.connect(_on_dave_talk_event)
+	## 戴夫在场期间钱库让到右边（原版 `DrawUICoinBank()`：`aPosX = 450 - mX`）
+	if _hud != null:
+		_hud.set_dave_talking(true)
 	dave.start(lines)
 	return dave
 
@@ -3014,13 +3070,11 @@ func play_dave_sell(money_hint_level: bool) -> void:
 	while not state["hold"] and not state["finished"] and not _leaving:
 		await get_tree().process_frame
 	if not state["hold"]:
-		if is_instance_valid(dave):
-			dave.queue_free()
+		_dismiss_dave(dave)
 		return
 	var accepted := await _ask_card_slot_purchase(profile, price)
 	if _leaving or not is_instance_valid(dave):
-		if is_instance_valid(dave):
-			dave.queue_free()
+		_dismiss_dave(dave)
 		return
 	var bought := false
 	if accepted:
@@ -3031,8 +3085,7 @@ func play_dave_sell(money_hint_level: bool) -> void:
 		UserManager.save_users()
 	dave.resume_after_hold(_dave_result_lines(bought))
 	await dave.finished
-	if is_instance_valid(dave):
-		dave.queue_free()
+	_dismiss_dave(dave)
 
 
 ## 报价台词：第一档照 `CRAZY_DAVE_1501`，第二档照 `1551`（只有这两档归戴夫卖）

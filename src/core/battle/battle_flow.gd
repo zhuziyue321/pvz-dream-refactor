@@ -89,6 +89,12 @@ const HEALTH_TO_NEXT_WAVE_MAX := 0.65
 const FLAG_WAVE_EVERY := 10
 ## 单次 `advance()` 最多推进多少秒（掉帧 / 断点续跑时别一口气冲掉好几波）
 const MAX_STEP_SECONDS := 1.0
+## 进度条刻度的总长（原版 `PROGRESS_METER_COUNTER` = 150）
+const METER_WIDTH_MAX := 150.0
+## 进度条每面旗多分到的刻度（原版 `UpdateProgressMeter()` 里的 12）
+const METER_FLAG_BONUS := 12.0
+## 进度条刻度的推进节拍（原版 1 tick = 0.01 秒，判据 `% 5` / `% 20` 都按这个节拍数）
+const METER_TICK_SECONDS := 0.01
 
 ## 当前阶段
 var phase: Phase = Phase.IDLE
@@ -139,6 +145,21 @@ var _health_to_next_wave: int = -1
 var _rng := RandomNumberGenerator.new()
 ## 「某一波现在还剩多少血」的查询口（原版 `Board::TotalZombiesHealthInWave()`）
 var _wave_health_provider := Callable()
+## 进度条当前刻度（原版 `mProgressMeterWidth`，0~150；只增不减，见 `_step_meter()`）
+var _meter_width := 0.0
+## 刻度推进的 tick 累计（原版按 `mMainCounter % 5 / % 20` 的节拍爬）
+var _meter_clock := 0.0
+var _meter_tick := 0
+## 当前一波占多少刻度（原版 `aWaveLength`：落后超过一整波就加速爬）
+var _meter_wave_length := 1.0
+## 关卡自定义判胜口（原版 `Challenge::Update()` 里那种「每到一帧问一次达没达标」）：
+## 有效时 `advance()` 每帧问一次，返回 true 就**立刻**判胜并 `finished(true)`，
+## 不必等最后一波清完（观星：轮廓点种满就赢，见 `Minigame07SeeingStars`）。
+## 没接的关（绝大多数）走原来的「最后一波清完 → WIN」。
+var victory_provider := Callable()
+## 接了 `victory_provider` 的关，最后一波清完但条件还没达成时是否**判负**
+## （观星：4 面旗帜打完还没种满 = 输，原版手机版口径；PC 版是无限波次，这里不抄）
+var lose_on_waves_cleared: bool = false
 
 
 ## 配好一关（不开始）：场景 / 关卡序号 / 周目 / 波数 / 首波延迟
@@ -158,6 +179,10 @@ func setup(scene_setting: BattleSceneSetting, level_number: int, round_number: i
 	_final_wave_sound_left = 0.0
 	_wave_health_start = 0
 	_health_to_next_wave = -1
+	_meter_width = 0.0
+	_meter_clock = 0.0
+	_meter_tick = 0
+	_meter_wave_length = 1.0
 	all_waves_are_spawned = false
 	_set_phase(Phase.IDLE)
 
@@ -190,6 +215,14 @@ func start_battle() -> void:
 func advance(delta: float) -> void:
 	if delta <= 0.0 or phase != Phase.BATTLE:
 		return
+	## 关卡自定义判胜：达标这一刻就结算，不看出怪走到第几波（观星）
+	if victory_provider.is_valid():
+		var reached: Variant = victory_provider.call()
+		if reached is bool and reached:
+			all_waves_are_spawned = true
+			_set_phase(Phase.WIN)
+			finished.emit(true)
+			return
 	if not spawn_waves:
 		## 没有波次的模式（砸罐子）：流程只当「在战斗中」的牌子，不推进倒计时
 		return
@@ -203,6 +236,14 @@ func notify_battle_cleared() -> void:
 		return
 	if not all_waves_are_spawned:
 		return
+	## 关卡自定义判胜的关：波次打完但条件还没达成 → 判负（观星 4 面旗帜内没种满）
+	if victory_provider.is_valid() and lose_on_waves_cleared:
+		var reached: Variant = victory_provider.call()
+		if not (reached is bool and reached):
+			Log.info("战斗流程：波次已打完，关卡自定义目标未达成，判负")
+			_set_phase(Phase.LOSE)
+			finished.emit(false)
+			return
 	_set_phase(Phase.WIN)
 	finished.emit(true)
 
@@ -287,6 +328,25 @@ func get_progress() -> float:
 	return clampf(float(wave) / float(maxi(wave_count, 1)), 0.0, 1.0)
 
 
+## 进度条现在该有多长（0~1；原版 `mProgressMeterWidth / PROGRESS_METER_COUNTER`）
+##
+## 和 `get_progress()` 不是一回事：这条是**连续**刻度，会随倒计时与本波僵尸掉血一路往上爬
+## （原版 `Board::UpdateProgressMeter()`），HUD 每帧取它，玩家看到的是条一点点长，
+## 而不是发一波跳一格。
+func get_meter_progress() -> float:
+	return clampf(_meter_width / METER_WIDTH_MAX, 0.0, 1.0)
+
+
+## 进度条是否画旗帜（原版 `ProgressMeterHasFlags()`）
+##
+## 首周目 1-1 原版不插旗（整关就一面旗，画出来会顶在最右）；打僵尸 / 僵王 / 砸罐子那些模式
+## 本来就没有旗帜波，`use_flag_waves` 已经关掉。
+func progress_meter_has_flags() -> bool:
+	if not use_flag_waves:
+		return false
+	return not (round <= 1 and level == 1)
+
+
 ## 下一波还要等多少秒（UI 的「僵尸即将到来」提示用）
 func get_countdown() -> float:
 	return maxf(_countdown, 0.0)
@@ -308,6 +368,9 @@ func _set_phase(next: Phase) -> void:
 
 ## 推进一帧（顺序照原版 `Board::UpdateZombieSpawning()`）
 func _step(delta: float) -> void:
+	## 进度条刻度独立于出怪推进（原版 `Board::Update()` 里和 `UpdateZombieSpawning()` 并列），
+	## 大波倒计时冻结期间它也照爬
+	_step_meter(delta)
 	if _final_wave_sound_left > 0.0:
 		_final_wave_sound_left -= delta
 		if _final_wave_sound_left <= 0.0:
@@ -401,4 +464,64 @@ func _query_wave_health(wave_number: int) -> int:
 	if not _wave_health_provider.is_valid():
 		return 0
 	return int(_wave_health_provider.call(wave_number))
+
+
+## 每帧推进进度条刻度（原版 `Board::UpdateProgressMeter()` 的普通关分支）
+##
+## 目标长度 = 本波起点 + 本波内已过比例 × 本波长度：
+##   · 150 均分给 `wave_count - 1` 段，跨过的每面旗再多分 12（旗帜波占得比小波长）；
+##   · 「本波内已过比例」取**倒计时比例**与**本波僵尸已掉血比例**的大者，
+##     所以把一波打残时条会往前赶；
+##   · 刻度向目标爬：落后超过一整波就每 5 tick 爬 1，否则每 20 tick 爬 1（1 tick = 0.01 秒）。
+func _step_meter(delta: float) -> void:
+	if wave <= 0:
+		_meter_width = 0.0
+		_meter_clock = 0.0
+		_meter_tick = 0
+		return
+	if wave_count <= 1:
+		## 单波关原版会除以 `mNumWaves - 1`（= 0），这里直接当「一格顶满」
+		_meter_width = METER_WIDTH_MAX
+		return
+	var target := _target_meter_width()
+	_meter_clock += delta
+	while _meter_clock >= METER_TICK_SECONDS:
+		_meter_clock -= METER_TICK_SECONDS
+		_meter_tick += 1
+		var gap := target - _meter_width
+		if (gap > _meter_wave_length and _meter_tick % 5 == 0) \
+				or (gap > 0.0 and _meter_tick % 20 == 0):
+			_meter_width = minf(_meter_width + 1.0, METER_WIDTH_MAX)
+
+
+## 算这一刻进度条该有多长（原版 `UpdateProgressMeter()` 里 `aLength` 那一段）
+func _target_meter_width() -> float:
+	var total := maxi(wave_count, 1)
+	if total <= 1 or wave <= 0:
+		return METER_WIDTH_MAX
+	var has_flags := progress_meter_has_flags()
+	var per_flag := maxi(get_waves_per_flag(), 1)
+	var total_width := METER_WIDTH_MAX
+	if has_flags:
+		total_width -= METER_FLAG_BONUS * float(total / per_flag)
+	var wave_length := total_width / float(total - 1)
+	var current_length := float(wave - 1) * total_width / float(total - 1)
+	var next_length := float(wave) * total_width / float(total - 1)
+	if has_flags:
+		var extra := float(wave / per_flag) * METER_FLAG_BONUS
+		current_length += extra
+		next_length += extra
+	_meter_wave_length = wave_length
+
+	var fraction := 0.0
+	if _countdown_start > 0.0:
+		fraction = clampf((_countdown_start - _countdown) / _countdown_start, 0.0, 1.0)
+	if _health_to_next_wave >= 0 and _wave_health_provider.is_valid():
+		var current_health := float(_query_wave_health(wave))
+		var damage_target := maxf(float(_wave_health_start - _health_to_next_wave), 1.0)
+		var health_fraction := (damage_target - current_health + float(_health_to_next_wave)) \
+			/ damage_target
+		fraction = maxf(health_fraction, fraction)
+	var length := roundf(current_length + (next_length - current_length) * fraction)
+	return clampf(length, 1.0, METER_WIDTH_MAX)
 #endregion
