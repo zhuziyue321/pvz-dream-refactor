@@ -207,6 +207,28 @@ func notify_battle_cleared() -> void:
 	finished.emit(true)
 
 
+## 立刻推进一波（指令 `/wave` / 调试入口用）；推不动返回 false
+##
+## 与倒计时自然到点的同一条路：
+##   · 下一波是旗帜波 → 先进 7.5 秒大波预告（`huge_wave_incoming`），走完自动发波；
+##   · 否则先发「即将到来」预告（`next_wave_coming`，最后一波还带大字），把倒计时压到 0，
+##     下一次 `advance()` 就发波。
+## 最后一波已发完 / 正在大波预告 / 本关不出波（砸罐子）时不接受请求。
+func request_next_wave() -> bool:
+	if phase != Phase.BATTLE or all_waves_are_spawned or not spawn_waves:
+		return false
+	if _huge_wave_left > 0.0:
+		return false
+	var next_wave := wave + 1
+	if is_flag_wave(next_wave):
+		_huge_wave_left = HUGE_WAVE_SECONDS
+		huge_wave_incoming.emit(next_wave)
+		return true
+	_next_wave_coming()
+	_countdown = 0.0
+	return true
+
+
 ## 没有波次的模式（砸罐子）整关打完：直接切 WIN（原版 `PuzzlePhaseComplete()` 最后一批那一下）
 func finish_battle() -> void:
 	if phase != Phase.BATTLE:

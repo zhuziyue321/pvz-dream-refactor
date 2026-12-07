@@ -37,6 +37,9 @@ var _pages: Array[SettingsPage] = []
 var _page_keys: Array[StringName] = []
 var _tab_buttons: Array[SettingsTabButton] = []
 var _binding_rows: Array[KeyBindingRow] = []
+## 快捷键页的行容器：模组会**在面板建好之后**才注册动作（模组在标题画面安装），
+## 所以这一页每次打开都要按最新 `KeyBindings.get_actions()` 重铺一遍（见 `_refresh_key_rows()`）
+var _key_rows: VBoxContainer = null
 ## 模组页内容（左侧列表 + 右侧详情）；打开面板时刷新一次
 var _mods_browser: ModsBrowser = null
 ## 面板左上角标题：显示当前页页签的文字（`_select_page()` 里刷新）
@@ -69,6 +72,8 @@ func open() -> void:
 	## 模组列表顺着运行期走：每次打开重读一遍候选 / 启用状态
 	if _mods_browser != null:
 		_mods_browser.refresh()
+	## 快捷键页同理：模组（聊天 / 指令等）在面板建好之后才注册动作
+	_refresh_key_rows()
 	## 画面比例可能被别的入口改过（现在只有本页，留着不吃亏）
 	_sync_display_page()
 
@@ -204,20 +209,40 @@ func _build_mods_page(page: SettingsPage) -> void:
 
 func _build_key_page(page: SettingsPage) -> void:
 	var section := page.add_section("快捷键")
+	## 行不直接挂在 section 下：打开面板时要整批重铺（模组后注册的动作也要露出来）
+	_key_rows = VBoxContainer.new()
+	_key_rows.name = "KeyRows"
+	_key_rows.add_theme_constant_override("separation", 6)
+	section.add_content(_key_rows)
+	_refresh_key_rows()
+
+	var reset_all := UiStyle.make_button("全部恢复默认")
+	reset_all.pressed.connect(_on_reset_all_pressed)
+	page.add_footer_node(reset_all)
+
+
+## 按当前 `KeyBindings.get_actions()` 重铺快捷键行（打开面板时调；动作可能比面板晚注册）
+##
+## 收藏 / 全部恢复默认这类按钮不在这里重建 —— 它们挂在页脚上，和行无关。
+func _refresh_key_rows() -> void:
+	if _key_rows == null:
+		return
+	_cancel_all_captures()
+	for child in _key_rows.get_children():
+		_key_rows.remove_child(child)
+		child.queue_free()
+	_binding_rows.clear()
 	var actions := KeyBindings.get_actions()
 	if actions.is_empty():
-		section.add_content(UiStyle.label("暂无可用快捷键", UiStyle.FONT_SIZE, UiStyle.TEXT_MUTED))
+		_key_rows.add_child(UiStyle.label("暂无可用快捷键", UiStyle.FONT_SIZE, UiStyle.TEXT_MUTED))
+		return
 	for action: StringName in actions:
 		var row := KeyBindingRow.new()
 		row.setup_key(action, KeyBindings.get_label(action), KeyBindings.get_binding(action))
 		row.binding_changed.connect(_on_binding_changed)
 		row.capture_state_changed.connect(_on_capture_state_changed)
-		section.add_content(row)
+		_key_rows.add_child(row)
 		_binding_rows.append(row)
-
-	var reset_all := UiStyle.make_button("全部恢复默认")
-	reset_all.pressed.connect(_on_reset_all_pressed)
-	page.add_footer_node(reset_all)
 
 
 ## 加一个页面 + 一个页签，返回页面本体；`key` 用于去重与卸载

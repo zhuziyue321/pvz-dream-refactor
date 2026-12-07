@@ -74,6 +74,14 @@ func on_load() -> void:
 	pass
 
 
+## 对外联动接口（可选）：子类覆盖它，把「别的模组要用的句柄」交出去
+##
+## 取用方：`ModLoader.get_mod("command").get_mod_api()`（没装 / 没启用 = null）。
+## 默认不提供任何接口；返回的对象归模组自己管，卸载时由模组自行失效。
+func get_mod_api() -> Variant:
+	return null
+
+
 ## 交出设置项构建器（在 `on_load()` 里调，参数形如 `_build_settings`）；不交就是没有设置
 ##
 ## 设置项显示在设置面板「模组」页的右侧详情里（选中本模组时），不另开页签。
