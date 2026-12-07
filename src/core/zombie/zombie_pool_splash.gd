@@ -72,13 +72,21 @@ static func spawn(host: Zombie, offset: Vector2, scale: Vector2,
 		burst: Burst = Burst.FULL) -> ZombiePoolSplash:
 	if host == null or not host.is_inside_tree():
 		return null
-	var parent := host.get_parent()
+	return spawn_at(host.get_parent(), host.position + offset, host.z_index + 1, scale, burst)
+
+
+## 不挂在僵尸身上的那一版（小推车冲进水里自毁也播同一组水花）
+##
+## [param parent] 草坪层
+## [param at] 草坪层坐标（调用方自己算好落点）
+static func spawn_at(parent: Node, at: Vector2, z: int, scale: Vector2,
+		burst: Burst = Burst.FULL) -> ZombiePoolSplash:
 	if parent == null:
 		return null
 	var effect := ZombiePoolSplash.new()
 	effect.name = "ZombiePoolSplash"
-	effect.position = host.position + offset
-	effect.z_index = host.z_index + 1
+	effect.position = at
+	effect.z_index = z
 	parent.add_child(effect)
 	effect._setup(scale, burst)
 	return effect

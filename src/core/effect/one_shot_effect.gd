@@ -62,7 +62,11 @@ static func spawn_fire(parent: Node, at: Vector2, z: int = 0,
 
 func _play(anim: StringName, speed: float, next_anim: StringName,
 		switch_seconds: float, duration: float) -> void:
-	_player = _find_player(self)
+	## 场景里可能有两个 `AnimationPlayer`（`AnimLib` 装全套动作表、`Anim_*` 装单独那条）：
+	## 先找**真的带这条动画**的那个，找不到才退回第一个
+	_player = _find_player_with_anim(self, anim)
+	if _player == null:
+		_player = _find_player(self)
 	if _player == null or _player.get_animation_list().is_empty():
 		Log.warn("OneShotEffect：特效场景里没有 AnimationPlayer")
 		queue_free()
@@ -106,6 +110,20 @@ static func _find_player(root: Node) -> AnimationPlayer:
 		if child is AnimationPlayer:
 			return child as AnimationPlayer
 		var nested := _find_player(child)
+		if nested != null:
+			return nested
+	return null
+
+
+## 带指定动画的那个 `AnimationPlayer`（R2GA 场景里 `AnimLib` 排在前面，但只装 `ALL_ANIMS`）
+static func _find_player_with_anim(root: Node, anim: StringName) -> AnimationPlayer:
+	if anim == &"":
+		return null
+	for child: Node in root.get_children():
+		var player := child as AnimationPlayer
+		if player != null and player.has_animation(anim):
+			return player
+		var nested := _find_player_with_anim(child, anim)
 		if nested != null:
 			return nested
 	return null

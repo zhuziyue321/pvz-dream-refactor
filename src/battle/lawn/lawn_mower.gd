@@ -125,6 +125,11 @@ const POOL_SINK_DEPTH := 28.0
 ## 水面在棋盘坐标里的左右沿（原版 `UpdatePool()` 写死的 `mPosX > 26 && mPosX < 660`）
 const POOL_RANGE_MIN := 26.0
 const POOL_RANGE_MAX := 660.0
+## 草皮车冲进水里自毁的那朵水花（原版 `AddReanimation(mPosX, mPosY + 25, mRenderOrder + 1,
+## REANIM_SPLASH)` + `OverrideScale(1.2, 0.8)`）
+const POOL_SPLASH_OFFSET := Vector2(0.0, 25.0)
+const POOL_SPLASH_SCALE := Vector2(1.2, 0.8)
+const POOL_SPLASH_SOUND := "res://pak/sounds/zombiesplash.ogg"
 ## 场景在车节点里的落点 / 缩放：原版 `LawnMower::Draw()` 把 reanim 画在
 ## `mPosX + 6`、`mPosY`，而 reanim 自身位置是 `AddReanimation(0, 18)`，
 ## 再叠 `OverrideScale(0.85, 0.85)` —— 合成后动画根偏移 (6, 18)、缩放 0.85
@@ -297,12 +302,19 @@ func _process(delta: float) -> void:
 				_finish(false)
 
 
+## 收场（冲过右沿 / 水里自毁 / 压扁后超时）
+##
+## 原版 `LawnMower::Update()` 里「草皮车冲上水道、`mPosX > 50`」那一支会先铺一朵 `REANIM_SPLASH`
+## 水花 + `PARTICLE_PLANTING_POOL` 水滴，再播 `SOUND_ZOMBIE_ENTERING_WATER` 才 `Die()`。
 func _finish(drowned: bool = false) -> void:
 	state = State.DONE
 	visible = false
-	## 原版这条分支播 `SOUND_ZOMBIE_ENTERING_WATER`（pak：zombiesplash.ogg）
 	if drowned:
-		var splash := AssetRegistry.get_audio("res://pak/sounds/zombiesplash.ogg")
+		var parent := get_parent()
+		if parent != null:
+			ZombiePoolSplash.spawn_at(parent, position + POOL_SPLASH_OFFSET, z_index + 1,
+				POOL_SPLASH_SCALE)
+		var splash := AssetRegistry.get_audio(POOL_SPLASH_SOUND)
 		if splash != null:
 			SoundManager.play_sfx_with_pool(splash)
 	finished.emit(lane)

@@ -1816,7 +1816,13 @@ func _refresh_anim_speed() -> void:
 
 
 #region 被推车碾
-## 被小推车碾到（原版 `Zombie::MowDown()`）：停行为 → 打飞盾 / 盔 → 播完 8 帧翻滚再 `die()`。
+## 被小推车碾到（原版 `Zombie::MowDown()`）—— **三条路**，每条都在原地掉战利品：
+##
+##   1. 投石车 / 冰车（`_mow_vehicle_explodes()`）：驾驶位压不到，炸掉载具直接 `DieWithLoot()`；
+##   2. 不能翻滚的那一大串（`_mow_puffs_instead_of_rolling()`：巨人 / 蹦极 / 矿工 / 小鬼 / 雪人 /
+##      海豚骑士 / 坐在雪橇上 / 飞行 / 池内 / 腾空 / 烧着 / 踩着弹簧棒）：一团 `REANIM_PUFF` 白烟 +
+##      车后两团 `PARTICLE_MOWER_CLOUD` 灰云，甩掉部件直接消失；
+##   3. 其余：打飞盾 / 盔 / 旗、崩掉弹簧棒，播完 8 帧翻滚再 `die()`。
 ##
 ## 原版把 `REANIM_LAWN_MOWERED_ZOMBIE` 的空 locator 轨道叠在本体动画上，
 ## 这里直接用同一组关键帧插值本体 transform（见文件头常量），演出口径一致、不改贴图。
@@ -1827,14 +1833,81 @@ func mow_down() -> bool:
 	if _death_started or _mowed or is_boss():
 		return false
 	set_death_cause(&"mower")
+	if _mow_vehicle_explodes():
+		return true
+	if _mow_puffs_instead_of_rolling():
+		_mow_with_puff()
+		return true
 	_begin_mow()
 	return true
 
 
-## 起翻滚（`mow_down()` 与直接 `die(DeathMethods.CRUSH)` 共用）：停行为 → 打飞盾 / 盔 → 计帧
+## 原版 `MowDown()` 头两支：投石车 / 冰车 —— 车炸了，驾驶位上的僵尸跟着 `DieWithLoot()`
+func _mow_vehicle_explodes() -> bool:
+	if definition == null:
+		return false
+	var zamboni := definition.is_zamboni()
+	if not zamboni and not definition.is_catapult():
+		return false
+	_mowed = true
+	state = State.MOWERED
+	_stop_actions_for_mow()
+	ZombieParticles.vehicle_explosion(self, zamboni)
+	request_loot()
+	die(DeathMethods.CRUSH)
+	return true
+
+
+## 原版 `MowDown()` 里那串「不能翻滚」的相位 / 类型（`PHASE_ZOMBIE_DYING` 与僵王在外层已经挡掉）
+func _mow_puffs_instead_of_rolling() -> bool:
+	if _burned or state == State.VAULT or state == State.RISE:
+		return true
+	if is_in_pool() or is_flying():
+		return true
+	if pogo != null and pogo.is_bouncing():
+		return true
+	if bungee != null:
+		return true
+	if bobsled != null and bobsled.has_sled():
+		return true
+	if definition == null:
+		return false
+	return definition.is_gargantuar() or definition.is_digger() or definition.is_imp() \
+		or definition.is_yeti() or definition.is_dolphin_rider()
+
+
+## 白烟支路：不翻滚，白烟 + 灰云 + 甩件，当帧就消失（原版 `DieWithLoot()`）
+func _mow_with_puff() -> void:
+	_mowed = true
+	state = State.MOWERED
+	_stop_actions_for_mow()
+	_freeze_shadow_in_place()
+	ZombieParticles.mow_puff(self)
+	## 原版只对非泳池行掉件（池里的直接沉底）
+	if not is_in_pool():
+		_drop_gear_for_mow()
+		_drop_mow_parts()
+	request_loot()
+	die(DeathMethods.CRUSH)
+
+
+## 起翻滚（`mow_down()` 与直接 `die(DeathMethods.CRUSH)` 共用）：停行为 → 清黄油 → 打飞盾 / 盔 / 旗 → 计帧
 func _begin_mow() -> void:
 	_mowed = true
 	state = State.MOWERED
+	_stop_actions_for_mow()
+	_clear_butter_for_mow()
+	_drop_gear_for_mow()
+	_freeze_shadow_in_place()
+	_mow_elapsed = 0.0
+	_mow_start_pos = position
+	_mow_start_scale = scale
+	## 原版 `MowDown()` 末尾 `DropLoot()`：翻滚刚开始就把钱甩出来，不等演完
+	request_loot()
+
+
+## 被碾时把所有还在走的组件停住（原版切相位后 `UpdateZombie*()` 全部分支都不再跑）
+func _stop_actions_for_mow() -> void:
 	if walk != null:
 		walk.passive = true
 	if eat != null:
@@ -1843,11 +1916,20 @@ func _begin_mow() -> void:
 		vault.set_process(false)
 	if hit_flash != null:
 		hit_flash.set_process(false)
-	_drop_gear_for_mow()
-	_freeze_shadow_in_place()
-	_mow_elapsed = 0.0
-	_mow_start_pos = position
-	_mow_start_scale = scale
+	for component: Node in [digger, bungee, balloon, bobsled, dolphin, pogo, imp]:
+		if component != null:
+			component.set_process(false)
+
+
+## 原版 `MowDown()` 在起翻滚前先把身上的黄油摘掉（`mButteredCounter = 0`）
+func _clear_butter_for_mow() -> void:
+	if not is_buttered():
+		return
+	_butter_left = 0.0
+	_butter_hold = false
+	_show_butter(false)
+	if animator != null:
+		animator.set_frozen(false)
 
 
 ## 原版翻滚只改本体 reanim 的 overlay，`mPosX` 不动 —— 影子（`DrawShadow()` 按 `mPosX` 画）
@@ -1861,11 +1943,8 @@ func _freeze_shadow_in_place() -> void:
 	shadow.global_transform = world
 
 
-## 原版 `MowDown()` 在起翻滚前先 `DropShield(0)` / `DropHelm(0)`：盾和头盔带粒子飞出去落地，
-## 不跟身体一起翻。只对**真戴着**的那层调，`_drop_shield()` 会无条件改门手臂的显隐。
-##
-## 原版这句里还有 `DropFlag()`（旗杆飞出去）与 `PogoBreak(0)`；本作旗杆是挂在
-## `Zombie_flaghand` 上的子场景、没有落地演出，撑杆跳也没有弹簧杆，都还没接。
+## 原版 `MowDown()` 在起翻滚前先 `DropShield(0)` / `DropHelm(0)` / `DropFlag()` / `PogoBreak(0)`：
+## 盾和头盔带粒子飞出去落地，不跟身体一起翻。只对**真戴着**的那层调，`_drop_shield()` 会无条件改门手臂的显隐。
 func _drop_gear_for_mow() -> void:
 	if definition == null:
 		return
@@ -1877,6 +1956,37 @@ func _drop_gear_for_mow() -> void:
 		var helm_index := _damage_index(helmet_health, helmet_max_health)
 		helmet_health = 0
 		_drop_helm(helm_index)
+	_drop_flag_for_mow()
+	_break_pogo_for_mow()
+
+
+## 旗杆脱手（原版 `DropFlag()`）：旗子先甩出去，再把杆从手上摘掉
+func _drop_flag_for_mow() -> void:
+	if definition == null or not definition.has_flag_pole():
+		return
+	var zombie_animator := animator as ZombieAnimator
+	if zombie_animator == null or not zombie_animator.has_flag_pole():
+		return
+	ZombieParticles.drop_flag(self)
+	zombie_animator.release_flag_pole()
+
+
+## 弹簧棒崩断（原版 `PogoBreak(0)`）：被碾的跳跳不弹了，棒子脱脚飞出去
+func _break_pogo_for_mow() -> void:
+	if pogo == null or not pogo.is_bouncing():
+		return
+	pogo.set_process(false)
+	ZombieParticles.pogo_break(self)
+
+
+## 被碾掉的头 / 胳膊（原版 `DropHead()` / `DropArm()` 在 `PHASE_ZOMBIE_MOWERED` 时换成
+## `PARTICLE_MOWERED_ZOMBIE_HEAD` / `_ARM`：往车后上方甩，落地再滚）
+func _drop_mow_parts() -> void:
+	if _has_head:
+		_has_head = false
+		_add_hidden_prefixes(LOST_HEAD_PREFIXES)
+		ZombieParticles.mowered_head(self)
+	ZombieParticles.mowered_arm(self)
 
 
 func _advance_mowed(delta: float) -> void:
@@ -1898,6 +2008,10 @@ func _advance_mowed(delta: float) -> void:
 	## `mLoopCount > 0` 才 `DieWithLoot()`（`UpdateMowered()`）。所以这里按**帧数**收尾，
 	## 不是按「最后一帧的起点」——最后 1/8 秒是定格，别提前把僵尸抹掉。
 	if _mow_elapsed >= MOW_FRAME_SECONDS * float(MOW_OFFSETS.size()):
+		## 原版 `UpdateMowered()`：演完先把剩下的头 / 臂甩出去（`DropAllParticles(true)`），
+		## 再 `DieWithLoot()`（池里的不甩，直接沉底）
+		if not is_in_pool():
+			_drop_mow_parts()
 		## 推车那条路还没 `die()`，演完再死；直接 `die(CRUSH)` 进来的已经死过，收场即可
 		if _death_started:
 			_dispose()

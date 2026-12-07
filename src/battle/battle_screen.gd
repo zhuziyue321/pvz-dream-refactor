@@ -1868,7 +1868,7 @@ func _on_zombie_loot_requested(zombie: Zombie, reason: StringName) -> void:
 #region 僵尸掉钱
 ## 僵尸倒地掉钱（原版 `Zombie::DropLoot()` → `Board::DropLootPiece()`）
 ##
-##   · 被小推车碾的不掉（原版陆地车走 `MowDown()`，只有水池车吃钱）；
+##   · 被小推车碾的**照掉**（原版 `MowDown()` 两条支路都以 `DropLoot()` / `DieWithLoot()` 收尾）；
 ##   · 战利品已经掉出来了就不再掉（原版 `HasLevelAwardDropped()`）；
 ##   · 首周目前 10 关不掉（`CanDropLoot()`：冒险要打到第 11 关 / 已经通关过）；
 ##   · 「小烦恼」关只有 1/4（`IsLittleTroubleLevel() && Rand(4) != 0`），坚果保龄球整关不掉；
@@ -1877,7 +1877,7 @@ func _on_zombie_loot_requested(zombie: Zombie, reason: StringName) -> void:
 ##
 ## 掉出来的钱先抛上草坪再落下，落地后停 7.5 秒（钻石 15 秒）没人点就自己淡掉。
 func _drop_zombie_coin(zombie: Zombie, reason: StringName = &"death") -> void:
-	if _leaving or zombie.is_mowed():
+	if _leaving:
 		return
 	## 这只已经掉过战利品（原版 `mDroppedLoot`）：掉头提前掉过的，倒地不再掉第二份
 	if zombie.has_dropped_loot():

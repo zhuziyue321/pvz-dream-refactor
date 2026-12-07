@@ -52,6 +52,11 @@ func setup(host: Zombie) -> void:
 		host.walk.set_speed(SLIDE_SPEED)
 
 
+## 还坐在雪橇上（原版 `IsBobsledTeamWithSled()`：这种被小推车碾不能翻滚，雪橇一起炸飞）
+func has_sled() -> bool:
+	return not _slide_done and not _dismounting
+
+
 func _process(delta: float) -> void:
 	if _zombie == null or not is_instance_valid(_zombie) or not _zombie.is_alive():
 		return

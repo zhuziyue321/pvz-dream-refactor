@@ -599,3 +599,340 @@ static func pogo_break(zombie: Zombie) -> void:
 		return
 	_spawn(zombie, POGO_STICK, &"", Vector2(20.0, 80.0), "")
 #endregion
+
+
+#region 被小推车碾
+## 原版 `REANIM_PUFF`：不能翻滚的僵尸被碾时炸开的一团白烟
+## （`puff.reanim` 转出的场景里 `Puff_puff` 这条动画自带「半秒后才显形」的帧表）
+const PUFF_SCENE := "res://assets/reanim/projectiles/puff/Puff.tscn"
+const PUFF_ANIM := &"Puff_puff"
+## 原版 `AddReanimation(mPosX - 73, mPosY - 56, mRenderOrder + 2, REANIM_PUFF)`
+const PUFF_OFFSET := Vector2(-73.0, -56.0)
+
+## `particles/MowerCloud.xml` 第一台（`PowieSmallClouds`）：细碎的小灰云，初速 2000+ 一下炸开
+const MOWER_CLOUD_SMALL := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 3,                  ## SpawnMaxLaunched 3
+	"spawn_rate": 150.0,         ## SpawnRate
+	"duration_min": 40.0,        ## ParticleDuration [40 60]
+	"duration_max": 60.0,
+	"system_duration": 200,      ## SystemDuration
+	"radius_min": 10.0,          ## EmitterRadius [10 50]
+	"radius_max": 50.0,
+	"speed_min": 2000.0,         ## LaunchSpeed [2000 2500]
+	"speed_max": 2500.0,
+	"random_angle": true,
+	"friction_x": 0.30,          ## Friction X 0.30→1
+	"friction_y": 0.24,          ## Friction Y 0.24→1
+	"spin_min": -200.0,          ## ParticleSpinSpeed [-200 200]
+	"spin_max": 200.0,
+	"random_launch_spin": true,  ## RandomLaunchSpin 1
+	"scale_start_min": 0.5,      ## ParticleScale .5,60 0
+	"scale_start_max": 0.5,
+	"scale_min": 0.5,
+	"scale_max": 0.5,
+	"particle_alpha_fade_from": 0.7,  ## ParticleAlpha 1,70 0
+	"alpha_fade_from": 0.8,           ## SystemAlpha 1,80 0
+	"tint": Color(0.5, 0.55, 0.45),   ## ParticleRGB .5 / .55 / .45
+}
+
+## `particles/MowerCloud.xml` 第二台（`PowieBigClouds`）：大团灰云，铺满车后那一片
+const MOWER_CLOUD_BIG := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 10,
+	"spawn_rate": 150.0,
+	"duration_min": 40.0,
+	"duration_max": 60.0,
+	"system_duration": 200,
+	"radius_min": 10.0,
+	"radius_max": 50.0,
+	"speed_min": 400.0,          ## LaunchSpeed [400 700]
+	"speed_max": 700.0,
+	"random_angle": true,
+	"friction_x": 0.20,
+	"friction_y": 0.10,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+	"random_launch_spin": true,
+	"scale_start_min": 0.6,      ## ParticleScale [0.6 0.8],60 0
+	"scale_start_max": 0.8,
+	"scale_min": 0.6,
+	"scale_max": 0.8,
+	"particle_alpha_fade_from": 0.7,
+	"alpha_fade_from": 0.8,
+	"tint": Color(0.5, 0.55, 0.45),
+}
+
+## 原版 `AddTodParticle(mPosX + 110, mPosY, mRenderOrder + 1, PARTICLE_MOWER_CLOUD)`
+const MOWER_CLOUD_OFFSET := Vector2(110.0, 0.0)
+
+## `particles/MoweredZombieHead.xml`：`ZombieHead.xml` 的「被碾」版本 —— 往车后上方甩，落地才滚
+const MOWERED_HEAD := {
+	"texture": "res://pak/particles/ZombieHead.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,                  ## SpawnMinActive 1
+	"duration": 180,             ## ParticleDuration 180
+	"system_duration": 180,      ## SystemDuration 180
+	"scale_min": 0.8,            ## ParticleScale .8
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 330.0,          ## LaunchSpeed 330
+	"speed_max": 330.0,
+	"angle_min": 190.0,          ## LaunchAngle [190 220]
+	"angle_max": 220.0,
+	"accel_y": 17.0,             ## Acceleration Y 17
+	"spin_min": -720.0,          ## ParticleSpinSpeed [-720 720]
+	"spin_max": 720.0,
+	"random_launch_spin": false,
+	"ground_y": 0.0,             ## GroundConstraint 0
+	"bounce": 0.3,               ## CollisionReflect .3
+	"alpha_fade_from": 0.95,     ## SystemAlpha 1,95 0,100
+}
+
+## `particles/MoweredZombieArm.xml`：比普通掉臂飞得更猛，`EmitterOffsetX 30` 往车后偏一点
+const MOWERED_ARM := {
+	"texture": "res://pak/particles/ZombieArm.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,
+	"system_duration": 60,       ## SystemDuration 60（没写 ParticleDuration）
+	"scale_min": 0.8,
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 340.0,          ## LaunchSpeed 340
+	"speed_max": 340.0,
+	"angle_min": 190.0,          ## LaunchAngle [190 220]
+	"angle_max": 220.0,
+	"accel_y": 15.0,             ## Acceleration Y 15
+	"spin_start": -90.0,         ## ParticleSpinAngle -90
+	"spin_min": -180.0,          ## ParticleSpinSpeed [-180 -360]
+	"spin_max": -360.0,
+	"random_launch_spin": false,
+	"ground_y": 0.0,             ## GroundConstraint 0
+	"bounce": 0.5,               ## CollisionReflect .5
+	"collision_spin_min": 15.0,  ## CollisionSpin 15
+	"collision_spin_max": 15.0,
+	"alpha_fade_from": 0.9,      ## SystemAlpha 1,90 0,100
+}
+## 原版 `EmitterOffsetX 30`（只在出生点往车后挪，不进粒子场）
+const MOWERED_ARM_OFFSET := Vector2(30.0, 0.0)
+
+## `particles/ZombieFlag.xml`：旗杆脱手，旗子飞出去插在地上（`IMAGE_REANIM_ZOMBIE_FLAG3`）
+const FLAG := {
+	"texture": "res://pak/reanim/Zombie_flag3.png",
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,                  ## SpawnMinActive 1
+	"system_duration": 50,       ## SystemDuration 50
+	"scale_min": 0.8,            ## ParticleScale .8
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 200.0,          ## LaunchSpeed 200
+	"speed_max": 200.0,
+	"angle_min": 120.0,          ## LaunchAngle [120 160]
+	"angle_max": 160.0,
+	"accel_y": 17.0,             ## Acceleration Y 17
+	"spin_start": 30.0,          ## ParticleSpinAngle 30
+	"spin_min": -200.0,          ## ParticleSpinSpeed [-200 -600]
+	"spin_max": -600.0,
+	"random_launch_spin": false,
+	"ground_y": 90.0,            ## GroundConstraint Y 90
+	"bounce": 0.3,               ## CollisionReflect .3
+	"collision_spin_min": -3.0,  ## CollisionSpin [-3 -6]
+	"collision_spin_max": -6.0,
+	"alpha_fade_from": 0.8,      ## SystemAlpha 1,80 0,100
+}
+## 旗手那只手（原版 `GetTrackPosition("Zombie_flaghand")`）
+const FLAG_TRACK := &"Zombie_flaghand"
+## 找不到 track 时的近似落点（原版手位 + (-10.75, -63.025)，再补回发射器中心的 63.025）
+const FLAG_FALLBACK := Vector2(-10.75, -63.0)
+
+## 原版 `PARTICLE_CATAPULT_EXPLOSION` / `PARTICLE_ZAMBONI_EXPLOSION` 的出生点 `(mPosX + 80, mPosY + 60)`
+const VEHICLE_EXPLOSION_OFFSET := Vector2(80.0, 60.0)
+## 投石车爆炸的两团云（`CatapultExplosion.xml` 的 `ZamboniSmallClouds` / `ZamboniBigClouds`）
+const VEHICLE_CLOUD_SMALL := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 14,                 ## SpawnMaxLaunched 14
+	"spawn_rate": 150.0,
+	"duration_min": 40.0,
+	"duration_max": 60.0,
+	"system_duration": 200,
+	"radius_min": 10.0,
+	"radius_max": 50.0,
+	"speed_min": 2000.0,
+	"speed_max": 2500.0,
+	"random_angle": true,
+	"friction_x": 0.15,
+	"friction_y": 0.18,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+	"random_launch_spin": true,
+	"scale_min": 0.5,
+	"scale_max": 0.5,
+	"scale_start_min": 0.5,
+	"scale_start_max": 0.5,
+	"particle_alpha_fade_from": 0.7,
+	"alpha_fade_from": 0.8,
+}
+const VEHICLE_CLOUD_BIG := {
+	"texture": "res://pak/particles/ExplosionCloud.png",
+	"count": 14,
+	"spawn_rate": 150.0,
+	"duration_min": 40.0,
+	"duration_max": 60.0,
+	"system_duration": 200,
+	"radius_min": 10.0,
+	"radius_max": 50.0,
+	"speed_min": 500.0,
+	"speed_max": 1200.0,
+	"random_angle": true,
+	"friction_x": 0.12,
+	"friction_y": 0.18,
+	"spin_min": -200.0,
+	"spin_max": 200.0,
+	"random_launch_spin": true,
+	"scale_min": 1.2,
+	"scale_max": 1.6,
+	"scale_start_min": 1.2,
+	"scale_start_max": 1.6,
+	"particle_alpha_fade_from": 0.7,
+	"alpha_fade_from": 0.8,
+}
+## 爆炸里飞出来的单个大零件（井盖 / 炮杆 / 篮球 / 车头 / 轮子 / 刷子）：一帧、80 tick、往车后上方甩
+const VEHICLE_PART := {
+	"cols": 1,
+	"rows": 1,
+	"row": 0,
+	"frames": 1,
+	"count": 1,
+	"duration": 80,
+	"system_duration": 80,
+	"scale_min": 0.8,
+	"scale_max": 0.8,
+	"radius_min": 0.0,
+	"radius_max": 0.0,
+	"speed_min": 600.0,
+	"speed_max": 600.0,
+	"angle_min": 130.0,
+	"angle_max": 200.0,
+	"accel_y": 13.0,
+	"spin_min": -720.0,
+	"spin_max": 720.0,
+	"random_launch_spin": false,
+	"alpha_fade_from": 0.9,
+}
+## 爆炸里的碎渣（`IMAGE_ZOMBOSS_PARTICLES` 5 帧、`EmitterBoxX [-35 35]` / `EmitterBoxY 30`）
+const VEHICLE_DEBRIS := {
+	"texture": "res://pak/particles/Zomboss_particles.png",
+	"cols": 5,
+	"rows": 1,
+	"row": 0,
+	"frames": 5,
+	"count_min": 6,              ## SpawnMinActive 0 6,10
+	"count_max": 10,
+	"duration": 80,
+	"system_duration": 80,
+	"scale_min": 0.4,
+	"scale_max": 0.6,
+	"box_x": [-35.0, 35.0],
+	"box_y": [30.0, 30.0],
+	"speed_min": 600.0,
+	"speed_max": 800.0,
+	"angle_min": 130.0,
+	"angle_max": 200.0,
+	"accel_y": 13.0,
+	"spin_min": -720.0,
+	"spin_max": 720.0,
+	"random_launch_spin": false,
+	"alpha_fade_from": 0.9,
+}
+## 投石车 / 冰车的零件表（原版两个 xml 的 3~4 台发射器）
+const VEHICLE_PARTS := {
+	&"catapult": [
+		"res://pak/reanim/Zombie_catapult_manhole.png",
+		"res://pak/reanim/Zombie_catapult_pole_damage.png",
+		"res://pak/reanim/Zombie_catapult_basketball.png",
+	],
+	&"zamboni": [
+		"res://pak/reanim/Zombie_zamboni_1_damage1.png",
+		"res://pak/reanim/Zombie_zamboni_wheel.png",
+		"res://pak/reanim/Zombie_zamboni_brush.png",
+	],
+}
+## 原版 `FOLEY_EXPLOSION`
+const EXPLOSION_FOLEY := "res://pak/sounds/explosion.ogg"
+
+
+## 不能翻滚的僵尸被碾（原版 `MowDown()` 的 `REANIM_PUFF` + `PARTICLE_MOWER_CLOUD` 那一支）：
+## 白烟压在僵尸身上（`mRenderOrder + 2`），两团灰云甩在车后（`mPosX + 110`、`mRenderOrder + 1`）
+static func mow_puff(zombie: Zombie) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	OneShotEffect.spawn(parent, PUFF_SCENE, zombie.position + PUFF_OFFSET,
+		PUFF_ANIM, 1.0, 1.0, zombie.z_index + 2)
+	for definition: Dictionary in [MOWER_CLOUD_SMALL, MOWER_CLOUD_BIG]:
+		var cloud: Dictionary = definition.duplicate()
+		cloud["z_index"] = zombie.z_index + 1
+		TodParticle.spawn(parent, zombie.position + MOWER_CLOUD_OFFSET, cloud)
+
+
+## 被碾掉的胳膊（原版 `DropArm()` 在 `PHASE_ZOMBIE_MOWERED` 时换 `PARTICLE_MOWERED_ZOMBIE_ARM`）
+static func mowered_arm(zombie: Zombie) -> void:
+	_spawn(zombie, MOWERED_ARM, ARM_TRACK, ARM_FALLBACK + MOWERED_ARM_OFFSET)
+
+
+## 被碾掉的头（原版 `DropHead()` 在 `PHASE_ZOMBIE_MOWERED` 时换 `PARTICLE_MOWERED_ZOMBIE_HEAD`）
+static func mowered_head(zombie: Zombie) -> void:
+	_spawn(zombie, MOWERED_HEAD, HEAD_TRACK, HEAD_FALLBACK)
+
+
+## 旗杆脱手（原版 `DropFlag()`）：旗子从手上甩出去，插在地上
+##
+## 原版还要把杆的 reanim 摘掉、换回内臂的显隐；杆本身由 `ZombieAnimator.release_flag_pole()` 收掉。
+static func drop_flag(zombie: Zombie) -> void:
+	_spawn(zombie, FLAG, FLAG_TRACK, FLAG_FALLBACK, "")
+
+
+## 投石车 / 冰车被碾（原版 `PARTICLE_CATAPULT_EXPLOSION` / `PARTICLE_ZAMBONI_EXPLOSION`）：
+## 两团橙云 + 碎渣 + 车上甩出来的大零件，僵尸本体当场 `DieWithLoot()` 消失
+static func vehicle_explosion(zombie: Zombie, zamboni: bool) -> void:
+	if zombie == null or not zombie.is_inside_tree():
+		return
+	var parent := zombie.get_parent()
+	if parent == null:
+		return
+	var at := zombie.position + VEHICLE_EXPLOSION_OFFSET
+	var z := zombie.z_index + 1
+	## 冰车的云偏黄、投石车的云偏红（`ParticleRGB` 轨道取两端的中间值）
+	var tint := Color(0.75, 0.55, 0.2) if zamboni else Color(0.45, 0.2, 0.1)
+	for definition: Dictionary in [VEHICLE_CLOUD_SMALL, VEHICLE_CLOUD_BIG]:
+		var cloud: Dictionary = definition.duplicate()
+		cloud["tint"] = tint
+		cloud["z_index"] = z
+		TodParticle.spawn(parent, at, cloud)
+	var debris: Dictionary = VEHICLE_DEBRIS.duplicate()
+	debris["z_index"] = z
+	TodParticle.spawn(parent, at, debris)
+	var vehicle: StringName = &"zamboni" if zamboni else &"catapult"
+	for path: String in VEHICLE_PARTS[vehicle]:
+		var part: Dictionary = VEHICLE_PART.duplicate()
+		part["texture"] = path
+		part["z_index"] = z
+		TodParticle.spawn(parent, at, part)
+	var stream := AssetRegistry.get_audio(EXPLOSION_FOLEY)
+	if stream != null:
+		SoundManager.play_sfx_with_pool(stream)
+#endregion

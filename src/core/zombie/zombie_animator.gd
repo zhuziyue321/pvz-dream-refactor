@@ -202,6 +202,25 @@ func install_flag_pole() -> void:
 	_flag_pole = pole
 
 
+## 旗杆是不是还挂在手上（被碾 / 掉头前要先看一眼）
+func has_flag_pole() -> bool:
+	return _flag_pole != null and is_instance_valid(_flag_pole)
+
+
+## 旗杆脱手（原版 `DropFlag()` 的收尾）：把杆从手上摘掉，交给粒子去飞
+##
+## 原版还会 `ReanimShowPrefix("anim_innerarm", NORMAL)`、藏 `Zombie_flaghand` /
+## `Zombie_innerarm_screendoor`；本作的遮罩是纯前缀表，这里只摘杆，手臂那层留给
+## `ZombieDef` 的静态遮罩（反正旗手这时候已经被碾死了）。
+func release_flag_pole() -> void:
+	var pole := _flag_pole
+	_flag_pole = null
+	if pole == null or not is_instance_valid(pole):
+		return
+	detach_from_track(pole)
+	pole.queue_free()
+
+
 ## 把 `ALL_ANIMS` 换成本实例的循环副本（场景里那份 `Animation` 是共享子资源，不能手改）
 func _install_flag_pole_loop(player: AnimationPlayer) -> void:
 	var source := player.get_animation(FLAG_POLE_ANIMATION)
