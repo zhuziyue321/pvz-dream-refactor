@@ -26,6 +26,8 @@ const ICE_SECONDS := 30.0
 const FADE_SECONDS := 2.55
 ## 原版从 `mIceMinX + 13` 起画冰面（左边 13px 留给 `ice_cap`）
 const ICE_START_OFFSET := 13.0
+## 火爆辣椒把这一行的 `mIceTimer` 压到 20 tick（0.2 秒）就化完
+const MELT_SECONDS := 0.2
 
 ## 每行最左端的冰（行数由地图给）
 var _min_x := PackedFloat32Array()
@@ -78,6 +80,16 @@ func get_min_x(row: int) -> float:
 ## 某个 x 在不在冰上（原版 `mPosX + 10 >= mIceMinX` 才算踩着冰）
 func has_ice(row: int, x: float) -> bool:
 	return x + 10.0 >= get_min_x(row)
+
+
+## 原版火爆辣椒：`mIceTimer[row] = min(mIceTimer[row], 20)`（20 tick 后化完）
+func melt(row: int) -> void:
+	if row < 0 or row >= _timer.size() or _timer[row] <= 0.0:
+		return
+	_timer[row] = minf(_timer[row], MELT_SECONDS)
+	if not is_processing():
+		set_process(true)
+	queue_redraw()
 
 
 ## 清掉所有行的冰（重开 / 换关；地图重建时旧节点本来也会被丢，这里给模组留个口）

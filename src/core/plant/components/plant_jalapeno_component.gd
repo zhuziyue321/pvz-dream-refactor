@@ -44,6 +44,10 @@ func _burn_row() -> void:
 		if zombie.lane != plant.lane and not zombie.is_boss():
 			continue
 		zombie.apply_burn(plant)
+	## 原版 `Plant::BurnRow()` 之后 `mIceTimer[mRow] = min(...,20)`：这一行的冰道立刻化掉
+	var map := plant.find_battle_map() if plant != null else null
+	if map != null:
+		map.melt_ice_row(plant.lane)
 
 
 ## 整行 12 团火（挂战场层，跟着这一行的 y 铺开）

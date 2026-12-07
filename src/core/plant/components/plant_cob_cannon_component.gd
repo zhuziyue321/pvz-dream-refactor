@@ -16,16 +16,29 @@ const STATE_CHARGING := 1
 const STATE_READY := 2
 const STATE_FIRING := 3
 
-## `anim_charge` 的时长（原版按动画帧数播完就上膛，这里取 1 秒近似）
+## `anim_charge` 的兜底时长（原版按动画 `mLoopCount` 播完上膛；取不到动画时按 1 秒）
 const CHARGE_SECONDS := 1.0
+## 原版 `ShouldTriggerTimedEvent(0.5f)` 播 `FOLEY_SHOOP`（上膛的「咔哒」）
+const CHARGE_SHOOP_SECONDS := 0.5
+## 原版开炮 `ShouldTriggerTimedEvent(0.48f)` 播 `FOLEY_COB_LAUNCH`
+const SHOOT_SOUND_SECONDS := 0.48
 ## `anim_shooting` 的时长（原版 `mShootingCounter = 206`）
 const SHOOT_SECONDS := 2.06
 ## 炮弹飞行时长（`Bullet.launch_cob()` 的弧线）
 const COB_FLIGHT_SECONDS := 1.2
+## 原版 `FOLEY_SHOOP` / `FOLEY_COB_LAUNCH`
+const SHOOP_SOUND := "res://pak/sounds/shoop.ogg"
+const LAUNCH_SOUND := "res://pak/sounds/coblaunch.ogg"
 
 var _state := STATE_ARMING
 ## 当前阶段还剩多久（秒）
 var _phase_left := 0.0
+## 上膛 / 开炮的定时音效还剩多久（< 0 = 不再响）
+var _shoop_left := -1.0
+var _launch_sound_left := -1.0
+## 就绪时炮口玉米的闪烁（原版 `GetFlashingColor(mMainCounter, 75)`）
+var _cob_track: Sprite2D = null
+var _flash_clock := 0.0
 
 
 func _ready() -> void:
@@ -38,6 +51,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	_advance_sounds(delta)
+	if _state == STATE_READY:
+		_advance_cob_flash(delta)
 	_phase_left -= delta
 	if _phase_left > 0.0:
 		return
@@ -77,6 +93,9 @@ func fire_at(target_center: Vector2, row: int) -> bool:
 		return false
 	_state = STATE_FIRING
 	_phase_left = SHOOT_SECONDS
+	_launch_sound_left = SHOOT_SOUND_SECONDS
+	if _cob_track != null:
+		_cob_track.modulate = Color.WHITE
 	plant.set_flash(0.0)
 	_play_role(&"shooting", false)
 	var parent := plant.get_parent()
@@ -95,10 +114,47 @@ func fire_at(target_center: Vector2, row: int) -> bool:
 	return true
 
 
+## 定时音效（原版 `ShouldTriggerTimedEvent(0.5 / 0.48)`）
+func _advance_sounds(delta: float) -> void:
+	if _shoop_left >= 0.0:
+		_shoop_left -= delta
+		if _shoop_left < 0.0:
+			SoundManager.play_foley(AssetRegistry.get_audio(SHOOP_SOUND))
+	if _launch_sound_left >= 0.0:
+		_launch_sound_left -= delta
+		if _launch_sound_left < 0.0:
+			SoundManager.play_foley(AssetRegistry.get_audio(LAUNCH_SOUND))
+
+
+## 就绪时炮口的玉米一闪一闪（原版 `aCobTrack->mTrackColor = GetFlashingColor(counter, 75)`，周期 0.75 秒）
+func _advance_cob_flash(delta: float) -> void:
+	if _cob_track == null and plant != null and plant.animator != null:
+		_cob_track = plant.animator.find_child("CobCannon_cob", true, false) as Sprite2D
+	if _cob_track == null:
+		return
+	_flash_clock += delta
+	var pulse := (sin(_flash_clock / 0.75 * TAU) + 1.0) * 0.5
+	## 0.75 周期里从原色亮到 1.6 倍再回来（大于 1 的 modulate 在 HDR 管线里就是提亮）
+	var gain := lerpf(1.0, 1.6, pulse)
+	_cob_track.modulate = Color(gain, gain, gain, 1.0)
+
+
+## 某段动作的原生时长（秒）；取不到用兜底
+func _role_seconds(role: StringName, fallback: float) -> float:
+	if definition == null or plant == null or plant.animator == null:
+		return fallback
+	var anim_name := definition.get_animation_name(role)
+	if anim_name == &"":
+		return fallback
+	var length := plant.animator.get_animation_length(anim_name)
+	return length if length > 0.0 else fallback
+
+
 ## 装填到点：播 `anim_charge` 上膛
 func _begin_charge() -> void:
 	_state = STATE_CHARGING
-	_phase_left = CHARGE_SECONDS
+	_phase_left = _role_seconds(&"charge", CHARGE_SECONDS)
+	_shoop_left = CHARGE_SHOOP_SECONDS
 	_play_role(&"charge", false)
 
 
@@ -106,6 +162,7 @@ func _begin_charge() -> void:
 func _become_ready() -> void:
 	_state = STATE_READY
 	_phase_left = 0.0
+	_flash_clock = 0.0
 	## 就绪后的待机 / 眨眼都站「玉米已上膛」那条
 	plant.idle_role = &"idle"
 	plant.play_idle(Plant.SHORT_BLEND_SECONDS)

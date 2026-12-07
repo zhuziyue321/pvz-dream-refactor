@@ -92,6 +92,11 @@ func setup(host: Plant, def: PlantDef) -> void:
 	_rng.randomize()
 
 
+## 还站在地上等目标（原版 `mState == STATE_NOTREADY`）；起来之后碾压免疫
+func is_ready() -> bool:
+	return _state == SquashState.READY
+
+
 func _process(delta: float) -> void:
 	if not is_active():
 		return
@@ -131,7 +136,8 @@ func _acquire_target() -> void:
 	if zombie == null:
 		return
 	_target = zombie
-	_target_x = zombie.position.x
+	## 原版 `mTargetX = aZombie->ZombieTargetLeadX(0.0f) - mWidth / 2`：植物中心对准僵尸
+	_target_x = _lead_x(zombie, 0.0) - Plant.COLLISION_SIZE.x * 0.5
 	_state = SquashState.LOOK
 	_countdown = float(LOOK_TICKS)
 	SoundManager.play_foley(AssetRegistry.get_audio(
@@ -174,18 +180,32 @@ func _start_pre_launch() -> void:
 			Plant.TRANSITION_BLEND_SECONDS)
 
 
-## 起跳：目标朝前 30 tick 的落点；y 抬到落点上方 120
+## 起跳：目标朝前 30 tick 的落点（原版在 PRE_LAUNCH 末**重算一次** `ZombieTargetLeadX(30) - mWidth/2`）
 func _start_rising() -> void:
-	if _target != null and _target.is_alive():
-		_target_x = _target.position.x + 15.0
+	var zombie := _find_target()
+	if zombie != null:
+		_target = zombie
+		_target_x = _lead_x(zombie, 30.0) - Plant.COLLISION_SIZE.x * 0.5
 	_state = SquashState.RISING
 	_countdown = float(RISING_TICKS)
 	_start = plant.position
 	_dest = Vector2(_target_x, plant.position.y + LAND_Y_OFFSET)
 
 
+## 僵尸原点 + 行走速度 × 提前秒数（原版 `Zombie::ZombieTargetLeadX()`）
+func _lead_x(zombie: Zombie, seconds: float) -> float:
+	var rect := zombie.get_zombie_rect()
+	return rect.position.x + rect.size.x * 0.5 - zombie.get_walk_speed_per_second() * seconds
+
+
+## 原版 `TodAnimateCurve(50, 20, ...)`：前 30 tick 走完，后 20 tick 悬停
+func _rising_t() -> float:
+	var elapsed := float(RISING_TICKS) - _countdown
+	return clampf(elapsed / float(RISING_TICKS - 20), 0.0, 1.0)
+
+
 func _update_rising() -> void:
-	var t := 1.0 - clampf(_countdown / float(RISING_TICKS), 0.0, 1.0)
+	var t := _rising_t()
 	var eased := t * t * (3.0 - 2.0 * t)
 	plant.position.x = lerpf(_start.x, _dest.x, eased)
 	plant.position.y = lerpf(_start.y, _dest.y - JUMP_HEIGHT, eased)
@@ -215,7 +235,9 @@ func _squash_damage() -> void:
 			continue
 		if not zombie.effected_by_damage(_damage_flags()):
 			continue
-		if rect_overlap(rect, zombie.get_zombie_rect()) <= 0.0:
+		## 原版 `DoSquashDamage()`：橄榄球僵尸允许 -20 的负重叠（擦边也算砸中）
+		var min_overlap := -20.0 if zombie.definition != null and zombie.definition.is_football() else 0.0
+		if rect_overlap(rect, zombie.get_zombie_rect()) <= min_overlap:
 			continue
 		zombie.take_damage(DamageKeys.create(DAMAGE, plant,
 				Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_NORMAL))
@@ -234,11 +256,19 @@ func _land() -> void:
 	SoundManager.play_foley(AssetRegistry.get_audio(THUMP_SOUND))
 	var parent := plant.get_parent()
 	if parent != null:
-		TodParticle.spawn(parent, plant.position + Vector2(40.0, 80.0), DUST_SQUASH)
+		## 原版 `aOffsetY = mBoard->StageHasRoof() ? 69 : 80`
+		var map := _battle_map()
+		var dust_y := 69.0 if map != null and map.roof_slope else 80.0
+		TodParticle.spawn(parent, plant.position + Vector2(40.0, dust_y), DUST_SQUASH)
+
+
+func _battle_map() -> BattleMap:
+	var map := plant.find_battle_map()
+	return map
 
 
 func _in_pool() -> bool:
-	var map := plant.get_parent().get_parent() as BattleMap if plant.get_parent() != null else null
+	var map := _battle_map()
 	if map == null or not map.is_pool_stage():
 		return false
 	return map.is_pool_row(plant.lane)

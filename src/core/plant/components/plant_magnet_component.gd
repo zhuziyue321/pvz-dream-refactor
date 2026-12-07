@@ -24,6 +24,9 @@ const REANIM_FPS := 12.0
 const MAGNET_SOUND := "res://pak/sounds/magnetshroom.ogg"
 ## 金属件挂在植物原点（格子左上）的偏移：原版 `mDestOffsetX/Y` 是 20~30
 const HOLD_OFFSET := Vector2(40.0, 5.0)
+## 僵尸正在吃植物时的判定椭圆（原版 280x320）
+const EATING_RADIUS_X := 280.0
+const EATING_RADIUS_Y := 320.0
 
 enum State { READY, SUCKING, CHARGING }
 
@@ -97,7 +100,13 @@ func _find_metal_zombie() -> Zombie:
 		if row_diff > 2:
 			continue
 		var rect := zombie.get_zombie_rect()
-		if not _in_oval(center, rect.get_center()):
+		## 原版判定椭圆 230x270；僵尸正在吃时放大到 280x320（`GetOvalRectOverlap(...）`）
+		var rx := _radius_x
+		var ry := _radius_y
+		if zombie.is_eating():
+			rx = EATING_RADIUS_X
+			ry = EATING_RADIUS_Y
+		if not _in_oval(center, rect.get_center(), rx, ry):
 			continue
 		var distance := center.distance_to(rect.get_center()) + row_diff * 80.0
 		if distance < best_distance:
@@ -106,10 +115,10 @@ func _find_metal_zombie() -> Zombie:
 	return best
 
 
-## 椭圆命中（原版 `GetOvalRectOverlap()` 的矩形近似：用僵尸中心判）
-func _in_oval(center: Vector2, point: Vector2) -> bool:
-	var rx := maxf(_radius_x * 0.5 - 20.0, 1.0)
-	var ry := maxf(_radius_y * 0.5, 1.0)
+## 椭圆命中（原版 `GetOvalRectOverlap()`：230x270 / 吃植物时 280x320）
+func _in_oval(center: Vector2, point: Vector2, width: float, height: float) -> bool:
+	var rx := maxf(width * 0.5, 1.0)
+	var ry := maxf(height * 0.5, 1.0)
 	var dx := (point.x - center.x) / rx
 	var dy := (point.y - center.y) / ry
 	return dx * dx + dy * dy <= 1.0

@@ -142,6 +142,17 @@ func _ready() -> void:
 		_play_action.call_deferred()
 
 
+## 外部强制引爆（原版 `Squish()` 里灰烬植物被压先 `DoSpecial()`）
+func detonate() -> void:
+	if _triggered:
+		return
+	_triggered = true
+	if _kind == Kind.DOOM:
+		_do_doom()
+	else:
+		_do_freeze()
+
+
 func _process(delta: float) -> void:
 	if not is_active() or _triggered:
 		return

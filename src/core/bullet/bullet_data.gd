@@ -56,6 +56,8 @@ const BULLETS: Array[Dictionary] = [
 		"texture": "res://pak/reanim/Cabbagepult_cabbage.png",
 		## 原版 `IsSplashDamage()` 只认西瓜 / 冰西瓜 / 火球，卷心菜是单体
 		"flags": {},
+		## 原版 `GetDamageRangeFlags()` 投手分支：GROUND | SUBMERGED | DOG（13）
+		"damage_flags": 13,
 	},
 	{
 		"id": &"pvz:melon",
@@ -71,6 +73,7 @@ const BULLETS: Array[Dictionary] = [
 		"lob_min_z": -35.0,
 		"texture": "res://pak/reanim/Melonpult_melon.png",
 		"flags": {"splash": true},
+		"damage_flags": 13,
 	},
 	{
 		"id": &"pvz:puff",
@@ -107,6 +110,8 @@ const BULLETS: Array[Dictionary] = [
 		## 原版 `Projectile::CheckForCollision()`：`MOTION_PUFF` 到 75 tick 就消失（3.33 px/tick ≈ 3 格）
 		"lifetime": 0.75,
 		"flags": {},
+		## 原版 `GetDamageRangeFlags()` 蘑菇分支：GROUND | SUBMERGED | DOG（9）
+		"damage_flags": 9,
 	},
 	{
 		"id": &"pvz:wintermelon",
@@ -122,6 +127,7 @@ const BULLETS: Array[Dictionary] = [
 		"lob_min_z": -35.0,
 		"texture": "res://pak/reanim/WinterMelon_projectile.png",
 		"flags": {"splash": true, "chills": true},
+		"damage_flags": 13,
 	},
 	{
 		"id": &"pvz:fireball",
@@ -135,6 +141,8 @@ const BULLETS: Array[Dictionary] = [
 		## 原版 AddReanimation(0,0) 后 SetPosition(mPosX - 25, mPosY - 25)
 		"reanim_offset": [-25.0, -25.0],
 		"flags": {"splash": true, "burns": true},
+		## 原版火豌豆按豌豆算：`DAMAGES_GROUND`（1）
+		"damage_flags": 1,
 	},
 	{
 		"id": &"pvz:star",
@@ -149,6 +157,7 @@ const BULLETS: Array[Dictionary] = [
 		## 杨桃一次发 5 颗：左 / 下 / 上 / 右下 30° / 右上 30°；命中一颗就收场（原版不穿透）
 		"star_angles": [180.0, 90.0, -90.0, 30.0, -30.0],
 		"flags": {},
+		"damage_flags": 1,
 	},
 	{
 		"id": &"pvz:spike",
@@ -203,6 +212,7 @@ const BULLETS: Array[Dictionary] = [
 		"texture": "res://pak/reanim/Cornpult_kernal.png",
 		## 玉米粒只是 20 点平伤；黄油才是 40 + 定身（原版 25% 概率）
 		"flags": {},
+		"damage_flags": 13,
 	},
 	{
 		"id": &"pvz:cobbig",
@@ -234,6 +244,7 @@ const BULLETS: Array[Dictionary] = [
 		"lob_min_z": -32.0,
 		"texture": "res://pak/reanim/Cornpult_butter.png",
 		"flags": {"butters": true},
+		"damage_flags": 13,
 	},
 	{
 		"id": &"pvz:zombie_pea",

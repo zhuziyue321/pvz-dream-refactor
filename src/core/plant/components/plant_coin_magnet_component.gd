@@ -43,7 +43,25 @@ func _process(delta: float) -> void:
 		return
 	_scan_left = ticks_to_seconds(
 			float(_rng.randi_range(NEXT_SCAN_MIN_TICKS, NEXT_SCAN_MAX_TICKS)))
+	## 原版 `UpdateGoldMagnetShroom()`：先 `Rand(50) == 0` 掷一次，再确认场上没有别的吸金菇正在吸
+	if _rng.randi_range(0, 49) != 0 or _another_magnet_sucking():
+		return
 	_try_suck()
+
+
+## 场上有没有别的吸金菇正在吸（原版 `!IsAGoldMagnetAboutToSuck()`）
+func _another_magnet_sucking() -> bool:
+	var parent := plant.get_parent() if plant != null else null
+	if parent == null:
+		return false
+	for child: Node in parent.get_children():
+		var other := child as Plant
+		if other == null or other == plant:
+			continue
+		var magnet := other.behavior as PlantCoinMagnetComponent
+		if magnet != null and magnet._suck_left > 0.0:
+			return true
+	return false
 
 
 ## 问一句战斗场景「有没有能吸的钱」；吸到才播动作、才进入冷却

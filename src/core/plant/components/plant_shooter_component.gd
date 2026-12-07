@@ -85,6 +85,10 @@ const SNOW_PEA_BITS := {
 const SNOW_PEA_PUFF_OFFSET := Vector2(30.0, -5.0)
 ## 小喷菇孢子的出膛点（原版 `DoSpecial`：`(mX + 40, mY + 40)`）
 const PUFF_MUZZLE := Vector2(40.0, 40.0)
+## 香蒲补射的提前量（原版 `mLaunchCounter == 50`，即下一拍前 50 tick 再打一发）
+const CATTAIL_EXTRA_LEAD_SECONDS := 0.5
+## 投手没目标也照抛（原版 `FindTargetZombie()` 失败时按 `rangeX = 700 - mX` 兜底）
+const LOB_NO_TARGET_X := 700.0
 ## 胆小菇害怕范围（原版 `GetOvalRectOverlap(mX + 40, mY + 40, 80, 120, ...)`）
 const SCAREDY_CENTER := Vector2(40.0, 40.0)
 const SCAREDY_OVAL := Vector2(80.0, 120.0)
@@ -123,6 +127,8 @@ const FUME_CLOUD := {
 
 ## 多嘴小蘑菇四向浓烟的朝向（`FUME_CLOUD` 的 82~98° 各转一份）
 const GLOOM_CLOUD_ANGLES: Array[float] = [0.0, 90.0, 180.0, -90.0]
+## 多嘴小蘑菇一团四连击的出膛 tick（原版 `mShootingCounter` 200 倒数 126 / 98 / 70 / 42）
+const GLOOM_SHOT_TICKS: Array[int] = [74, 102, 130, 158]
 
 var _bullet_id: StringName = &"pvz:pea"
 var _burst := 1
@@ -156,6 +162,10 @@ var _gloom := false
 var _gloom_rect := Rect2(-80.0, -80.0, 240.0, 240.0)
 ## 猫尾草：全场索敌、追踪弹（原版 `MOTION_HOMING`）
 var _homing := false
+## 香蒲一拍的补射是否已经打完（原版 `mLaunchCounter == 50` 那次）
+var _homing_extra_fired := false
+## 香蒲至少开过一拍（否则出场随机到 <50 tick 时会凭空多打一发）
+var _homing_has_fired := false
 ## 胆小菇：附近有僵尸就趴下
 var _scaredy := false
 ## 三重射手：同一次开火往本行 + 上下各一行各出一颗（原版 `LaunchThreepeater()`）
@@ -244,6 +254,8 @@ func _process(delta: float) -> void:
 	_advance_pending(delta)
 	## 原版两个计数器各走各的：`mLaunchCounter` 不因「还在出膛」而停
 	_reload -= delta
+	if _homing:
+		_maybe_fire_homing_extra()
 	if _reload <= 0.0:
 		_fire_beat()
 
@@ -306,12 +318,15 @@ func _fire_beat() -> void:
 	if _scaredy and _scare_state != ScareState.READY:
 		return
 	if _gloom:
-		## 原版 `SEED_GLOOMSHROOM` 分支：3x3 圈里任一行有僵尸就喷
+		## 原版 `SEED_GLOOMSHROOM` 分支：3x3 圈里任一行有僵尸就喷；
+		## `mShootingCounter = 200`，四团云分别在 74 / 102 / 130 / 158 tick 出手
+		## （原版 126 / 98 / 70 / 42 倒数），伤害 126 / 98 / 70 / 42 各结算一次
 		if not _has_gloom_target():
 			return
 		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
-		_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
-		_pending_back.append(false)
+		for index in GLOOM_SHOT_TICKS.size():
+			_pending.append(ticks_to_seconds(float(GLOOM_SHOT_TICKS[index])))
+			_pending_back.append(false)
 		return
 	if _homing:
 		## 原版香蒲不限行、不限前后：全场上只要还有能打的僵尸就发
@@ -320,6 +335,8 @@ func _fire_beat() -> void:
 		plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
 		_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
 		_pending_back.append(false)
+		_homing_extra_fired = false
+		_homing_has_fired = true
 		return
 	if _split_pea:
 		_begin_split_pea_shot()
@@ -337,7 +354,8 @@ func _fire_beat() -> void:
 		if not _has_row_target():
 			return
 	else:
-		if find_zombie_in_rect(get_attack_rect(), _damage_flags) == null:
+		## 投手例外：原版 `Fire()` 抛完再找目标，没有目标也照抛（落点按 700 兜底）
+		if not _lobbed and find_zombie_in_rect(get_attack_rect(), _damage_flags) == null:
 			return
 	## 原版 `FindTargetAndFire()` 起手 `StartBlend(20)`（分层是头层、单场景是整株）
 	plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
@@ -367,7 +385,10 @@ func _begin_split_pea_shot() -> void:
 		_pending.append(delay)
 		_pending_back.append(false)
 	if backward:
+		## 原版后脑一拍两发：`mShootingCounter` 在第 26 / 1 tick 各开一次火
 		_pending.append(delay)
+		_pending_back.append(true)
+		_pending.append(ticks_to_seconds(float(_first_shot_ticks * 2)))
 		_pending_back.append(true)
 
 
@@ -424,7 +445,7 @@ func _spawn_bullet(back: bool = false) -> void:
 	if _bullet_id == &"pvz:snowpea":
 		_play_snow_pea_flash(parent, muzzle)
 	var bullet := BulletRegistry.spawn(ModLoader.registries, _bullet_id,
-		muzzle, Entity.Faction.PLANT, plant)
+		muzzle, Entity.Faction.PLANT, plant, 0, null, plant.get_bullet_shadow_y())
 	if bullet == null:
 		Log.warn("植物射击：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
 		return
@@ -442,8 +463,6 @@ func _spawn_bullet(back: bool = false) -> void:
 ## 落点只在这个瞬间定一次：目标之后往前走，弹也照旧落在原处（原版同样不追踪）。
 func _spawn_lobbed() -> void:
 	var target := find_zombie_in_rect(get_attack_rect(), _damage_flags)
-	if target == null:
-		return
 	var parent := plant.get_parent()
 	if parent == null:
 		return
@@ -469,9 +488,11 @@ func _spawn_lobbed() -> void:
 			return map.get_zombie_y(x, plant.lane) - origin_ground
 	## 抛物线要飞 1.2 秒，目标在这段时间里还在往左走：落点按「它的行走速度 × 飞行时间」
 	## 提前收到僵尸当前位置之前（原版 `ZombieTargetLeadX(50)` 只按 0.5 秒提前，屋顶上会偏）
-	var aim_rect := target.get_zombie_rect()
-	aim_rect.position.x -= target.get_walk_speed_per_second() * Bullet.LOB_FLIGHT_SECONDS
-	bullet.launch_lobbed(muzzle, aim_rect, ground_delta)
+	var aim_rect := Rect2(Vector2(LOB_NO_TARGET_X, plant.position.y), Vector2.ZERO)
+	if target != null:
+		aim_rect = target.get_zombie_rect()
+		aim_rect.position.x -= target.get_walk_speed_per_second() * Bullet.LOB_FLIGHT_SECONDS
+	bullet.launch_lobbed(muzzle, aim_rect, ground_delta, plant.get_bullet_shadow_y())
 
 
 ## 三重射手：本行 / 上一行 / 下一行里任一有目标就打（原版 `LaunchThreepeater()`）
@@ -531,7 +552,7 @@ func _spawn_three_rows() -> void:
 			## 侧向弹道：上 = 0（velY 取负）、下 = 1（velY 取正）
 			bullet.set_motion_override(&"threepeater")
 			direction = 0 if offset < 0 else 1
-		bullet.launch(muzzle, direction)
+		bullet.launch(muzzle, direction, null, plant.get_bullet_shadow_y(lane))
 
 
 ## 杨桃：五个方向各一颗（原版 `StarFruitFire()`），出膛点 `(mX + 25, mY + 25)`
@@ -554,7 +575,7 @@ func _spawn_stars() -> void:
 		parent.add_child(bullet)
 		if map != null:
 			bullet.set_star_grid(map.grid_to_pixel(0, 0).y, map.cell_height, map.rows)
-		bullet.launch(muzzle, index)
+		bullet.launch(muzzle, index, null, plant.get_bullet_shadow_y())
 
 
 ## 双向射手后脑：往左打的一颗（原版 `WEAPON_SECONDARY` 的出膛点 = 豌豆口向左 91 px）
@@ -565,7 +586,7 @@ func _spawn_back_pea() -> void:
 	var muzzle := plant.position + plant.get_attachment_offset(SPLIT_PEA_BACK_MUZZLE)
 	_play_throw_sound()
 	var bullet := BulletRegistry.spawn(ModLoader.registries, _bullet_id,
-		muzzle, Entity.Faction.PLANT, plant)
+		muzzle, Entity.Faction.PLANT, plant, 0, null, plant.get_bullet_shadow_y())
 	if bullet == null:
 		Log.warn("双向射手：子弹 %s 建不出来（%s）" % [String(_bullet_id), String(plant.id)])
 		return
@@ -670,18 +691,36 @@ func _has_homing_target() -> bool:
 	return false
 
 
-## 香蒲挑目标：离出膛点最近的一只（原版全场索敌取最靠前，这里按距离更像「猫尾甩向最近」）
+## 香蒲挑目标：优先打飞行僵尸（原版权重给飞行 +10000），同档取离出膛点最近的
 func _find_homing_target(muzzle: Vector2) -> Zombie:
 	var best: Zombie = null
 	var best_distance := INF
+	var best_flying := false
 	for zombie in get_zombies():
 		if not zombie.effected_by_damage(_damage_flags):
 			continue
+		var flying := zombie.is_flying()
+		if best != null and best_flying and not flying:
+			continue
 		var distance := distance_to_rect(muzzle, zombie.get_zombie_rect())
-		if distance < best_distance:
+		if (flying and not best_flying) or distance < best_distance:
 			best_distance = distance
+			best_flying = flying
 			best = zombie
 	return best
+
+
+## 香蒲补射：原版 `mLaunchCounter == 50` 时再打一发（下一拍前 19 tick 出手）
+func _maybe_fire_homing_extra() -> void:
+	if not _homing_has_fired or _homing_extra_fired or _reload <= 0.0 \
+			or _reload > CATTAIL_EXTRA_LEAD_SECONDS:
+		return
+	if not _has_homing_target():
+		return
+	_homing_extra_fired = true
+	plant.play_shoot(_shoot_fps / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+	_pending.append(ticks_to_seconds(float(_first_shot_ticks)))
+	_pending_back.append(false)
 
 
 ## 香蒲开火：发一颗追踪尖刺；`lane` 先按目标行摆，追踪途中会飞过去
@@ -700,7 +739,7 @@ func _spawn_homing(muzzle: Vector2) -> void:
 		return
 	bullet.set_cell(target.lane)
 	parent.add_child(bullet)
-	bullet.launch(muzzle, 0, target)
+	bullet.launch(muzzle, 0, target, plant.get_bullet_shadow_y(target.lane))
 #endregion
 
 

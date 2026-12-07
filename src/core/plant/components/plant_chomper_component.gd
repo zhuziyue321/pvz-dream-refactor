@@ -159,9 +159,14 @@ func find_target(extra_range: float = 0.0) -> Zombie:
 	return best
 
 
-## 一口吞不掉的（原版：巨人 / 冰车 / 投石车 / 雪橇队）。现在只有僵王能命中这一支。
+## 一口吞不掉的（原版 `ZOMBIE_GARGANTUAR` / `REDEYE_GARGANTUAR` / `IsVehicle()`：冰车 / 投石车 / 雪橇队）
 func _is_hard_target(zombie: Zombie) -> bool:
-	return zombie.is_boss()
+	if zombie.is_boss():
+		return true
+	if zombie.definition == null:
+		return false
+	return zombie.definition.is_gargantuar() or zombie.definition.is_zamboni() \
+		or zombie.definition.is_catapult() or zombie.definition.is_bobsled()
 #endregion
 
 

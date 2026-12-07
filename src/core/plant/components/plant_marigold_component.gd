@@ -32,6 +32,8 @@ const COIN_OFFSET := Vector2(40.0, 55.0)
 
 var _countdown := 0.0
 var _flash_ticks := 0.0
+## 最后一波出完后进入 `STATE_MARIGOLD_ENDING`，再产 6000 tick 就停（原版）
+var _ending_left := -1.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -46,6 +48,13 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	## 原版 `UpdateProductionPlant()`：`HasLevelAwardDropped()` 之后停手；
+	## 金盏花另有 `STATE_MARIGOLD_ENDING` —— 最后一波出完再产 6000 tick（60 秒）就收
+	if plant != null and plant.is_level_award_dropped():
+		plant.set_flash(0.0)
+		return
+	if _advance_ending(delta):
+		return
 	_countdown -= delta
 	_update_flash(delta)
 	if _countdown > 0.0:
@@ -53,6 +62,24 @@ func _process(delta: float) -> void:
 	_produce()
 	var rate := definition.launch_rate if definition != null else 2500
 	_countdown = ticks_to_seconds(float(rate - _rng.randi_range(0, PRODUCE_JITTER_TICKS)))
+
+
+## 最后一波出完之后再产 6000 tick（原版 `STATE_MARIGOLD_ENDING` 的 `mStateCountdown = 6000`）
+##
+## 返回 true = 已经收工，这一帧不再产钱。
+func _advance_ending(delta: float) -> bool:
+	if plant == null:
+		return false
+	var flow := plant.find_battle_flow()
+	if flow == null or not flow.all_waves_are_spawned:
+		return false
+	if _ending_left < 0.0:
+		_ending_left = 60.0
+	_ending_left -= delta
+	if _ending_left > 0.0:
+		return false
+	plant.set_flash(0.0)
+	return true
 
 
 ## 冒钱前的白闪（与向日葵同一套 `mEatenFlashCountdown` 口径）

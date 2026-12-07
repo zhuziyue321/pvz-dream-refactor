@@ -51,7 +51,7 @@ func _play_blow() -> void:
 		plant.play_animation(anim_name, false, BLOW_FPS / REANIM_FPS)
 
 
-## 原版 `BlowAwayFliers()`：吹飞全部飞行僵尸 + 把雾推走
+## 原版 `BlowAwayFliers()`：吹飞全部飞行僵尸 + 把雾推走；吹完**留在场上**换 `anim_loop`
 func _blow() -> void:
 	_blown = true
 	SoundManager.play_foley(AssetRegistry.get_audio(BLOVER_SOUND))
@@ -61,10 +61,9 @@ func _blow() -> void:
 	var map := plant.find_battle_map()
 	if map != null:
 		map.blow_fog(_fog_blow_seconds)
-	_dismiss()
-
-
-func _dismiss() -> void:
-	await get_tree().create_timer(DISMISS_DELAY).timeout
-	if is_instance_valid(plant) and plant.is_alive():
-		plant.die()
+	## 原版 `UpdateBlover()`：`mLoopCount > 0` 后把当前动作换成 `anim_loop` 循环，植株不移除
+	var loop_name := definition.get_animation_name(&"loop") if definition != null else &""
+	if loop_name != &"":
+		plant.play_animation(loop_name, true, 12.0 / REANIM_FPS, Plant.TRANSITION_BLEND_SECONDS)
+	else:
+		plant.play_idle(Plant.TRANSITION_BLEND_SECONDS)

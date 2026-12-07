@@ -131,6 +131,13 @@ func _finish() -> void:
 	_chomping = false
 	_eat_gravestone()
 	_spawn_particle(GRAVE_BUSTER_DIE)
+	## 原版 `mBoard->DropLootPiece(mX + 40, mY, 12)`：咬完在顶上掉一颗 12 阳光
+	CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
+		"position": plant.position + Vector2(40.0, 0.0),
+		"value": 12,
+		"scale": 0.5,
+		"plant": plant,
+	})
 	plant.die()
 
 

@@ -519,7 +519,10 @@ func catapult_fire(zombie: Zombie, target: Plant) -> Bullet:
 		var origin_ground := map.get_zombie_y(muzzle.x, zombie.lane)
 		ground_delta = func(x: float) -> float:
 			return map.get_zombie_y(x, zombie.lane) - origin_ground
-	bullet.launch_lobbed(muzzle, target.get_collision_rect(), ground_delta)
+	var shadow := NAN
+	if map != null and zombie.lane >= 0:
+		shadow = map.grid_to_pixel(0, zombie.lane).y + Bullet.SHADOW_GROUND_OFFSET
+	bullet.launch_lobbed(muzzle, target.get_collision_rect(), ground_delta, shadow)
 	return bullet
 #endregion
 
