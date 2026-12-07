@@ -166,7 +166,8 @@ func _build_wave_plan() -> void:
 				wave, is_flag, total, _rng,
 				manager.level.zombie_points_multiplier,
 				manager.level.respect_zombie_first_wave,
-				{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss}),
+				{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss,
+					"flag_wave_plain": manager.level.flag_wave_spawns_plain_zombies}),
 			wave, total, manager.round_index))
 
 
@@ -206,6 +207,7 @@ func _build_survival_plan(stage: int) -> void:
 					"allow_missing_fill": not endless,
 					"mini_boss": manager.level.is_mini_boss,
 					"final_boss": manager.level.is_final_boss,
+					"flag_wave_plain": manager.level.flag_wave_spawns_plain_zombies,
 				}),
 			wave, total, manager.round_index))
 
@@ -223,7 +225,8 @@ func _on_wave_started(wave: int, total: int, is_flag: bool) -> void:
 			wave, is_flag, total, _rng,
 			manager.level.zombie_points_multiplier,
 			manager.level.respect_zombie_first_wave,
-			{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss})
+			{"mini_boss": manager.level.is_mini_boss, "final_boss": manager.level.is_final_boss,
+				"flag_wave_plain": manager.level.flag_wave_spawns_plain_zombies})
 		ids = manager.level.decorate_wave(ids, wave, total, manager.round_index)
 	manager.level.spawn_wave_zombies(self, ids, wave, is_flag)
 #endregion

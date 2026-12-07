@@ -40,7 +40,7 @@ const FINAL_BOSS_ZOMBIE := &"pvz:gargantuar"
 const EARLY_INTRO_IDS: Array[StringName] = [&"pvz:digger", &"pvz:balloon"]
 ## 只能在水面出现的僵尸（原版 `Board::IsZombieTypePoolOnly()`）
 const POOL_ONLY_IDS: Array[StringName] = [&"pvz:snorkel", &"pvz:dolphin_rider"]
-## 能进泳池的僵尸（原版 `Zombie::ZombieTypeCanGoInPool()`；本作缺植物头，其余照抄）
+## 能进泳池的僵尸（原版 `Zombie::ZombieTypeCanGoInPool()`；植物僵尸六种里窝瓜头不可入水）
 const POOL_CAPABLE_IDS: Array[StringName] = [
 	&"pvz:normal",
 	&"pvz:flag",
@@ -49,6 +49,11 @@ const POOL_CAPABLE_IDS: Array[StringName] = [
 	&"pvz:snorkel",
 	&"pvz:dolphin_rider",
 	&"pvz:balloon",
+	&"pvz:pea_head",
+	&"pvz:wallnut_head",
+	&"pvz:jalapeno_head",
+	&"pvz:gatling_head",
+	&"pvz:tallnut_head",
 ]
 ## 上不了屋顶坡道的僵尸（原版 `Zombie::ZombieTypeCanGoOnHighGround()`）
 const ROOF_BLOCKED_IDS: Array[StringName] = [&"pvz:zomboni", &"pvz:bobsled"]
@@ -86,14 +91,19 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 	var ids: Array[StringName] = []
 
 	## 旗帜波：普僵 + 旗帜僵尸（原版先写死这两批，再让剩余点数随机）
+	## 植物僵尸两关是例外（`Board::InitZombieWaves()` 的 WAR_AND_PEAS 分支）：只乘 2.5，
+	## 不补普僵、也不补旗帜僵尸（那两关本来就没有这两型）
 	if is_flag:
-		var plain := mini(points, FLAG_WAVE_PLAIN_CAP)
-		points = int(float(points) * FLAG_WAVE_MULTIPLIER)
-		for _i in range(plain):
-			ids.append(&"pvz:normal")
-			points -= value_of(registries, &"pvz:normal")
-		ids.append(&"pvz:flag")
-		points -= value_of(registries, &"pvz:flag")
+		if bool(opts.get("flag_wave_plain", true)):
+			var plain := mini(points, FLAG_WAVE_PLAIN_CAP)
+			points = int(float(points) * FLAG_WAVE_MULTIPLIER)
+			for _i in range(plain):
+				ids.append(&"pvz:normal")
+				points -= value_of(registries, &"pvz:normal")
+			ids.append(&"pvz:flag")
+			points -= value_of(registries, &"pvz:flag")
+		else:
+			points = int(float(points) * FLAG_WAVE_MULTIPLIER)
 
 	## 关卡点数额率（原版这一支排在旗帜波之后：`aZombiePoints *= 4`）——
 	## 放前面会把旗帜波的 `min(points, 8)` 和 2.5 倍一起放大，大波会肥得离谱
