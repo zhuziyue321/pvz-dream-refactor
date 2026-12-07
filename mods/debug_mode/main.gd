@@ -2,7 +2,9 @@ extends ModBase
 ## 调试模式模组：往设置面板挂一个「调试」页签，里面放调试开关 / 按钮
 ##
 ## 页签走 `SettingsPanel.register_page()`，内容由 `SettingsPage` 的 `add_*` 拼。
-## 现在四项：
+## 现在六项：
+##   · 「测试沙盒」按钮：直接进本模组的 `debug_mode:test_sandbox` 关（白天前院、不出僵尸；
+##     选卡第 1 页植物 / 第 2 页僵尸，僵尸卡选中后点草坪就放一只，见 `test_sandbox.gd`）；
 ##   · 「创造模式」：打开后当前用户档的所有解锁判断一律放行
 ##     （三个模式 / 图鉴 / 商店 / 花园 / 选关奖杯锁 / 成就墙），用来跳进度测内容；
 ##     战斗里卡槽的「冷却中 / 阳光不足」也放行（`card.use_check`）—— 只免「拦」，
@@ -24,6 +26,11 @@ extends ModBase
 ## 页签 key，带模组命名空间：面板按它去重，卸载也用同一个
 const PAGE_KEY := &"debug_mode:settings"
 
+## 测试沙盒：关卡脚本（不放在 `levels/` 下，免得被 `custom_level` 模组再扫一遍）
+const TEST_LEVEL_SCRIPT := "res://mods/debug_mode/test_sandbox.gd"
+## 关卡注册 id（`register()` 会加模组命名空间，正好就是这个串）
+const TEST_LEVEL_ID := &"debug_mode:test_sandbox"
+
 ## 创造模式勾选框（切换用户后要同步显示，所以自己留着引用）
 var _creator_check: CheckBox = null
 ## 「直接过关」按钮与它下面那行状态（切用户 / 过关后要重刷，所以自己留着引用）
@@ -36,9 +43,15 @@ var _kill_status: Label = null
 var _jump_edit: LineEdit = null
 var _jump_button: Button = null
 var _jump_status: Label = null
+## 事件总线统计行（点「打印统计」后显示一行摘要）
+var _event_status: Label = null
+## 「测试沙盒」按钮与它下面那行状态（只显示本次结果，不随用户重刷）
+var _test_button: Button = null
+var _test_status: Label = null
 
 
 func on_load() -> void:
+	_register_test_level()
 	if not SettingsPanel.register_page(PAGE_KEY, "调试", _build_page):
 		Log.warn("[%s] 设置页「调试」注册失败" % id)
 	## 页签内容只建一次，档换了（切用户）得自己把控件拉回新档的值
@@ -57,6 +70,14 @@ func on_unload() -> void:
 
 ## 面板调用它拼设置项（此时 `SettingsPanel` / `UserManager` 都已就绪）
 func _build_page(page: SettingsPage) -> void:
+	var test_row := page.add_row("测试沙盒")
+	_test_button = UiStyle.make_button("进入")
+	_test_button.tooltip_text = "调试：白天前院、不出僵尸；选卡翻到第二页可以挑僵尸放到草坪上"
+	_test_button.pressed.connect(_on_test_level_pressed)
+	test_row.add_control(_test_button)
+	_test_status = page.add_hint(
+		"白天前院 · 不出僵尸；选卡第 1 页植物、第 2 页僵尸，选中僵尸卡点草坪就放一只。")
+
 	var row := page.add_row("创造模式")
 	_creator_check = UiStyle.make_check_box("")
 	_creator_check.button_pressed = _is_creator_mode()
@@ -89,6 +110,14 @@ func _build_page(page: SettingsPage) -> void:
 	jump_row.add_control(_jump_button)
 	_jump_status = page.add_hint("")
 
+	## 事件总线：排查「事件发了没人听 / 听了没发」；详细列表打到日志
+	var bus_row := page.add_row("事件总线")
+	var bus_button := UiStyle.make_button("打印统计")
+	bus_button.tooltip_text = "调试：把每事件的 emit 次数与监听数打到日志"
+	bus_button.pressed.connect(_on_dump_event_stats)
+	bus_row.add_control(bus_button)
+	_event_status = page.add_hint("点按钮打印事件统计（emit 次数 / 监听数）。")
+
 
 #region 创造模式
 ## 当前档是否已开创造模式（没有用户档 = 没开）
@@ -116,7 +145,28 @@ func _on_creator_mode_toggled(pressed: bool) -> void:
 ## 所以这不是「无冷却无消耗」—— 卡面不压暗只是不再拦人，账上的费与计时一分没少。
 func _on_card_use_check(payload: Dictionary) -> void:
 	if _is_creator_mode():
-		payload["ignored"] = true
+		CoreEvents.set_flag(payload, CoreEvents.KEY_IGNORED)
+
+
+## 打印事件总线统计：先按 emit 次数降序，最多列 15 条；状态行给总量
+func _on_dump_event_stats() -> void:
+	var stats := CoreEvents.get_stats()
+	var events: Dictionary = stats.get("events", {})
+	var keys: Array = events.keys()
+	keys.sort_custom(func(a: Variant, b: Variant) -> bool:
+		return int(events[a]["emits"]) > int(events[b]["emits"]))
+	var lines: Array[String] = []
+	for i in mini(keys.size(), 15):
+		var key: Variant = keys[i]
+		var row: Dictionary = events[key]
+		lines.append("%s：emit %d / 监听 %d"
+			% [String(key), int(row.get("emits", 0)), int(row.get("listeners", 0))])
+	Log.info("[%s] 事件总线统计：%d 个事件 / 共 %d 次 emit / 待发 %d\n%s"
+		% [id, int(stats.get("event_count", 0)), int(stats.get("total_emits", 0)),
+			int(stats.get("deferred", 0)), "\n".join(PackedStringArray(lines))])
+	if _event_status != null and is_instance_valid(_event_status):
+		_event_status.text = "事件 %d 个 / emit %d 次（明细见日志）" % [
+			int(stats.get("event_count", 0)), int(stats.get("total_emits", 0))]
 #endregion
 
 
@@ -257,6 +307,68 @@ func _on_kill_pressed() -> void:
 func _set_kill_status(text: String) -> void:
 	if _kill_status != null and is_instance_valid(_kill_status):
 		_kill_status.text = text
+#endregion
+
+
+#region 测试沙盒
+## 把沙盒关卡登记进 `level` 表：`on_load()` 里做（全部模组装完就冻结，这里是最后的窗口）
+##
+## 只登记不建关卡：每次点按钮现造一份，重复进关不会共用同一份状态。
+func _register_test_level() -> void:
+	var definition := {
+		"script": TEST_LEVEL_SCRIPT,
+		"adventure_level": 0,
+		"display_name": "测试沙盒",
+	}
+	if not register(BattleLevels.TABLE, "test_sandbox", definition):
+		Log.warn("[%s] 测试沙盒关卡登记失败（%s）" % [id, TEST_LEVEL_SCRIPT])
+		return
+	Log.info("[%s] 测试沙盒已登记：%s" % [id, String(TEST_LEVEL_ID)])
+
+
+## 点「进入」：现造关卡 → 拼进关参数 → 校验 → 停旧战斗 → 关面板 → 切场景
+##
+## 进关参数与自制关卡同形（`custom_level = true`）：不写冒险 / 挑战进度、不掉战利品，
+## 退出走暂停菜单回主菜单。没有用户档也能进（卡槽格数在关卡里写死 10）。
+func _on_test_level_pressed() -> void:
+	var entry := _build_test_entry()
+	if entry.is_empty():
+		_set_test_status("测试沙盒建不起来：关卡脚本没登记或数据不完整，详见日志。")
+		return
+	if not BattleLauncher.prepare(entry):
+		_set_test_status("测试沙盒的进关参数校验没过，详见日志。")
+		return
+	_stop_battle_if_any()
+	## 面板是常驻层，不关就会盖在新进的战斗上
+	SettingsPanel.close()
+	_set_test_status("正在进入测试沙盒…")
+	if not BattleLauncher.enter(entry):
+		_set_test_status("测试沙盒进关失败，详见日志。")
+
+
+## 现造一次关卡，按它的字段拼进关参数（空 = 关卡建不起来）
+func _build_test_entry() -> Dictionary:
+	var level := BattleLevels.create(ModLoader.registries, TEST_LEVEL_ID)
+	if level == null:
+		return {}
+	return {
+		## 不占冒险序号：`level = 0` + `custom_level` 才是合法的自制关卡形状
+		"level": 0,
+		"level_id": level.level_id,
+		"display_name": level.display_name,
+		"custom_level": true,
+		"round": 1,
+		"scene_id": level.scene_id,
+		"flow_id": level.flow_id,
+		"wave_count": level.get_wave_count(1),
+		"first_wave_delay": level.get_first_wave_delay(1),
+		"is_replay": false,
+	}
+
+
+func _set_test_status(text: String) -> void:
+	if _test_status != null and is_instance_valid(_test_status):
+		_test_status.text = text
 #endregion
 
 

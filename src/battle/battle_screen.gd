@@ -101,6 +101,8 @@ const GAME_OVER_MENU_OFFSET := Vector2(635.0, -10.0)
 ## 植物锚点 = 格子左上（R2GA 场景原点就是 reanim 原点），所以悬停格子中心时它正对格子。
 ## 缩放保持 1.0：跟手这株必须和种下去的**一样大**，原版也不缩。
 const HAND_PREVIEW_OFFSET := Vector2(-35.0, -60.0)
+## 僵尸卡放到草坪时的水平偏移（原版 `mPosX = GridToPixelX(col) - 30`，我是僵尸同口径）
+const ZOMBIE_CARD_PLACE_OFFSET := 30.0
 ## 进关「{用户名}的房子」白字（原版 `MessageWidget` 的 HOUSE_NAME 档）
 const HOUSE_NAME_NOTICE_SCENE := "res://src/battle/hud/house_name_notice.tscn"
 ## 没有用户档时的兜底名字（与主菜单的同名常量同口径）
@@ -1179,7 +1181,54 @@ func _placement_reject_reason(card_index: int, lane: int, col: int) -> String:
 		return _izombie.reject_reason(card_index, lane, col)
 	if _manager == null:
 		return "战斗已经结束"
+	## 僵尸卡（调试测试沙盒的选卡第二页）：不走「这一格能不能种植物」，改判「这一格能不能放僵尸」
+	if _allows_zombie_card_placement() and _is_zombie_card(card_index):
+		return _zombie_card_place_reject_reason(card_index, lane, col)
 	return _manager.get_place_reject_reason(card_index, lane, col)
+
+
+## 本关是不是允许把卡槽里的僵尸卡放到草坪（只有 `BattleLevel.can_place_zombie_cards` 的关）
+func _allows_zombie_card_placement() -> bool:
+	return _level_def != null and _level_def.can_place_zombie_cards and _seed_bank != null
+
+
+## 卡槽第 [param card_index] 张是不是僵尸卡（我是僵尸 / 测试沙盒的选卡第二页）
+func _is_zombie_card(card_index: int) -> bool:
+	if _seed_bank == null:
+		return false
+	var card := _seed_bank.get_card(card_index)
+	return card != null and card.is_zombie()
+
+
+## 僵尸卡落点判定：系统规则（冷却 / 阳光 / 行列 / 草皮）先判，再问关卡有没有额外限制
+##
+## 僵尸不占格子，也不管那一格有没有植物 —— 它落在那一列，照常往前走 / 吃。
+func _zombie_card_place_reject_reason(card_index: int, lane: int, col: int) -> String:
+	if _seed_bank == null:
+		return "卡槽不可用"
+	var bank_reason := _seed_bank.get_reject_reason(card_index)
+	if not bank_reason.is_empty():
+		return bank_reason
+	var map := _manager.get_map()
+	if map == null:
+		return "战斗已经结束"
+	if lane < 0 or lane >= _manager.get_row_count():
+		return "这里不能放（行号越界）"
+	if not map.can_use_row(lane):
+		return "这一行还没有草皮"
+	if col < 0 or col >= BattleManager.PLANT_COLUMNS:
+		return "这里不能放（列号越界）"
+	var card := _seed_bank.get_card(card_index)
+	if card == null:
+		return "卡片数据缺失"
+	if not card.is_zombie():
+		return "这张卡不是僵尸"
+	var def := ZombieRegistry.find(ModLoader.registries, card.zombie_id)
+	if def == null:
+		return "这张卡没有对应的僵尸"
+	if _level_def != null:
+		return _level_def.get_zombie_card_reject_reason(def, lane, col)
+	return ""
 
 
 ## 收起目标格子幽灵（放下卡 / 换铲子 / 种下之后）
@@ -2519,12 +2568,44 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 		if not advice.is_empty():
 			show_tutorial_hint_fast(advice)
 		return false
-	## 坚果保龄球 = 沿点击的行发射；我是僵尸 = 放一只僵尸；其余 = 种进格子
+	## 坚果保龄球 = 沿点击的行发射；我是僵尸 = 放一只僵尸；僵尸卡（测试沙盒）= 放一只僵尸；
+	## 其余 = 种进格子
 	if _bowling != null:
 		return _bowling.launch(index, cell.y, cell.x) != null
 	if _izombie != null:
 		return _izombie.place_card(index, cell.y, cell.x) != null
+	if _allows_zombie_card_placement() and _is_zombie_card(index):
+		return _place_zombie_card(index, cell.y, cell.x)
 	return _manager.place_plant(index, cell.y, cell.x) != null
+
+
+## 把卡槽里的僵尸卡放到草坪上（调试测试沙盒）
+##
+## 口径同我是僵尸 `IzombieDirector.place_card()`：定点召唤、`mPosX = GridToPixelX(col) - 30`、
+## 不走出场随机错开；差别只有「不挂脑子目标、不进我是僵尸模式」，僵尸照常往前吃。
+func _place_zombie_card(card_index: int, lane: int, col: int) -> bool:
+	if _manager == null or _seed_bank == null:
+		return false
+	var map := _manager.get_map()
+	var card := _seed_bank.get_card(card_index)
+	if map == null or card == null or not card.is_zombie():
+		return false
+	var anchor := map.get_plant_anchor(col, lane)
+	var zombie := _manager.spawn_summoned_zombie(card.zombie_id, lane,
+		Vector2(anchor.x - ZOMBIE_CARD_PLACE_OFFSET, 0.0), 0)
+	if zombie == null:
+		return false
+	## 卡在「召唤之后」才扣（原版也是先建实体再 `TakeSunMoney()`）；
+	## 扣不动就把它撤掉，别留一只白嫖的僵尸
+	if not _seed_bank.try_use(card_index):
+		zombie.queue_free()
+		return false
+	CoreEvents.emit(CoreEvents.CARD_USED, {
+		"index": card_index,
+		"card_id": card.id,
+		"sun_cost": card.sun_cost,
+	})
+	return true
 
 
 ## 手持铲子点草坪：这一格有植物就拔掉（铲子一次一株，用完自动放下）
