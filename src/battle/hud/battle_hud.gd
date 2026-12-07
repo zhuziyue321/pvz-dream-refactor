@@ -465,6 +465,18 @@ func is_seed_bank_revealed() -> bool:
 	return _seed_bank_revealed
 
 
+## 僵尸迷阵：单独显隐一张卡（第一次配对后才露出升级 / 刷新；有弹坑才露填坑）
+func set_packet_visible(index: int, value: bool) -> void:
+	if _seed_bank_ui != null:
+		_seed_bank_ui.set_packet_visible(index, value)
+
+
+## 僵尸迷阵：把一张卡换成专用卡面（刷新盘面 / 填补弹坑）
+func set_packet_face(index: int, texture_path: String) -> void:
+	if _seed_bank_ui != null:
+		_seed_bank_ui.set_packet_face(index, texture_path)
+
+
 func _kill_seed_bank_tween() -> void:
 	if _seed_bank_tween != null and _seed_bank_tween.is_valid():
 		_seed_bank_tween.kill()

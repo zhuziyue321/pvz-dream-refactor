@@ -1062,7 +1062,29 @@ func spawn_plant_at(plant_id: StringName, lane: int, col: int) -> Plant:
 	return plant
 
 
-## 种植特效（原版 `Board::AddPlant()` → `DoPlantingEffects()`）：草地撒泥 / 水面溅水 + 对应音效
+## 把已经落地的植物挪到另一格（僵尸迷阵的拖动交换 / 下落）
+##
+## 只改「实体挂在哪一格 + 画面锚点」，不动血量 / 动画 / 组件状态；目标格有没有植物由调用方
+## 先判（交换时故意允许重叠，分两步搬完就恢复一对一）。返回是否搬成。
+func relocate_plant(plant: Plant, lane: int, col: int) -> bool:
+	if plant == null or not is_instance_valid(plant) or not plant.is_alive():
+		return false
+	if _closing:
+		return false
+	if lane < 0 or lane >= get_row_count() or col < 0 or col >= PLANT_COLUMNS:
+		return false
+	var old_key := cell_key(plant.lane, plant.col)
+	var stack: Array = _plant_cells.get(old_key, [])
+	stack.erase(plant)
+	if stack.is_empty():
+		_plant_cells.erase(old_key)
+	else:
+		_plant_cells[old_key] = stack
+	plant.set_cell(lane, col)
+	if map != null:
+		plant.position = map.get_plant_anchor(col, lane)
+	_register_plant(plant, lane, col)
+	return true
 ##
 ## 落点与「撒泥还是溅水」全归 `PlantingEffect`（原版口径：格子左上 + (41, 74)，睡莲 / 花盆再压低）；
 ## 本类只给「种在哪一格」。没有地图时按陆地处理，位置仍用植物自己的锚点。

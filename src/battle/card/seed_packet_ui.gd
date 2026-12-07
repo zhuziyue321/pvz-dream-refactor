@@ -211,6 +211,29 @@ func set_chooser_mode() -> void:
 	self_modulate = Color.WHITE
 
 
+## 整张自定义卡面（僵尸迷阵的「刷新盘面 / 填补弹坑」：卡图本身已含卡框，价格照旧叠在上面）
+func set_custom_face(texture_path: String) -> void:
+	var texture := AssetRegistry.get_texture(texture_path)
+	if texture == null:
+		Log.error("SeedPacketWidget：自定义卡面缺失（%s）" % texture_path)
+		return
+	if _plant_layer.get_node_or_null("CustomFace") != null:
+		return
+	if _animator != null and is_instance_valid(_animator):
+		_animator.visible = false
+	if _zombie_animator != null and is_instance_valid(_zombie_animator):
+		_zombie_animator.visible = false
+	var face := TextureRect.new()
+	face.name = "CustomFace"
+	face.texture = texture
+	face.position = Vector2.ZERO
+	face.size = CARD_SIZE
+	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	face.stretch_mode = TextureRect.STRETCH_SCALE
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_plant_layer.add_child(face)
+
+
 ## 传送带上的卡：原版 `SeedPacket::Draw()` 的传送带分支 `aDrawCost = false` —— 不画价格，
 ## 也就不走 `CanTakeSunMoney()` 那条整卡压暗；`CanPickUp()` 同样不看钱。
 func set_conveyor_mode() -> void:

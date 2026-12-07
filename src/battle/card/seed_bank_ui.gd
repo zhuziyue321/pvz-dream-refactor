@@ -245,9 +245,31 @@ func _clear_conveyor_ui() -> void:
 
 ## 选卡界面打开时：卡片由选卡界面自己画在卡槽位置上，这里先藏起来（底板 / 阳光数仍显示）
 func set_packets_visible(value: bool) -> void:
+	## 拉霸：卡面层永远藏（三根卷轴由 `SlotMachineView` 自己画），选卡模式切换也不许把它翻出来
+	if bank != null and bank.is_slot_machine:
+		value = false
 	_packet_layer.visible = value
 	if _conveyor_clip != null and is_instance_valid(_conveyor_clip):
 		_conveyor_clip.visible = value
+
+
+## 只藏 / 只露某一张卡（僵尸迷阵：开局三张升级 + 刷新不出现，第一次配对后才露出来；
+## 填坑卡要等第一个弹坑出现才露）。底板与阳光数不受影响。
+func set_packet_visible(index: int, value: bool) -> void:
+	if index < 0 or index >= _packets.size():
+		return
+	var widget := _packets[index] as Control
+	if widget != null:
+		widget.visible = value
+
+
+## 把某一张卡整张换成自定义卡面（僵尸迷阵的「刷新盘面 / 填补弹坑」）
+func set_packet_face(index: int, texture_path: String) -> void:
+	if index < 0 or index >= _packets.size():
+		return
+	var widget := _packets[index] as SeedPacketWidget
+	if widget != null:
+		widget.set_custom_face(texture_path)
 
 
 ## 键盘选卡（默认数字 1~0）：走和点卡**完全相同**的一条路 ——

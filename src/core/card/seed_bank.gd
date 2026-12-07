@@ -475,6 +475,13 @@ func get_card(index: int) -> CardDef:
 	return packets[index].card
 
 
+## 取第 [param index] 张卡的运行时状态（冷却 / 已购买这类关卡扩展要直接改它）
+func get_packet(index: int) -> SeedPacketState:
+	if index < 0 or index >= packets.size():
+		return null
+	return packets[index]
+
+
 func get_count() -> int:
 	return packets.size()
 
