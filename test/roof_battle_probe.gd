@@ -10,7 +10,8 @@ extends Node2D
 ##   3. 花盆上不能再叠花盆；
 ##   4. 放一只蹦极：它会选中豌豆那格，约 8 秒后把豌豆抓走，花盆留下；
 ##   5. 5-2~5-9 的关号 / 波数 / 允许出怪 / 奖励；
-##   6. 5-3 放梯子僵尸：架梯 → 自己爬过坚果 → 普通僵尸也跟着爬过去，坚果不掉血。
+##   6. 5-3 放梯子僵尸：架梯 → 自己爬过坚果 → 普通僵尸也跟着爬过去，坚果不掉血；
+##   7. 屋顶清洁车：没买时一辆不摆；买过之后每行一辆 `RoofCleaner`，按屋顶斜坡落位、碾僵尸。
 
 const LEVEL_ID := &"pvz:adventure_05_01"
 const POT_ID := &"pvz:flower_pot"
@@ -80,6 +81,7 @@ func _ready() -> void:
 	_expect(not is_instance_valid(bungee) or not bungee.is_alive(), "蹦极升空后退场")
 	await _probe_ladder()
 	await _probe_bungee_drop()
+	await _probe_roof_mower()
 	_finish()
 
 
@@ -234,6 +236,59 @@ func _probe_bungee_drop() -> void:
 	await _wait(0.2)
 	_expect(flag_made.size() == 5, "非最终旗帜波整波只有 5 只（%d）" % flag_made.size())
 	_expect(_count_zombies(manager, &"pvz:bungee") == 7, "旗帜波另加 5 只偷植物的蹦极")
+
+
+## 屋顶清洁车：没买时一辆不摆；买过之后每行一辆、按斜坡落位、僵尸到车头就被碾倒
+func _probe_roof_mower() -> void:
+	var level := BattleLevels.create(ModLoader.registries, LEVEL_ID)
+	var scene := BattleScenes.find(ModLoader.registries, level.scene_id) if level != null else null
+	if level == null or scene == null:
+		_fail("屋顶清洁车：装配材料缺失")
+		return
+	_expect(scene.has_lawn_mower, "屋顶场景允许摆车（买没买由用户档决定）")
+
+	var without := BattleManager.new()
+	without.name = "NoRoofCleanerManager"
+	add_child(without)
+	if not without.setup(level, scene, 1, ModLoader.registries):
+		_fail("屋顶清洁车：未购买的管理器装配失败")
+		return
+	without.play_lawn_mower_intro()
+	_expect(without.get_mower_for_lane(0) == null, "没买屋顶清洁车时屋顶一辆都不摆")
+
+	var bought_level := BattleLevels.create(ModLoader.registries, LEVEL_ID)
+	var manager := BattleManager.new()
+	manager.name = "RoofCleanerManager"
+	add_child(manager)
+	if bought_level == null or not manager.setup(bought_level, scene, 1, ModLoader.registries):
+		_fail("屋顶清洁车：已购买的管理器装配失败")
+		return
+	manager.roof_cleaner_owned = true
+	manager.play_lawn_mower_intro()
+	var mower := manager.get_mower_for_lane(2)
+	_expect(mower != null and mower.roof_cleaner, "买过之后屋顶是 RoofCleaner")
+	if mower == null:
+		return
+	_expect(manager.get_mower_for_lane(0) != null and manager.get_mower_for_lane(4) != null,
+		"屋顶 5 行都摆了清洁车")
+	_expect(mower.get_node_or_null("Animator") != null, "RoofCleaner 的 reanim 场景装上了")
+	await _wait(0.8)
+	_expect(mower.state == LawnMower.State.READY, "清洁车已经滚进待命位")
+	var map := manager.get_map()
+	var expected_y := map.get_zombie_y(LawnMower.STAND_X + 40.0, 2) + 23.0
+	_expect(absf(mower.position.y - expected_y) < 1.0,
+		"清洁车按屋顶斜坡落位（y=%.1f / 期望 %.1f）" % [mower.position.y, expected_y])
+
+	## 僵尸受击框是 `position + (36, 0, 42, 115)`，摆到 -40 才压进车头那 50 px
+	var zombie := manager.spawn_summoned_zombie(&"pvz:normal", 2, Vector2(-40.0, 0.0), 0)
+	if zombie == null:
+		_fail("屋顶清洁车：僵尸没生成")
+		return
+	await _wait(0.4)
+	_expect(mower.state == LawnMower.State.TRIGGERED, "僵尸走到车头就发车")
+	_expect(zombie.is_mowed(), "屋顶清洁车把这一行的僵尸碾倒")
+	await _wait(1.4)
+	_expect(not is_instance_valid(zombie) or not zombie.is_alive(), "被碾的僵尸退场")
 
 
 func _count_zombies(manager: BattleManager, zombie_id: StringName) -> int:

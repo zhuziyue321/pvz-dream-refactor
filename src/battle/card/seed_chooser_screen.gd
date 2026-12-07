@@ -14,7 +14,7 @@ extends Control
 ##   · 「一起摇滚！」(154,545) 156x42；菜单木牌 (681,-10) 117x46；图鉴 (560,572) 111x26。
 ##
 ## 与原版的差异见 `docs/模块/选卡界面.md`：没有滚动条（滚轮直接滚候选格）、
-## 没有商店 / 看草坪 / 模仿者 / 工具提示。
+## 没有商店 / 看草坪 / 工具提示；模仿者用「点卡再点目标」代替原版的 `ImitaterDialog` 弹窗。
 ##
 ## 本类只管「从候选里挑出填满卡槽的那几张」，不碰阳光 / 冷却：确认后宿主把结果交给 `SeedBank`。
 
@@ -397,7 +397,9 @@ func _on_card_clicked(index: int) -> void:
 ## 模仿者挑模仿对象：点谁就复制谁（原版 `ImitaterDialog` 里点种子）
 ##
 ## 规则照原版：不能模仿模仿者自己；被模仿的那张**已经进卡槽也照样能选**
-## （模仿者的意义就是带两张同样的卡）。
+## （模仿者的意义就是带两张同样的卡）；原版 `ImitaterDialog` 的循环只到
+## `SEED_GATLINGPEA`（**紫卡不能模仿**），这里按 `CardDef.is_upgrade()` 拦；
+## 卡槽满了点谁都不动（原版 `ClickedSeedInChooser()` 的 `mSeedsInBank` 检查）。
 func _on_imitater_target_clicked(index: int) -> void:
 	if index == _imitater_index:
 		_imitater_picking = false
@@ -405,9 +407,15 @@ func _on_imitater_target_clicked(index: int) -> void:
 		return
 	if index < 0 or index >= _candidates.size():
 		return
+	if _bank_indices.find(-1) < 0:
+		return
+	var target := _candidates[index]
+	if target.is_upgrade():
+		_play_sfx(SFX_TAP)
+		return
 	_imitater_source = index
 	_imitater_picking = false
-	var copy := CardDef.make_imitater_copy(_candidates[index])
+	var copy := CardDef.make_imitater_copy(target)
 	if copy == null:
 		return
 	_candidates[_imitater_index] = copy

@@ -33,9 +33,13 @@ const MAX_CARD_SLOT_DECLINES := 2
 
 ## 泳池清洁车价格（原版 `StoreScreen::GetItemCost(STORE_ITEM_POOL_CLEANER)` = 100 内部币 → $1,000）
 const POOL_CLEANER_PRICE := 100
+## 屋顶清洁车价格（原版 `STORE_ITEM_ROOF_CLEANER` = 300 内部币 → $3,000）
+const ROOF_CLEANER_PRICE := 300
 ## 钉耙价格（原版 `STORE_ITEM_RAKE` = 20 内部币 → $200）与一次购买给的把数（原版写死 3）
 const RAKE_PRICE := 20
 const RAKE_STOCK := 3
+## 坚果愈合术价格（原版 `StoreScreen::GetItemCost(STORE_ITEM_FIRSTAID)` = 200 内部币 → $2,000）
+const FIRST_AID_PRICE := 200
 ## 植物升级（紫卡）价格：原版 `StoreScreen::GetItemCost()`，内部币 ×10 = 美元
 const PLANT_UPGRADE_PRICES := {
 	"pvz:gatling_pea": 500,
@@ -60,8 +64,13 @@ var card_slot_upgrades := 0
 var card_slot_declines := 0
 ## 泳池清洁车（原版 `STORE_ITEM_POOL_CLEANER`）：买过之后泳池行的推车换成会吸僵尸的清洁车
 var pool_cleaner := false
+## 屋顶清洁车（原版 `STORE_ITEM_ROOF_CLEANER`）：买过之后屋顶关才有车（每行一辆 `RoofCleaner`）
+var roof_cleaner := false
 ## 钉耙库存（原版 `mPurchases[STORE_ITEM_RAKE]`）：一次买 3 把，每关开始摆一把扣 1
 var rake_stock := 0
+## 坚果愈合术（原版 `STORE_ITEM_FIRSTAID`）：买过之后可以把同种坚果 / 高坚果 / 南瓜头
+## 再种到已经裂开的自己头上，旧株退场、新株满血顶上（判定在 `BattleManager`，见 `模块/商店.md`）
+var wall_nut_first_aid := false
 ## 已买过的植物升级（紫卡）id，存字符串（JSON 键 / 值只能是字符串）；原版 `mPurchases[...] > 0`
 var upgrade_plants: Array = []
 ## 已通关冒险模式周目数
@@ -97,7 +106,9 @@ func to_dict() -> Dictionary:
 		"card_slot_upgrades": card_slot_upgrades,
 		"card_slot_declines": card_slot_declines,
 		"pool_cleaner": pool_cleaner,
+		"roof_cleaner": roof_cleaner,
 		"rake_stock": rake_stock,
+		"wall_nut_first_aid": wall_nut_first_aid,
 		"upgrade_plants": upgrade_plants.duplicate(),
 		"finished_adventure": finished_adventure,
 		"has_unlocked_minigames": has_unlocked_minigames,
@@ -124,7 +135,9 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 		CARD_SLOT_UPGRADE_PRICES.size())
 	profile.card_slot_declines = clampi(int(data.get("card_slot_declines", 0)), 0, 99)
 	profile.pool_cleaner = bool(data.get("pool_cleaner", false))
+	profile.roof_cleaner = bool(data.get("roof_cleaner", false))
 	profile.rake_stock = clampi(int(data.get("rake_stock", 0)), 0, RAKE_STOCK)
+	profile.wall_nut_first_aid = bool(data.get("wall_nut_first_aid", false))
 	var raw_upgrades: Variant = data.get("upgrade_plants", [])
 	if raw_upgrades is Array:
 		profile.upgrade_plants = (raw_upgrades as Array).duplicate()
@@ -185,6 +198,19 @@ func grant_pool_cleaner() -> bool:
 	return true
 
 
+## 有没有买过屋顶清洁车（没买过时屋顶关一辆推车都不摆，原版 `Board::InitLawnMowers()`）
+func owns_roof_cleaner() -> bool:
+	return roof_cleaner
+
+
+## 记下屋顶清洁车（不动钱；扣费由调用方做）。已经有了返回 false
+func grant_roof_cleaner() -> bool:
+	if roof_cleaner:
+		return false
+	roof_cleaner = true
+	return true
+
+
 ## 还有没有钉耙可用（每关开始消耗一把）
 func has_rake() -> bool:
 	return rake_stock > 0
@@ -196,6 +222,19 @@ func grant_rake() -> bool:
 	if rake_stock >= RAKE_STOCK:
 		return false
 	rake_stock = RAKE_STOCK
+	return true
+
+
+## 有没有买过坚果愈合术
+func owns_wall_nut_first_aid() -> bool:
+	return wall_nut_first_aid
+
+
+## 记下坚果愈合术（不动钱；扣费由调用方做）。已经买过返回 false
+func grant_wall_nut_first_aid() -> bool:
+	if wall_nut_first_aid:
+		return false
+	wall_nut_first_aid = true
 	return true
 
 

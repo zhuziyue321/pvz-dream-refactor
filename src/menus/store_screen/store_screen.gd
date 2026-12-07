@@ -4,9 +4,11 @@ extends Control
 ## **只上架已经能用的商品**：`STORE_CATALOG` 里没有的货，货架上就没有格子。
 ## 现在上架「卡片槽扩充」（4 档，写 `PlayerProfile.card_slot_upgrades`）、
 ## 「泳池清洁车」（写 `PlayerProfile.pool_cleaner`，泳池行的推车换成会吸僵尸的清洁车）、
-## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）和
+## 「屋顶清洁车」（写 `PlayerProfile.roof_cleaner`，买过之后屋顶关每行才有一辆 `RoofCleaner`）、
+## 「钉耙」（写 `PlayerProfile.rake_stock`，买一次 3 把，每关开始摆一把）、
+## 「坚果愈合术」（写 `PlayerProfile.wall_nut_first_aid`，裂开的坚果可以再种一次）和
 ## **9 张植物升级卡**（写 `PlayerProfile.upgrade_plants`，买过才能在选卡里选紫卡）；
-## 屋顶清洁车 / 花园两页都因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
+## 花园两页因为玩法未移植而下架，原因见 `docs/模块/商店.md`。
 ##
 ## 坐标照 C++：
 ##   · 背景 `Store_Background.jpg`（800x600）、车 `Store_Car.jpg` `(196,138)` 604x462、
@@ -39,11 +41,15 @@ const SLOT_STEP := 74.0
 const CLICK_SIZE := Vector2(50.0, 87.0)
 
 ## 商品 id（购买记录：卡片槽 = `PlayerProfile.card_slot_upgrades`，
-## 泳池清洁车 = `PlayerProfile.pool_cleaner`，钉耙 = `PlayerProfile.rake_stock`，
+## 泳池清洁车 = `PlayerProfile.pool_cleaner`，屋顶清洁车 = `PlayerProfile.roof_cleaner`，
+## 钉耙 = `PlayerProfile.rake_stock`，
+## 坚果愈合术 = `PlayerProfile.wall_nut_first_aid`，
 ## 紫卡 = `PlayerProfile.upgrade_plants`）
 const ITEM_PACKET_UPGRADE := &"packet_upgrade"
 const ITEM_POOL_CLEANER := &"pool_cleaner"
+const ITEM_ROOF_CLEANER := &"roof_cleaner"
 const ITEM_RAKE := &"rake"
+const ITEM_FIRST_AID := &"wall_nut_first_aid"
 const ITEM_PLANT_GATLING := &"plant_gatling_pea"
 ## 其余八张紫卡（原版 `STORE_ITEM_PLANT_*`）
 const ITEM_PLANT_TWIN_SUNFLOWER := &"plant_twin_sunflower"
@@ -85,15 +91,15 @@ const GARDEN_ICONS: Dictionary = {
 
 ## 上架表：**只有已经做完的商品才写在这里**。page / slot 是货架上的位置（8 格一页）。
 ##
-## 9 张紫卡的货位照原版 `gStoreItemSpots`：第 1 页 4~7 格、第 2 页 0~4 格。
+## 9 张紫卡的货位照原版 `gStoreItemSpots`：第 1 页 4~7 格、第 2 页 0~4 格，
+## 坚果愈合术是第 2 页第 5 格；屋顶清洁车照原版占第 1 页第 3 格。
 ## 还没上架的（原因详见 `docs/模块/商店.md`）：
-##   · 屋顶清洁车：屋顶关没做，`RoofCleaner` 的场景也没烘焙；
-##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植；
-##   · 坚果包扎术（原版 `STORE_ITEM_FIRSTAID`）：坚果没有原版三段裂纹，包扎没有作用对象。
+##   · 花园两页（盆栽 / 肥料 / 水壶 / 蘑菇园 / 水族馆 / 蜗牛 / 智慧树）：花园棋盘未移植。
 const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PACKET_UPGRADE, "page": 0, "slot": 0},
 	{"id": ITEM_POOL_CLEANER, "page": 0, "slot": 1},
 	{"id": ITEM_RAKE, "page": 0, "slot": 2},
+	{"id": ITEM_ROOF_CLEANER, "page": 0, "slot": 3},
 	{"id": ITEM_PLANT_GATLING, "page": 0, "slot": 4},
 	{"id": ITEM_PLANT_TWIN_SUNFLOWER, "page": 0, "slot": 5},
 	{"id": ITEM_PLANT_GLOOM_SHROOM, "page": 0, "slot": 6},
@@ -103,6 +109,7 @@ const STORE_CATALOG: Array[Dictionary] = [
 	{"id": ITEM_PLANT_WINTER_MELON, "page": 1, "slot": 2},
 	{"id": ITEM_PLANT_COB_CANNON, "page": 1, "slot": 3},
 	{"id": ITEM_PLANT_IMITATER, "page": 1, "slot": 4},
+	{"id": ITEM_FIRST_AID, "page": 1, "slot": 5},
 	{"id": ITEM_GARDEN_GOLD_CAN, "page": 2, "slot": 0, "garden": true},
 	{"id": ITEM_GARDEN_FERTILIZER, "page": 2, "slot": 1, "garden": true},
 	{"id": ITEM_GARDEN_BUG_SPRAY, "page": 2, "slot": 2, "garden": true},
@@ -272,11 +279,24 @@ func _create_item_slot(item: Dictionary, index: int, profile: PlayerProfile) -> 
 		icon.position = Vector2(1.0, 7.0)
 		icon.size = Vector2(47.0, 64.0)
 		icon.modulate = Color.WHITE
+	elif item_id == ITEM_ROOF_CLEANER:
+		## 原版 `DrawItemIcon()`：屋顶清洁车图标实色，落点 `(aPosX, aPosY + 28)`，原图 56x43
+		icon.texture = AssetRegistry.get_texture("res://pak/images/icon_roofcleaner.png")
+		icon.position = Vector2(0.0, 28.0)
+		icon.size = Vector2(56.0, 43.0)
+		icon.modulate = Color.WHITE
 	elif item_id == ITEM_RAKE:
 		## 原版：钉耙图标实色，落点 `(aPosX - 5, aPosY + 10)`，60x61
 		icon.texture = AssetRegistry.get_texture("res://pak/images/icon_rake.png")
 		icon.position = Vector2(-5.0, 10.0)
 		icon.size = Vector2(60.0, 61.0)
+		icon.modulate = Color.WHITE
+	elif item_id == ITEM_FIRST_AID:
+		## 原版 `DrawItemIcon()`：`IMAGE_STORE_FIRSTAIDWALLNUTICON` 实色，
+		## 落点 `(aPosX - 1, aPosY + 13)`，原图 50x57
+		icon.texture = AssetRegistry.get_texture("res://pak/images/Store_FirstAidWallnutIcon.png")
+		icon.position = Vector2(-1.0, 13.0)
+		icon.size = Vector2(50.0, 57.0)
 		icon.modulate = Color.WHITE
 	elif not _item_plant_id(item_id).is_empty():
 		## 原版 `DrawItemIcon()` 走 `DrawSeedPacket()`：整张紫卡原样画在格子上（50x70）
@@ -407,8 +427,12 @@ func _item_price(profile: PlayerProfile, item_id: StringName) -> int:
 		return _garden_item_price(item_id)
 	if item_id == ITEM_POOL_CLEANER:
 		return PlayerProfile.POOL_CLEANER_PRICE
+	if item_id == ITEM_ROOF_CLEANER:
+		return PlayerProfile.ROOF_CLEANER_PRICE
 	if item_id == ITEM_RAKE:
 		return PlayerProfile.RAKE_PRICE
+	if item_id == ITEM_FIRST_AID:
+		return PlayerProfile.FIRST_AID_PRICE
 	var plant_id := _item_plant_id(item_id)
 	if plant_id != &"":
 		var plant_price := profile.get_plant_upgrade_price(plant_id)
@@ -425,8 +449,12 @@ func _is_sold_out(profile: PlayerProfile, item_id: StringName) -> bool:
 		return _garden_item_sold_out(item_id)
 	if item_id == ITEM_POOL_CLEANER:
 		return profile.owns_pool_cleaner()
+	if item_id == ITEM_ROOF_CLEANER:
+		return profile.owns_roof_cleaner()
 	if item_id == ITEM_RAKE:
 		return profile.has_rake()
+	if item_id == ITEM_FIRST_AID:
+		return profile.owns_wall_nut_first_aid()
 	var plant_id := _item_plant_id(item_id)
 	if plant_id != &"":
 		return profile.owns_upgrade_plant(plant_id)
@@ -454,8 +482,12 @@ func _on_item_pressed(item: Dictionary) -> void:
 		on_yes = _buy_packet_upgrade.bind(price)
 	elif item_id == ITEM_POOL_CLEANER:
 		on_yes = _buy_pool_cleaner.bind(price)
+	elif item_id == ITEM_ROOF_CLEANER:
+		on_yes = _buy_roof_cleaner.bind(price)
 	elif item_id == ITEM_RAKE:
 		on_yes = _buy_rake.bind(price)
+	elif item_id == ITEM_FIRST_AID:
+		on_yes = _buy_first_aid.bind(price)
 	elif not _item_plant_id(item_id).is_empty():
 		on_yes = _buy_plant_upgrade.bind(item_id, price)
 	elif GARDEN_ICONS.has(item_id):
@@ -506,6 +538,25 @@ func _buy_pool_cleaner(price: int) -> void:
 		"现在你的泳池每一行都有清洁车了！它会吸走僵尸，而且不会沉。")
 
 
+## 扣钱 + 记下屋顶清洁车 + 落盘；之后所有屋顶关每一行才摆一辆 `RoofCleaner`
+func _buy_roof_cleaner(price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	if profile == null or price <= 0 or profile.owns_roof_cleaner():
+		return
+	if profile.coins < price:
+		return
+	if not profile.grant_roof_cleaner():
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	_refresh_page()
+	Log.info("商店：买下屋顶清洁车（-%s，余额 %s）" % [
+		BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	])
+	_show_message("屋顶清洁车！",
+		"现在你的屋顶每一行都有清洁车了！爬到房顶上的僵尸会被它一路扫下去。")
+
+
 ## 扣钱 + 补满 3 把钉耙 + 落盘；之后每关开始摆一把
 func _buy_rake(price: int) -> void:
 	var profile := UserManager.get_current_profile()
@@ -524,6 +575,26 @@ func _buy_rake(price: int) -> void:
 	])
 	_show_message("钉耙！",
 		"现在每关开始时会多一把钉耙，帮你耙掉靠近房子的僵尸。一共 3 把，用完再来买。")
+
+
+## 扣钱 + 记下坚果愈合术 + 落盘；之后裂开的坚果可以再种一次
+func _buy_first_aid(price: int) -> void:
+	var profile := UserManager.get_current_profile()
+	if profile == null or price <= 0 or profile.owns_wall_nut_first_aid():
+		return
+	if profile.coins < price:
+		return
+	if not profile.grant_wall_nut_first_aid():
+		return
+	profile.add_coins(-price)
+	UserManager.save_users()
+	_refresh_page()
+	Log.info("商店：买下坚果愈合术（-%s，余额 %s）" % [
+		BattleHud.format_money(price), BattleHud.format_money(profile.coins),
+	])
+	## 原版 `STORE_ITEM_FIRSTAID` 的 2033 号戴夫台词（`[CRAZY_DAVE_2033]`）
+	_show_message("坚果愈合术！",
+		"现在你可以把坚果再种在受伤的坚果上，让它焕然一新。对高坚果和南瓜头同样有效！")
 
 
 ## 买紫卡的结果框文案（原版 `LawnMessageBox` 的 2000~2008 号消息）

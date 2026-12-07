@@ -63,6 +63,14 @@ const MIND_CONTROL_PARTICLE := {
 }
 ## 原版 `FOLEY_FLOOP`：迷糊菇生效
 const HYPNOSIS_SOUND := "res://pak/sounds/floop.ogg"
+## 模仿者复制体的洗淡近似（原版 `FILTERVARIATION_WASHED_OUT`）：整体压到 62% 灰
+const IMITATER_WASHED_TINT := Color(0.62, 0.62, 0.62, 1.0)
+## 原版 `FILTERVARIATION_LESS_WASHED_OUT` 的近似：75% 灰
+const IMITATER_LESS_WASHED_TINT := Color(0.75, 0.75, 0.75, 1.0)
+## 原版 `Plant::DrawSeedType()` 里用「轻洗淡」的五张：小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
+const IMITATER_LESS_WASHED_IDS: Array[StringName] = [
+	&"pvz:fume_shroom", &"pvz:squash", &"pvz:potato_mine", &"pvz:garlic", &"pvz:lily_pad",
+]
 
 ## 本株在注册表里的定义（`setup()` 成功后才有）
 var definition: PlantDef = null
@@ -74,8 +82,22 @@ var _asleep := false
 var _stage_is_night := true
 ## 同格叠种层数（0 = 直接种在格上；1 = 种在莲叶 / 咖啡豆下面那株之上）
 var stack_level := 0
+## 本株是不是模仿者变出来的（原版 `mImitaterType != SEED_NONE` 的同一件事）
+##
+## 只有 `BattleManager.morph_plant()` 建的那株会是 true；本体永远是 false（原版本体只是
+## `SEED_IMITATER`，洗淡的是「变出来的那株」）。
+var is_imitater_copy := false
+## 模仿者本体的「被模仿植物」id（`pvz:peashooter`；空 = 不是模仿者 / 还没挑）
+##
+## 由 `BattleManager.place_plant()` 按卡面写入，`PlantImitaterComponent` 变身时读它。
+## 注意：**模仿者本体自己的 `id` 仍是 `pvz:imitater`**（原版 `mSeedType = SEED_IMITATER` +
+## `mImitaterType` 两个字段），所以被吃 / 被铲 / 图鉴都按「模仿者本体」算。
+var imitater_target: StringName = &""
 ## 待机用的动作名（阳光菇长大后切成 `bigidle`；默认 `idle`）
 var idle_role := PlantDef.ROLE_IDLE
+## 我是僵尸的「纸板植物」（原版 `BITVARIATION_IZOMBIE`）：棕褐色剪影、不产阳光；
+## 向日葵被啃掉血时掉阳光（见 `_on_izombie_damaged`）
+var _izombie_paper := false
 
 ## 外部给的闪白强度（0~1；产阳光的「憋亮」走这里）
 var _flash_amount := 0.0
@@ -159,6 +181,8 @@ func _setup_behavior() -> void:
 			component = PlantCoinMagnetComponent.new()
 		PlantDef.BEHAVIOR_COB_CANNON:
 			component = PlantCobCannonComponent.new()
+		PlantDef.BEHAVIOR_IMITATER:
+			component = PlantImitaterComponent.new()
 		PlantDef.BEHAVIOR_HYPNOSIS, PlantDef.BEHAVIOR_LILY_PAD, PlantDef.BEHAVIOR_PUMPKIN:
 			## 没有每帧行为：迷糊菇等被吃、莲叶 / 南瓜头等别人叠上来
 			component = PlantBehaviorComponent.new()

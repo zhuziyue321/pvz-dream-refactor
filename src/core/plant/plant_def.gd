@@ -76,6 +76,8 @@ const BEHAVIOR_MARIGOLD := &"marigold"
 const BEHAVIOR_COIN_MAGNET := &"coin_magnet"
 ## 玉米加农炮：装填 → 就绪闪玉米 → 点击选目标 → 发射一颗玉米炮弹（`PlantCobCannonComponent`）
 const BEHAVIOR_COB_CANNON := &"cob_cannon"
+## 模仿者：种下是本体，约 2 秒后播 `explode` 变身成被模仿的植物（`PlantImitaterComponent`）
+const BEHAVIOR_IMITATER := &"imitater"
 ## 默认血量（原版 `Plant::PlantInitialize()` 的 `mPlantHealth = 300`，各植物单独覆盖）
 const DEFAULT_HEALTH := 300
 

@@ -27,6 +27,8 @@ const NIGHT_TEXTURE := "res://pak/images/plantshadow2.png"
 var _center := Vector2.ZERO
 ## 影子缩放（原版 `aScale`）
 var _scale_factor := 1.0
+## 竖向额外缩放（原版个别分支只改 `aScaleY`，如屋顶清洁车 1.2）
+var _scale_y_factor := 1.0
 ## 身体是否镜像（`facing` 与原画朝向相反）
 var _mirrored := false
 ## 是否夜晚场景
@@ -42,6 +44,7 @@ func apply(profile: ShadowProfile) -> void:
 	centered = true
 	_center = profile.offset + TEXTURE_SIZE * 0.5
 	_scale_factor = profile.scale_factor
+	_scale_y_factor = profile.scale_y_factor
 	_apply_position()
 	_apply_texture()
 
@@ -73,10 +76,10 @@ func set_night(night: bool) -> void:
 
 func _apply_position() -> void:
 	if _mirrored:
-		scale = Vector2(-_scale_factor, _scale_factor)
+		scale = Vector2(-_scale_factor, _scale_factor * _scale_y_factor)
 		position = Vector2(-_center.x, _center.y)
 		return
-	scale = Vector2(_scale_factor, _scale_factor)
+	scale = Vector2(_scale_factor, _scale_factor * _scale_y_factor)
 	position = _center
 
 

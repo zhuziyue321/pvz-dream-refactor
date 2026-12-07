@@ -60,6 +60,11 @@ signal lawn_mower_triggered(lane: int)
 const PLANT_COLUMNS := BattleMap.COLUMNS
 ## 咬咬碑（原版 `SEED_GRAVEBUSTER`）：只能种在墓碑上，是唯一能种在墓碑上的植物
 const GRAVE_BUSTER_ID := &"pvz:grave_buster"
+## 坚果愈合术（原版 `STORE_ITEM_FIRSTAID`）能修的三类：坚果 / 高坚果 / 南瓜头
+## （`Board::CanPlantAt()` 的 `SEED_WALLNUT || SEED_TALLNUT` 分支 + `SEED_PUMPKINSHELL` 分支）
+const FIRST_AID_PLANT_IDS: Array[StringName] = [
+	&"pvz:wall_nut", &"pvz:tall_nut", &"pvz:pumpkin",
+]
 ## 最后一波之后，墓碑里爬僵尸的延迟（原版 `mRiseFromGraveCounter = 210`）
 const GRAVE_RISE_DELAY := 2.1
 ## 僵尸出生点相对棋盘右沿的偏移（原版 `mPosX = 780 + Rand(40)`，棋盘右沿 800）
@@ -305,6 +310,12 @@ var _mowers_built := false
 ## 是否买过泳池清洁车（`BattleScreen` 在建管理器时按当前用户档写入；
 ## 泳池行的推车据此换成 `PoolCleaner`，原版 `LawnMowerInitialize()` 同口径）
 var pool_cleaner_owned := false
+## 是否买过屋顶清洁车（原版 `STORE_ITEM_ROOF_CLEANER`）：**没买过时屋顶关一辆车都不摆**
+## （原版 `Board::InitLawnMowers()` 对「屋顶 + 未购买」直接 return），买了才换成 `RoofCleaner`
+var roof_cleaner_owned := false
+## 是否买过坚果愈合术（`BattleScreen` 在建管理器时按当前用户档写入；原版同名的
+## `mPurchases[STORE_ITEM_FIRSTAID]`，决定「裂开的坚果 / 高坚果 / 南瓜头还能再种一次」）
+var wall_nut_first_aid_owned := false
 ## 各行推车触发时所在的波（原版 `mWaveRowGotLawnMowered`，出怪选行读它做丢车保护）
 var _mower_wave_by_lane: Dictionary = {}
 ## 本场的钉耙（买过商店钉耙时每关摆一把；原版 `Board::PlaceRake()`）
@@ -924,6 +935,9 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 		if def.behavior == PlantDef.BEHAVIOR_PUMPKIN and top.definition != null \
 				and top.definition.behavior != PlantDef.BEHAVIOR_PUMPKIN:
 			return ""
+		## 坚果愈合术：裂开的同种坚果 / 高坚果 / 南瓜头可以再种一次；旧株退场、新株满血顶上
+		if is_first_aid_target(top, def.id):
+			return ""
 		## 花盆是载体，但一格只垫一个（原版 `CanPlantAt(SEED_FLOWERPOT)` 的
 		## `aNormalPlant || aUnderPlant || aPumpkinPlant` 一并拒绝）
 		if def.id == Plant.FLOWER_POT_ID:
@@ -981,16 +995,28 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		Log.info("战斗管理器：种植物被模组取消（%d, %d / %s）"
 			% [lane, col, String(card.plant_id)])
 		return null
-	var plant := PlantRegistry.create_plant(registries, card.plant_id)
+	## 模仿者：卡面带的是被模仿的植物，**种下去的却是模仿者本体**（原版 `mSeedType =
+	## SEED_IMITATER` + `mImitaterType`）；约 3 秒后本体播 `explode` 才原地变身成目标
+	var body_id := &"pvz:imitater" if card.is_imitater_copy else card.plant_id
+	var plant := PlantRegistry.create_plant(registries, body_id)
 	if plant == null:
 		return null
-	## 模仿者复制出来的植株：原版挂 `FILTERVARIATION_WASHED_OUT`，这里按洗淡处理
-	plant.set_imitater_copy(card.is_imitater_copy)
+	if card.is_imitater_copy:
+		plant.set_imitater_target(card.imitater_target)
 	plant.set_shadow_night(is_night_stage())
 	plant.set_stage_night(is_night_stage())
 	if not seed_bank.try_use(card_index):
 		plant.free()
 		return null
+	## 坚果愈合术：旧坚果先退场，新株占同一格（原版 `Board::AddPlant()` 先 `Die()` 旧的、
+	## 再 `AddPlant()` 建一株满血的；拆下来的旧株不掉战利品、不算「铲掉」）
+	var aid_target := get_plant_at(lane, col)
+	if is_first_aid_target(aid_target, card.plant_id):
+		var repaired_health := aid_target.get_health()
+		aid_target.set_death_cause(&"first_aid")
+		aid_target.die()
+		Log.info("战斗管理器：坚果愈合术修复 (%d, %d) 的 %s（旧株剩 %d 血退场）"
+			% [lane, col, String(card.plant_id), repaired_health])
 	plant.stack_level = get_plants_at(lane, col).size()
 	plant.set_cell(lane, col)
 	if map != null:
@@ -1005,7 +1031,8 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		"card_index": card_index,
 		"lane": lane,
 		"col": col,
-		"plant_id": card.plant_id,
+		"plant_id": plant.id,
+		"imitater_target": plant.imitater_target,
 	})
 	CoreEvents.emit(CoreEvents.CARD_USED, {
 		"index": card_index,
@@ -1014,6 +1041,62 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	})
 	_play_planting_effect(plant, lane, col)
 	return plant
+
+
+## 模仿者变身（原版 `Plant::ImitaterMorph()`）：收掉本体，在同一格同一层建被模仿的植物
+##
+## 只在 `PlantImitaterComponent` 播完 `anim_explode` 时走这条（事件
+## `battle.plant_morph_requested`）。口径：
+##   · 先 `Die()` 本体再 `AddPlant()`（原版同序），所以本体不进「被铲」计数、也不掉战利品；
+##   · 位置 / 叠种层数 / 夜影跟本体一致（莲叶上的模仿者变身后还在莲叶上）；
+##   · 新株挂洗淡（原版 `FILTERVARIATION_WASHED_OUT`；小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
+##     走 `LESS_WASHED_OUT`，见 `Plant.IMITATER_LESS_WASHED_IDS`）。
+##
+## 成功返回新株；本体已经不在 / 目标没登记返回 null（已打日志）。
+func morph_plant(plant: Plant, target_id: StringName) -> Plant:
+	if plant == null or not is_instance_valid(plant) or not plant.is_alive():
+		return null
+	if PlantRegistry.find(registries, target_id) == null:
+		Log.error("战斗管理器：模仿者要变的 %s 没登记，变身被跳过" % String(target_id))
+		return null
+	var lane := plant.lane
+	var col := plant.col
+	var stack := plant.stack_level
+	var at := plant.position
+	## 原版 `ImitaterMorph()` 先 `Die()` 本体：同步腾空格子（`removed` → `_on_plant_removed`）
+	## 节点要到帧末才 `queue_free()`，先藏起来，免得和新株同帧叠着画出一只茄子
+	plant.hide()
+	plant.set_death_cause(&"morph")
+	plant.die()
+	var spawned := PlantRegistry.create_plant(registries, target_id)
+	if spawned == null:
+		return null
+	spawned.set_imitater_copy(true, target_id in Plant.IMITATER_LESS_WASHED_IDS)
+	spawned.set_shadow_night(is_night_stage())
+	spawned.set_stage_night(is_night_stage())
+	spawned.stack_level = stack
+	spawned.set_cell(lane, col)
+	spawned.position = at
+	get_battlefield().add_child(spawned)
+	_plants.append(spawned)
+	_register_plant(spawned, lane, col)
+	spawned.removed.connect(_on_plant_removed.bind(spawned))
+	## 我是僵尸的纸板植物：模仿者在这一关不该出现，但保持与本关其它植物同一套收场
+	if is_izombie_level():
+		spawned.set_izombie_paper(true)
+		spawned.died.connect(_on_izombie_plant_died.bind(spawned))
+	plant_placed.emit(spawned)
+	CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACED, {
+		"plant": spawned,
+		"card_index": -1,
+		"lane": lane,
+		"col": col,
+		"plant_id": target_id,
+		"imitater_target": target_id,
+		"morphed_from": &"pvz:imitater",
+	})
+	Log.info("战斗管理器：模仿者变身 (%d, %d) → %s" % [lane, col, String(target_id)])
+	return spawned
 
 
 ## 关卡直接摆一株植物（原版 `Board::NewPlant()` 的开场摆位）：
@@ -1806,8 +1889,11 @@ func _ensure_mowers() -> void:
 	_create_mowers()
 
 
-## 建本关的小推车：按本周目的可玩行（空 = 全部行），屋顶 / 关闭推车的关不建
+## 建本关的小推车：按本周目的可玩行（空 = 全部行），关闭推车的关不建
 ##
+## 屋顶关额外一档：**没买屋顶清洁车就一辆都不摆**（原版 `Board::InitLawnMowers()` 的
+## `StageHasRoof() && !mPurchases[STORE_ITEM_ROOF_CLEANER]` 直接 return），
+## 买了一律换成 `RoofCleaner`（原版 `LawnMowerInitialize()` 先判 `StageHasRoof()`）。
 ## 车出生在视野外（`LawnMower.get_offscreen_x()`，按视口左沿算），随后的
 ## `play_lawn_mower_intro()` 再把它滚到待命位。
 ##
@@ -1847,19 +1933,23 @@ func _create_mowers() -> void:
 			if instance != null:
 				instance.free()
 			continue
-		## 泳池行且买过清洁车 → 换成 `PoolCleaner`（原版 `LawnMowerInitialize` 同一分支）
-		var as_pool_cleaner := pool_cleaner_owned and map != null and map.is_pool_row(lane)
+		## 屋顶优先（原版先判 `StageHasRoof()`）；其次泳池行且买过清洁车 → `PoolCleaner`
+		var kind: LawnMower.Kind = LawnMower.Kind.LAWN
+		if roof_stage:
+			kind = LawnMower.Kind.ROOF
+		elif pool_cleaner_owned and map != null and map.is_pool_row(lane):
+			kind = LawnMower.Kind.POOL
 		var y := 0.0
 		if map != null:
 			y = map.get_zombie_y(LawnMower.STAND_X + 40.0, lane) + 23.0
 		else:
 			y = float(lane) * 100.0 + BattleMap.LAWN_YMIN + 23.0
-		mower.setup(self, lane, y, as_pool_cleaner)
+		mower.setup(self, lane, y, kind)
 		get_battlefield().add_child(mower)
 		mower.triggered.connect(_on_mower_triggered)
 		_mowers.append(mower)
-	Log.info("战斗管理器：小推车就绪（%d 辆 / 行 %s / 清洁车 %s）" % [
-		_mowers.size(), str(lanes), str(pool_cleaner_owned),
+	Log.info("战斗管理器：小推车就绪（%d 辆 / 行 %s / 清洁车 泳池 %s·屋顶 %s）" % [
+		_mowers.size(), str(lanes), str(pool_cleaner_owned), str(roof_cleaner_owned),
 	])
 #endregion
 

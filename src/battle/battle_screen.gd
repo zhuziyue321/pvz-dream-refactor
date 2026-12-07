@@ -711,9 +711,16 @@ func _create_manager() -> bool:
 			ModLoader.registries, _flow, _seed_bank, _map):
 		_abort("战斗管理器初始化失败")
 		return false
-	## 泳池行要不要换成清洁车，由当前用户档的商店购买记录决定（车是惰性建的，这时写还来得及）
+	## 传送带权重钩子要读场面（空花盆数），管理器这时才建好
+	if _seed_bank != null and _seed_bank.is_conveyor:
+		_seed_bank.conveyor_context = _manager
+	## 泳池行要不要换成清洁车、屋顶关摆不摆车，由当前用户档的商店购买记录决定
+	## （车是惰性建的，这时写还来得及）
 	var profile := UserManager.get_current_profile()
 	_manager.pool_cleaner_owned = profile != null and profile.owns_pool_cleaner()
+	_manager.roof_cleaner_owned = profile != null and profile.owns_roof_cleaner()
+	## 坚果愈合术：买过之后裂开的坚果 / 高坚果 / 南瓜头可以再种一次（判定在管理器里）
+	_manager.wall_nut_first_aid_owned = profile != null and profile.owns_wall_nut_first_aid()
 	## 买过钉耙：每关开始摆一把，摆成功才扣库存并落盘（原版 `Board::PlaceRake()`）
 	if profile != null and profile.rake_stock > 0 and _manager.place_rake():
 		profile.consume_rake()
@@ -911,10 +918,21 @@ func _on_coin_magnet_requested(payload: Dictionary) -> void:
 	payload["found"] = true
 
 
+## 模仿者变身：植物只发事件，换株的记账（占格 / z 序 / 事件）由管理器做
+func _on_plant_morph_requested(payload: Dictionary) -> void:
+	if _manager == null:
+		return
+	var plant := payload.get("plant") as Plant
+	if plant == null:
+		return
+	_manager.morph_plant(plant, StringName(payload.get("target_id", &"")))
+
+
 func _exit_tree() -> void:
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
+	ModLoader.events.unsubscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_plant_morph_requested)
 	ModLoader.events.unsubscribe(CoreEvents.CARD_SELECTED, _on_card_taken_for_tutorial)
 	ModLoader.events.unsubscribe(CoreEvents.CARD_USED, _on_card_used_for_tutorial)
 	ModLoader.events.unsubscribe(CoreEvents.BATTLE_SUN_CHANGED, _on_sun_changed_for_tutorial)
@@ -2342,14 +2360,24 @@ func _on_shovel_toggled(held: bool) -> void:
 ##
 ## 只有外观，不参与战斗；姿势由拿起来之后补的 `play_static()` 定在 idle 首帧。
 func _make_plant_preview(card: CardDef) -> CanvasItem:
+	if card.is_zombie():
+		var zombie_animator := ZombieRegistry.create_animator(
+			ModLoader.registries, card.zombie_id)
+		if zombie_animator == null:
+			return null
+		## 跟手画整只僵尸（原版 `CursorObject` 直接画僵尸本体，不缩成卡面大小）
+		zombie_animator.play_static(card.thumbnail_animation)
+		return zombie_animator
 	if card.plant_id == &"":
 		return null
 	var animator := PlantRegistry.create_animator(ModLoader.registries, card.plant_id)
 	if animator == null:
 		return null
-	## 模仿者的复制卡：跟手预览也照原版洗淡
+	## 模仿者的复制卡：跟手预览也照原版洗淡（小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶轻一档）
 	if card.is_imitater_copy:
-		animator.modulate = Color(0.62, 0.62, 0.62, 1.0)
+		animator.modulate = Plant.IMITATER_WASHED_TINT
+		if card.plant_id in Plant.IMITATER_LESS_WASHED_IDS:
+			animator.modulate = Plant.IMITATER_LESS_WASHED_TINT
 	return animator
 
 

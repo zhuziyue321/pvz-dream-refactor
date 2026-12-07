@@ -18,7 +18,10 @@ extends Node2D
 ##   · chomp 减速：待命时碾到第一只是 25 tick、冲刺中再碾到是 50 tick（`MowZombie()`）；
 ##   · 泳池行有两条分支：没买泳池清洁车时是草坪车冲上水面（`mPosX > 50`）溅水自毁；
 ##     买过之后换成 `PoolCleaner`（`mMowerType == LAWNMOWER_POOL`），会沉进水里、吸走僵尸、
-##     从池子另一头爬上岸，永不溺水（见 `_update_pool_height()` / `mow_zombie()`）。
+##     从池子另一头爬上岸，永不溺水（见 `_update_pool_height()` / `mow_zombie()`）；
+##   · 屋顶关换成 `RoofCleaner`（`mMowerType == LAWNMOWER_ROOF`）：本作没买屋顶清洁车时
+##     屋顶根本不摆车（`Board::InitLawnMowers()` 开局就 return），所以这一支只在已购买时出现。
+##     它只改画法（落点 / 影子 / 播放倍率），碾僵尸、速度、chomp 减速与草坪车完全一致。
 
 ## 触发（传入行号；宿主据此标记该行推车已用）
 signal triggered(lane: int)
@@ -26,6 +29,8 @@ signal triggered(lane: int)
 signal finished(lane: int)
 
 enum State { ROLLING_IN, READY, TRIGGERED, DONE }
+## 车的种类（原版 `LawnMowerType`）：草坪车 / 泳池清洁车 / 屋顶清洁车
+enum Kind { LAWN, POOL, ROOF }
 ## 清洁车的四种高度（原版 `MowerHeight`）：陆地 / 下沉中 / 水里 / 上浮中
 enum PoolHeight { LAND, DOWN, IN_POOL, UP }
 
@@ -90,6 +95,22 @@ const POOL_TRIGGERED_OFFSET := Vector2(-4.0, 11.0)
 const POOL_SHADOW_OFFSET := Vector2(-24.0, 39.0)
 ## 泳池清洁车速度：原版 `Update()` 对 `LAWNMOWER_POOL` 用 `aSpeed = 2.5`（250 px/s）
 const POOL_SPEED := 250.0
+
+## 屋顶清洁车（`pak/reanim/RoofCleaner.reanim` → `-om auto`）。这份 reanim 没有命名动作，
+## 只有一条 9 帧的整轴循环，R2GA 把它装进 `AnimLib` 的 `ALL_ANIMS`。
+const ROOF_ANIM_SCENE := "res://assets/reanim/mowers/roof_cleaner/RoofCleaner.tscn"
+const ROOF_ANIM_ALL := &"ALL_ANIMS"
+## 触发后的 reanim 倍率：原版 `StartMower()` 对非泳池车一律写 `mAnimRate = 70`（reanim 12 fps）
+const ROOF_ANIM_SPEED := 70.0 / 12.0
+## 待命 / 冲刺时的 reanim 落点：原版 `Draw()` 在 (6,18) 上再 `mTransY -= 40`；
+## 触发后改 `(-10, -4)`（`mTransX -= 10` / `mTransY -= 4`）
+const ROOF_READY_OFFSET := Vector2(6.0, -22.0)
+const ROOF_TRIGGERED_OFFSET := Vector2(-4.0, 14.0)
+## 屋顶车的影子偏移（原版 `Draw()` 对 ROOF 再 `(-9, -36)`、`aScaleY = 1.2`；
+## 触发后 `aShadowY += 36` 落回地面那一档）
+const ROOF_SHADOW_OFFSET := Vector2(-16.0, 11.0)
+const ROOF_SHADOW_TRIGGERED_OFFSET := Vector2(-16.0, 47.0)
+const ROOF_SHADOW_SCALE_Y := 1.2
 ## 下水 / 上岸的垂直速度：原版 `mAltitude ±= 2` / tick（120 px/s）
 const POOL_SINK_SPEED := 120.0
 ## 水里下沉深度（原版 `mAltitude <= -28` 切 `MOWER_HEIGHT_IN_POOL`）
@@ -111,8 +132,16 @@ var lane: int = 0
 var state: State = State.ROLLING_IN
 ## 本场管理器（碾僵尸 / 通知用）
 var manager: BattleManager = null
+## 这辆是哪种车（原版 `LawnMowerType`）
+var kind: Kind = Kind.LAWN
 ## 这辆是不是泳池清洁车（泳池行 + 买过 `STORE_ITEM_POOL_CLEANER`）
-var pool_cleaner := false
+var pool_cleaner: bool:
+	get:
+		return kind == Kind.POOL
+## 这辆是不是屋顶清洁车（屋顶场景 + 买过 `STORE_ITEM_ROOF_CLEANER`）
+var roof_cleaner: bool:
+	get:
+		return kind == Kind.ROOF
 ## 清洁车当前高度 / 离地高度（原版 `mMowerHeight` / `mAltitude`）
 var _pool_height: PoolHeight = PoolHeight.LAND
 var _altitude := 0.0
@@ -136,6 +165,8 @@ func _ready() -> void:
 	position.x = get_offscreen_x()
 	if pool_cleaner:
 		_setup_pool_animator()
+	elif roof_cleaner:
+		_setup_roof_animator()
 	else:
 		_setup_animator()
 	_setup_shadow()
@@ -180,11 +211,32 @@ func _setup_pool_animator() -> void:
 	_animator.play_static(POOL_ANIM_LAND)
 
 
+## 屋顶清洁车：`RoofCleaner.reanim` 没有命名动作（整轴 9 帧一条循环），待命定格首帧；
+## 缩放仍是草坪车的 0.85（原版只在 POOL 分支 `OverrideScale(0.8)`），落点比草坪车再抬 40 px
+func _setup_roof_animator() -> void:
+	_animator = ReanimAnimator.new()
+	_animator.name = "Animator"
+	_animator.position = ROOF_READY_OFFSET
+	_animator.scale = Vector2(ANIM_SCALE, ANIM_SCALE)
+	if not _animator.setup_scene(ROOF_ANIM_SCENE, "RoofCleaner"):
+		_animator.free()
+		_animator = null
+		return
+	add_child(_animator)
+	_animator.play_static(ROOF_ANIM_ALL)
+
+
 ## 影子：原版 `LawnMower::Draw()` 先画 `IMAGE_PLANTSHADOW` 再画车，夜里换 `IMAGE_PLANTSHADOW2`；
 ## 车体 0.85 缩放不影响影子（原版影子 `aScale` 保持 1.0）
 func _setup_shadow() -> void:
 	var profile := ShadowProfile.new()
-	profile.offset = POOL_SHADOW_OFFSET if pool_cleaner else SHADOW_OFFSET
+	if pool_cleaner:
+		profile.offset = POOL_SHADOW_OFFSET
+	elif roof_cleaner:
+		profile.offset = ROOF_SHADOW_OFFSET
+		profile.scale_y_factor = ROOF_SHADOW_SCALE_Y
+	else:
+		profile.offset = SHADOW_OFFSET
 	var shadow := ShadowSprite.new()
 	shadow.name = "Shadow"
 	add_child(shadow)
@@ -246,13 +298,13 @@ func _finish(drowned: bool = false) -> void:
 #region 装配 / 入场
 ## 交给本场管理器，按行的 y 摆好；车先在屏幕外等 `play_intro()`
 ##
-## [param as_pool_cleaner] 泳池行且买过清洁车时为 true（必须在 `add_child()` 前设好，
-## `_ready()` 要按它选 `PoolCleaner` 场景）
+## [param as_kind] 车种：屋顶场景传 [constant Kind.ROOF]、泳池行且买过清洁车传 [constant Kind.POOL]，
+## 其余 [constant Kind.LAWN]（必须在 `add_child()` 前设好，`_ready()` 要按它选场景）
 func setup(battle_manager: BattleManager, row: int, y: float,
-		as_pool_cleaner: bool = false) -> void:
+		as_kind: Kind = Kind.LAWN) -> void:
 	manager = battle_manager
 	lane = row
-	pool_cleaner = as_pool_cleaner
+	kind = as_kind
 	position = Vector2(get_offscreen_x(), y)
 	state = State.ROLLING_IN
 	set_process(true)
@@ -424,6 +476,17 @@ func _begin_trigger() -> void:
 		var cleaner_stream := AssetRegistry.get_audio("res://pak/sounds/pool_cleaner.ogg")
 		if cleaner_stream != null:
 			SoundManager.play_sfx_with_pool(cleaner_stream)
+	elif roof_cleaner:
+		## 原版 `StartMower()` 对非泳池车都走这一支：`mAnimRate = 70` + FOLEY_LAWNMOWER。
+		## 屋顶车的轮子 / 刷子从这一拍开始转；影子同时落回地面那一档（`aShadowY += 36`）
+		if _animator != null:
+			_animator.position = ROOF_TRIGGERED_OFFSET
+			_animator.play(ROOF_ANIM_ALL, true, ROOF_ANIM_SPEED)
+		if _shadow != null:
+			_shadow.set_shadow_offset(ROOF_SHADOW_TRIGGERED_OFFSET)
+		var roof_stream := AssetRegistry.get_audio("res://pak/sounds/lawnmower.ogg")
+		if roof_stream != null:
+			SoundManager.play_sfx_with_pool(roof_stream)
 	else:
 		## 原版 `StartMower()`：`mAnimRate = 70`（轮子飞转）+ FOLEY_LAWNMOWER
 		if _animator != null:

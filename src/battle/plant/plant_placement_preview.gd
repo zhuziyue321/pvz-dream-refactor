@@ -82,19 +82,35 @@ func show_card(index: int, card: CardDef) -> void:
 	_sync_target()
 
 
+## 幽灵染色：默认白 ×100/255；模仿者复制卡的卡面是**洗淡的被模仿植物**（原版
+## `DrawSeedType(SEED_IMITATER, mImitaterType, ...)` 挂 `FILTERVARIATION_WASHED_OUT`），
+## 所以底色取同款灰，只保留幽灵的 alpha。
+func _ghost_tint(card: CardDef) -> Color:
+	if card == null or not card.is_imitater_copy:
+		return GHOST_TINT
+	var wash := Plant.IMITATER_WASHED_TINT
+	if card.plant_id in Plant.IMITATER_LESS_WASHED_IDS:
+		wash = Plant.IMITATER_LESS_WASHED_TINT
+	return Color(wash.r, wash.g, wash.b, GHOST_TINT.a)
+
+
 ## 收起幽灵（放下卡 / 换成铲子这类别的道具 / 种下之后）
 func clear() -> void:
 	set_process(false)
 	visible = false
 	_card_index = -1
+	_is_zombie = false
 	if _animator != null and is_instance_valid(_animator):
 		_animator.queue_free()
 	_animator = null
+	if _zombie_animator != null and is_instance_valid(_zombie_animator):
+		_zombie_animator.queue_free()
+	_zombie_animator = null
 
 
 ## 现在是不是真的画着幽灵（测试 / 探针用）
 func is_showing() -> bool:
-	return visible and _animator != null
+	return visible and (_animator != null or _zombie_animator != null)
 
 
 func _process(_delta: float) -> void:

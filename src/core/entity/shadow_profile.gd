@@ -87,6 +87,8 @@ var visible := true
 var offset := Vector2.ZERO
 ## 影子缩放（原版 `aScale`）
 var scale_factor := 1.0
+## 竖向额外缩放（原版个别分支只改 `aScaleY`：屋顶清洁车 1.2，其余一律 1.0）
+var scale_y_factor := 1.0
 
 
 ## 植物影子参数（按 `plant` 表 id）

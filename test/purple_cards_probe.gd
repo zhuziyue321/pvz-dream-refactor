@@ -11,7 +11,8 @@ extends Node2D
 ##   5. 钢地刺：450 血、一轮扎两段（各 20）；
 ##   6. 吸金菇：每个扫描节拍问一句「有没有钱可吸」（场上没有金币层时不该吸到）；
 ##   7. 玉米加农炮：装填 → 就绪 → 开炮 → 落点圈内 1800；
-##   8. 模仿者：复制卡的价格 / 冷却取被模仿卡，种出来的植株洗淡，玉米炮占两格。
+##   8. 模仿者：复制卡的价格 / 冷却取被模仿卡；种下去先是 300 血的**本体**，约 3 秒后
+##      播 `explode` 变身成洗淡的豌豆射手（玉米炮占两格那条不受影响）。
 ##
 ## 数值断言只判「有没有发生」，不比精确血量（动画帧率 / delta 有浮点差）。
 
@@ -34,6 +35,8 @@ var _magnet_found := 0
 var _sun_values: Array[int] = []
 var _hits := 0
 var _spike_hits := 0
+## 模仿者变身请求次数（事件走通 = 1）
+var _morph_requests := 0
 
 
 func _ready() -> void:
@@ -54,6 +57,8 @@ func _ready() -> void:
 	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_magnet)
 	ModLoader.events.subscribe(CoreEvents.BULLET_HIT, _on_bullet_hit)
 	ModLoader.events.subscribe(CoreEvents.ENTITY_DAMAGED, _on_entity_damaged)
+	## 模仿者变身：正式流程里这条订阅在 `BattleScreen`，探针不走那个场景，自己补一份
+	ModLoader.events.subscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_morph_requested)
 	## 子弹 × 僵尸的碰撞层归 `BattleScreen` 持有，探针里要自己补一份
 	var collision := BulletCollision.new()
 	collision.name = "BulletCollision"
@@ -298,7 +303,27 @@ func _check_imitater() -> void:
 			% _manager.get_place_reject_reason(0, 4, 2))
 		return
 	var tint := plant.animator.modulate if plant.animator != null else Color.WHITE
-	Log.info("PROBE 模仿者植株 %s 洗淡=%s" % [String(plant.id), str(tint != Color.WHITE)])
+	Log.info("PROBE 模仿者 本体 id=%s 目标=%s 血量=%d 洗淡=%s（应为 imitater / peashooter / 300 / false）"
+		% [String(plant.id), String(plant.imitater_target), plant.get_max_health(),
+			str(tint != Color.WHITE)])
+	## 本体先站 2 秒（`morph_ticks = 200`），再播 1.15 秒 `explode`；2.2 秒时应该还是本体
+	await _wait(2.2)
+	var midway := _manager.get_plant_at(4, 2)
+	Log.info("PROBE 模仿者 2.2 秒时 id=%s（应仍是 imitater，正在播 explode）"
+		% (String(midway.id) if midway != null else "空"))
+	## 80% 处冒 `PARTICLE_IMITATER_MORPH`（2.0 + 0.92 秒）：这时场上应有 2 支 TodParticle
+	await _wait(0.75)
+	Log.info("PROBE 模仿者 2.95 秒时场上粒子 %d 支（应为 2：云 + 碎雾）" % _count_particles())
+	await _wait(0.9)
+	var morphed := _manager.get_plant_at(4, 2)
+	if morphed == null:
+		Log.warn("PROBE 模仿者 变身后格子上没有植物")
+		return
+	var body_tint := morphed.animator.modulate if morphed.animator != null else Color.WHITE
+	Log.info("PROBE 模仿者 变身事件 %d 次；结果 id=%s 洗淡=%s 复制=%s 叠层=%d"
+		% [_morph_requests, String(morphed.id), str(body_tint != Color.WHITE),
+			str(morphed.is_imitater_copy), morphed.stack_level]
+		+ "（应为 1 / peashooter / true / true / 0）")
 #endregion
 
 
@@ -312,6 +337,15 @@ func _on_magnet(payload: Dictionary) -> void:
 	_magnet_requests += 1
 	if bool(payload.get("found", false)):
 		_magnet_found += 1
+
+
+## 模仿者变身（正式流程里由 `BattleScreen` 收事件再转给管理器；探针照抄这一跳）
+func _on_morph_requested(payload: Dictionary) -> void:
+	_morph_requests += 1
+	var plant := payload.get("plant") as Plant
+	if plant == null:
+		return
+	_manager.morph_plant(plant, StringName(payload.get("target_id", &"")))
 
 
 func _on_bullet_hit(payload: Dictionary) -> void:
@@ -345,5 +379,14 @@ func _count_bullets(bullet_id: StringName) -> int:
 	for child: Node in _manager.get_battlefield().get_children():
 		var bullet := child as Bullet
 		if bullet != null and bullet.definition != null and bullet.definition.id == bullet_id:
+			count += 1
+	return count
+
+
+## 场上还有几支一次性粒子（诊断用）
+func _count_particles() -> int:
+	var count := 0
+	for child: Node in _manager.get_battlefield().get_children():
+		if child is TodParticle:
 			count += 1
 	return count

@@ -134,11 +134,17 @@ func setup(def: PlantDef) -> bool:
 
 ## 单场景待机倍率：原版非豌豆系是 `RandRangeFloat(10, 15)`，`params.idle_rate` 可定死
 ##
+## `idle_rate` 写数字 = 定死；写 `[min, max]` = 每株随机（模仿者原版 `RandRangeFloat(25, 30)`）。
 ## 倍率口径按**这条动画自己的 `step`** 反算（`fps × step`），
 ## 所以 12 fps 转出的 `.tres` 是 `fps / 12`，30 fps 的樱桃炸弹是 `fps / 30`（12 fps → 0.4），
 ## 不会因为源帧率不同而整体播快。
 func _resolve_idle_speed(def: PlantDef) -> float:
-	var fps := float(def.get_param(&"idle_rate", 0.0))
+	var raw: Variant = def.get_param(&"idle_rate", 0.0)
+	var fps := 0.0
+	if raw is Array and (raw as Array).size() >= 2:
+		fps = _rng.randf_range(float(raw[0]), float(raw[1]))
+	elif raw is float or raw is int:
+		fps = float(raw)
 	if fps <= 0.0:
 		fps = _rng.randf_range(10.0, 15.0)
 	return fps * _animation_step(def.get_animation_name(PlantDef.ROLE_IDLE))

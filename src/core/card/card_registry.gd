@@ -88,7 +88,7 @@ static func get_available(registries: ModRegistries, unlocked_count: int,
 		if cards.size() >= limit:
 			break
 		var card := table.get_entry(id) as CardDef
-		if card != null and not card.is_upgrade():
+		if card != null and not card.is_upgrade() and not card.is_zombie():
 			cards.append(card)
 	return cards
 

@@ -798,12 +798,16 @@ const PLANTS: Array[Dictionary] = [
 	},
 	{
 		"id": &"pvz:imitater",
-		"name": "变身茄子",
+		"name": "模仿者",
 		"desc": "让你可以同时带上两份相同的植物",
 		"sun": 0,
 		"refresh": 7.5,
 		"subclass": &"normal",
 		"launch_rate": 0,
+		"behavior": &"imitater",
+		## 原版 `PlantInitialize()`：本体 300 血（`DEFAULT_HEALTH`）；`UpdateImitater()` 先数
+		## 200 tick 再播 `anim_explode`（26 fps）变身。待机 25~30 fps（原版 `RandRangeFloat`）
+		"params": {"morph_ticks": 200, "idle_rate": [25.0, 30.0]},
 		"reanim": "Imitater",
 		"scene": "res://assets/reanim/plants/imitater/Imitater.tscn",
 		"animations": [&"blink", &"idle", &"explode", &"face"],

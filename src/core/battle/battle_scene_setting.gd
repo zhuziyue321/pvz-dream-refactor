@@ -32,7 +32,7 @@ var is_day: bool = true
 var is_fog: bool = false
 ## 是否天降阳光（夜晚关为 false，阳光靠阳光菇）
 var is_day_sun: bool = true
-## 是否有小推车（屋顶没有，要买屋顶清洁车；这里按原版给 false）
+## 本场地有没有小推车（屋顶由商店购买决定：没买屋顶清洁车时整个屋顶关一辆都不摆）
 var has_lawn_mower: bool = true
 ## 底图（`res://` 绝对路径；原版 background1~5）
 var background_path: String = ""

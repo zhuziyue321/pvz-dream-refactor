@@ -197,12 +197,12 @@ func _pick_conveyor_card() -> CardDef:
 		return conveyor_pool[_conveyor_rng.randi_range(0, conveyor_pool.size() - 1)]
 	var total := 0
 	for item: Dictionary in conveyor_weights:
-		total += maxi(int(item.get("weight", 1)), 0)
+		total += maxi(_weight_for(item), 0)
 	if total <= 0:
 		return conveyor_pool[_conveyor_rng.randi_range(0, conveyor_pool.size() - 1)]
 	var roll := _conveyor_rng.randi_range(0, total - 1)
 	for item: Dictionary in conveyor_weights:
-		roll -= maxi(int(item.get("weight", 1)), 0)
+		roll -= maxi(_weight_for(item), 0)
 		if roll >= 0:
 			continue
 		for card: CardDef in conveyor_pool:
@@ -210,6 +210,24 @@ func _pick_conveyor_card() -> CardDef:
 				return card
 		return conveyor_pool[0]
 	return conveyor_pool[conveyor_pool.size() - 1]
+
+
+## 一张卡的权重：先取表里的原值，再过关卡的 `conveyor_weight_rule`（5-10 按场面浮动）
+func _weight_for(item: Dictionary) -> int:
+	var card_id := StringName(item.get("card", &""))
+	var weight := maxi(int(item.get("weight", 1)), 0)
+	if conveyor_weight_rule.is_valid():
+		weight = maxi(int(conveyor_weight_rule.call(card_id, weight, self, conveyor_context)), 0)
+	return weight
+
+
+## 传送带上某张卡有几张（5-10 的权重规则用来判「花盆堆在带上」）
+func count_conveyor_card(card_id: StringName) -> int:
+	var count := 0
+	for packet: SeedPacketState in packets:
+		if packet.card != null and packet.card.id == card_id:
+			count += 1
+	return count
 
 
 ## 设置阳光余额（掉落收集 / 存档恢复 / 调试）
