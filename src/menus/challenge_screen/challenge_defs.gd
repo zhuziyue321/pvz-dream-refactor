@@ -15,6 +15,8 @@ class_name ChallengeDefs
 ##   name    关卡名（原版是 `[XXX]` 本地化键，这里直接写中文）
 ##   endless 无尽关（原版 `IsSurvivalEndless / IsEndlessScaryPotter / IsEndlessIZombie`）：
 ##           永远不算「通关」（`HasBeatenChallenge` 对它返回 false），卡片上只显示最高记录
+##   blank   空位（没有卡）：生存页第三行只有「泳池(无限)」，另外四格是空位 ——
+##           不建卡、不进解锁 / 奖杯 / 记录判定（下标仍占位，保持挑战表 48 项与存档兼容）
 ##
 ## 顺序 = 原版数组顺序 = 解锁判定里的「第几关」，不要随手排序。
 
@@ -46,11 +48,11 @@ const ENTRIES: Array = [
 	{"page": PAGE_SURVIVAL, "row": 1, "col": 2, "icon": 7, "name": "泳池(困难)"},
 	{"page": PAGE_SURVIVAL, "row": 1, "col": 3, "icon": 8, "name": "浓雾(困难)"},
 	{"page": PAGE_SURVIVAL, "row": 1, "col": 4, "icon": 9, "name": "屋顶(困难)"},
-	{"page": PAGE_SURVIVAL, "row": 2, "col": 0, "icon": 10, "name": "白天(无限)", "endless": true},
-	{"page": PAGE_SURVIVAL, "row": 2, "col": 1, "icon": 0, "name": "黑夜(无限)", "endless": true},
-	{"page": PAGE_SURVIVAL, "row": 2, "col": 2, "icon": 1, "name": "泳池(无限)", "endless": true},
-	{"page": PAGE_SURVIVAL, "row": 2, "col": 3, "icon": 2, "name": "浓雾(无限)", "endless": true},
-	{"page": PAGE_SURVIVAL, "row": 2, "col": 4, "icon": 3, "name": "屋顶(无限)", "endless": true},
+	{"page": PAGE_SURVIVAL, "row": 2, "col": 0, "icon": 0, "blank": true},
+	{"page": PAGE_SURVIVAL, "row": 2, "col": 1, "icon": 1, "blank": true},
+	{"page": PAGE_SURVIVAL, "row": 2, "col": 2, "icon": 2, "name": "泳池(无限)", "endless": true},
+	{"page": PAGE_SURVIVAL, "row": 2, "col": 3, "icon": 3, "blank": true},
+	{"page": PAGE_SURVIVAL, "row": 2, "col": 4, "icon": 4, "blank": true},
 	#endregion
 
 	#region 迷你游戏
@@ -115,13 +117,20 @@ const PAGE_TROPHY_TOTAL := {
 }
 
 
-## 某页的全部关卡下标（按原版数组顺序）
+## 某页的全部关卡下标（按原版数组顺序；空位不算关）
 static func indices_of_page(page: int) -> Array[int]:
 	var result: Array[int] = []
 	for i in ENTRIES.size():
-		if int((ENTRIES[i] as Dictionary)["page"]) == page:
-			result.append(i)
+		var entry: Dictionary = ENTRIES[i]
+		if int(entry["page"]) != page or is_blank(i):
+			continue
+		result.append(i)
 	return result
+
+
+## 这一格是不是空位（原版生存页第三行只放「泳池(无限)」，其余四格没有卡）
+static func is_blank(entry_index: int) -> bool:
+	return bool((ENTRIES[entry_index] as Dictionary).get("blank", false))
 
 
 ## 某一关在该页里的序号（原版 `mRow * 5 + mCol`，解锁门槛按它算）

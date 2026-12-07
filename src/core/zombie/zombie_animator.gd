@@ -316,6 +316,15 @@ func _after_advance() -> void:
 	_apply_hit_recoil()
 
 
+## 摘掉一个挂件（黄油到期 / 旗手收场时用；节点留给调用方销毁）
+func detach_from_track(node: Node2D) -> void:
+	if node == null:
+		return
+	for index in range(_attachments.size() - 1, -1, -1):
+		if _attachments[index].get("node") == node:
+			_attachments.remove_at(index)
+
+
 ## 把覆盖贴图按回对应 track 的 `Sprite2D`
 func _apply_texture_overrides() -> void:
 	for node_name: String in _texture_overrides:
@@ -327,9 +336,14 @@ func _apply_texture_overrides() -> void:
 ## 让挂件跟着 track 走：`当前姿势 × 基准姿势的逆`（原版 `GetAttachmentOverlayMatrix()`）
 func _sync_attachments() -> void:
 	for entry: Dictionary in _attachments:
-		var node := entry.get("node") as Node2D
+		var raw_node: Variant = entry.get("node")
+		## 挂件可能已经被 queue_free（黄油到期 / 僵尸收场）：先判有效性再 cast，
+		## 否则 `as Node2D` 会对已释放对象报 “Trying to cast a freed object”
+		if not is_instance_valid(raw_node):
+			continue
+		var node := raw_node as Node2D
 		var track := _sprite_cache.get(String(entry.get("track", ""))) as Sprite2D
-		if node == null or not is_instance_valid(node) or track == null:
+		if node == null or track == null:
 			continue
 		var base: Transform2D = entry.get("base", Transform2D.IDENTITY)
 		var overlay := track.transform * base.affine_inverse()

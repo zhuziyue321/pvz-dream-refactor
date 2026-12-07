@@ -198,6 +198,27 @@ var is_pot_mode: bool = false
 var pot_batches: Array[Dictionary] = []
 ## 批间戴夫台词：第 i 项 = 第 i 批清完后、第 i+1 批摆出前的那段（每项是 `dave_dialog()` 的数组）
 var pot_batch_dialogs: Array = []
+## 无尽砸罐子（原版 `GAMEMODE_SCARY_POTTER_ENDLESS`）：一轮清完不判胜，
+## 清场后按 [method get_pot_stage] 再摆下一轮
+var is_pot_endless: bool = false
+## 本关有没有小推车（原版 `Board::InitLawnMowers()`：非冒险的砸罐子关不摆车，
+## 僵尸进屋直接判负）
+var has_lawn_mowers: bool = true
+
+## 我是僵尸（原版 `GAMEMODE_PUZZLE_I_ZOMBIE_*`）：卡槽里是僵尸卡，点草坪放僵尸，
+## 吃光 5 颗脑子过关；没有波次、没有小推车、没有天空阳光，植物会正常攻击
+var is_izombie: bool = false
+## 无尽我是僵尸（原版 `IsEndlessIZombie()`）：每轮吃完 5 颗脑子清场重摆，不判胜
+var is_izombie_endless: bool = false
+## 植物区占几列（原版 `mChallenge->mChallengeScore` 的 `aColumns`：前 5 关 4、6~8 关 5、9 关 6）；
+## 僵尸只能放这一列及其右侧，蹦极除外（只能投到这一列左侧）
+var izombie_plant_columns: int = 4
+## 植物摆位表（原版 `Challenge::IZombieInitLevel()`）：
+##   {"plant": &"pvz:sunflower", "count": 7}                 —— 任意行 / 列随机
+##   {"plant": &"pvz:sunflower", "count": 3, "row": 2}       —— 指定行随机
+##   {"plant": &"pvz:sunflower", "col": 3, "row": 2}         —— 指定格（count 恒 1）
+## 坚果 / 火炬树桩的随机摆位只落在最右 3 列（原版 `IZombiePlacePlants()`）
+var izombie_layout: Array[Dictionary] = []
 #endregion
 
 ## 流程宿主（由 `BattleTimelineRunner` / `bind_host()` 注入；事件方法靠它拿场景 / 面板 / 结算口）
@@ -743,7 +764,64 @@ func pot_battle(batches: Array = [], dialogs: Array = []) -> void:
 	var event := BattleEventPotBattle.new()
 	event.batches = batches if not batches.is_empty() else pot_batches
 	event.dialogs = dialogs if not dialogs.is_empty() else pot_batch_dialogs
+	event.endless = is_pot_endless
 	await _run_event(event, "砸罐子")
+
+
+## 砸罐子第 [param stage] 轮（0 起）的罐子配置；没配到返回空字典
+##
+## 冒险 4-5 / 普通解谜关一轮就完，`pot_batches` 有几份就是几批；
+## 无尽关（`is_pot_endless`）覆写成「按轮次给盘」。
+func get_pot_stage(stage: int) -> Dictionary:
+	if stage < 0 or stage >= pot_batches.size():
+		return {}
+	return pot_batches[stage]
+
+
+## 砸罐子无尽：一轮清完（罐空 + 场上无活僵尸）后调，[param round] 是刚打完的轮数（1 起）
+##
+## 默认什么都不做；无尽关在这里把轮数落盘（原版 `PuzzleSaveStreak()` 每轮都存）。
+func on_pot_round_cleared(_round: int) -> void:
+	pass
+
+
+## 我是僵尸：摆植物 / 放 5 颗脑子 → 开打 → 吃光判胜；无尽关每轮吃完清场重摆
+func izombie_battle() -> void:
+	var event := BattleEventIZombieBattle.new()
+	event.endless = is_izombie_endless
+	await _run_event(event, "我是僵尸")
+
+
+## 我是僵尸第 [param stage] 轮（0 起）的植物摆位；普通关只有一轮，无尽关覆写成「按轮次给盘」
+func get_izombie_layout(stage: int = 0) -> Array[Dictionary]:
+	if is_izombie_endless:
+		return _endless_izombie_layout(stage)
+	return izombie_layout
+
+
+## 无尽我是僵尸的按轮植物盘（原版 `Challenge::IZombieInitLevel()` 的 `mLevel == 50` 分支：
+## 每轮 12 / 14 / 16 / 18 / 20 株，之后按 [param stage] 递增，列宽固定 5）
+##
+## 原版每一轮都是随机盘；这里用同一套条目结构按轮放大，具体数量对齐 Dream
+## `puzzle_zombie_10.gd` 的 `get_stage_data()`。
+func _endless_izombie_layout(stage: int) -> Array[Dictionary]:
+	var plants := [&"pvz:peashooter", &"pvz:snow_pea", &"pvz:repeater",
+		&"pvz:kernel_pult", &"pvz:spikeweed", &"pvz:split_pea", &"pvz:threepeater"]
+	var count := mini(20, 12 + stage * 2)
+	var layout: Array[Dictionary] = []
+	for index in count:
+		layout.append({
+			"plant": plants[(stage + index) % plants.size()],
+			"count": 1,
+		})
+	return layout
+
+
+## 我是僵尸无尽：一轮吃完（5 颗脑子）后调，[param round] 是刚打完的轮数（1 起）
+##
+## 默认什么都不做；无尽关在这里把最高轮数落盘（原版 `PuzzleSaveStreak()`）。
+func on_izombie_round_cleared(_round: int) -> void:
+	pass
 
 
 ## 箭头指向卡槽里的某张植物卡

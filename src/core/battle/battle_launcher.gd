@@ -19,6 +19,8 @@ extends RefCounted
 const BATTLE_SCENE_PATH := "res://src/battle/battle_screen.tscn"
 ## 主菜单路径：战斗里退出 / 结算后回这里
 const START_MENU_PATH := "res://src/menus/start_menu/start_menu.tscn"
+## 选关界面路径（生存 / 迷你游戏 / 解谜三页共用；进哪一页写在 `ChallengeScreen.requested_page`）
+const CHALLENGE_SCREEN_PATH := "res://src/menus/challenge_screen/challenge_screen.tscn"
 
 ## 待进关的参数包（`AdventureProgress.build_entry()` 的形状）
 static var _pending_entry: Dictionary = {}

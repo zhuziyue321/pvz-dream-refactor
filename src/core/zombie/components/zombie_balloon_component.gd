@@ -32,6 +32,9 @@ var _timer := 0.0
 ## 已经落地的高度（0 = 到地面）
 var _height := FLY_HEIGHT
 var _started := false
+## 我是僵尸：飞到这条 x 线自动爆（原版 `UpdateZombieFlyer()` 的 `IsIZombieLevel() && mPosX < 50`
+## 分支）；NAN = 不启用
+var izombie_pop_x := NAN
 
 
 func setup(host: Zombie) -> void:
@@ -76,6 +79,10 @@ func _process(delta: float) -> void:
 	if _zombie == null or not _zombie.is_alive():
 		return
 	match _phase:
+		Phase.AIR:
+			## 我是僵尸：气球飞到左沿固定高度就爆，落地后走进房子吃脑子
+			if not is_nan(izombie_pop_x) and _zombie.position.x <= izombie_pop_x:
+				_begin_pop()
 		Phase.POPPING:
 			_timer -= delta
 			if _timer <= 0.0:

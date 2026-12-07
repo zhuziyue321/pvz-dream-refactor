@@ -77,6 +77,11 @@ func _process(delta: float) -> void:
 	if not _zombie.can_walk():
 		_last_run_phase = -1.0
 		return
+	## 我是僵尸：脑子就在正前方时把杆一扔（原版 `IZombieGetBrainTarget()` 命中就跳 POST_VAULT），
+	## 不然撑杆会越过脑子直接走出场
+	if _zombie.is_izombie_mode and _zombie.is_brain_in_attack_range():
+		_zombie.finish_vault()
+		return
 	## 原版 `UpdateZombiePolevaulter()` 的 PRE_VAULT 要求 `mHasHead`：掉头的撑杆跳既不跳也不啃，
 	## 只是一路以 0.66~0.68 走进屋
 	if not _zombie.has_head():

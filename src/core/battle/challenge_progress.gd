@@ -9,22 +9,48 @@ extends RefCounted
 ## 0 = 未通关，≥1 = 通关次数；奖杯（迷你游戏关卡奖励）由战斗流程掉，本类只管写记录。
 
 ## 挑战表下标 → 已经能玩的关卡 id（`BattleLevels.MINIGAME_LEVELS` 的子集）
-## 不在这里的卡片点下去仍是「关卡玩法尚未移植」。
+## 不在这里的卡片点下去仍是「关卡玩法尚未移植」；生存页 0~14 由 `SurvivalProgress` 直接映射
 const IMPLEMENTED_LEVELS: Dictionary = {
 	16: &"pvz:minigame_01_bowling",
 	## 迷你游戏第 10 张（GameMode 枚举下标 24）：小小大僵尸
 	24: &"pvz:minigame_10_little_trouble",
 	## 迷你游戏第 15 张（GameMode 枚举下标 29）
 	29: &"pvz:minigame_15_whack_a_zombie",
+	## 解谜页「花瓶终结者」九张盘 + 无限（原版 `GAMEMODE_SCARY_POTTER_1..9` / `_ENDLESS`）
+	35: &"pvz:puzzle_vasebreaker_1",
+	36: &"pvz:puzzle_vasebreaker_2",
+	37: &"pvz:puzzle_vasebreaker_3",
+	38: &"pvz:puzzle_vasebreaker_4",
+	39: &"pvz:puzzle_vasebreaker_5",
+	40: &"pvz:puzzle_vasebreaker_6",
+	41: &"pvz:puzzle_vasebreaker_7",
+	42: &"pvz:puzzle_vasebreaker_8",
+	43: &"pvz:puzzle_vasebreaker_9",
+	44: &"pvz:puzzle_vasebreaker_endless",
+	## 解谜页「我是僵尸」九张盘 + 无限（原版 `GAMEMODE_PUZZLE_I_ZOMBIE_1..9` / `_ENDLESS`）
+	45: &"pvz:puzzle_izombie_1",
+	46: &"pvz:puzzle_izombie_2",
+	47: &"pvz:puzzle_izombie_3",
+	48: &"pvz:puzzle_izombie_4",
+	49: &"pvz:puzzle_izombie_5",
+	50: &"pvz:puzzle_izombie_6",
+	51: &"pvz:puzzle_izombie_7",
+	52: &"pvz:puzzle_izombie_8",
+	53: &"pvz:puzzle_izombie_9",
+	54: &"pvz:puzzle_izombie_endless",
 }
-## 挑战表总条数（原版 4 页 × 12 = 48；`PlayerProfile.challenge_records` 的下标范围）
-const CHALLENGE_COUNT := 48
+## 挑战表总条数（`ChallengeDefs.ENTRIES` 现有 55 条：生存 15 + 迷你 20 + 解谜 20）
+const CHALLENGE_COUNT := 55
 ## 拿满金向日葵奖杯要几座奖杯（原版 `TrophiesNeedForGoldSunflower()` = 48 - 已拿）
 const GOLD_SUNFLOWER_TROPHIES := 48
 
 
 ## 这一项是不是已经通关过（原版 `HasBeatenChallenge()`）
+##
+## 生存页不是「打过就算」：普通要守满 5 面旗、困难 10 面旗，无限永远不算通关。
 static func is_cleared(challenge_index: int) -> bool:
+	if SurvivalProgress.is_survival_index(challenge_index):
+		return SurvivalProgress.is_beaten(challenge_index)
 	var profile := UserManager.get_current_profile()
 	if profile == null or challenge_index < 0 or challenge_index >= CHALLENGE_COUNT:
 		return false
@@ -78,10 +104,15 @@ static func build_entry(challenge_index: int, level_id: StringName) -> Dictionar
 	}
 
 
-## 通关结算：写挑战记录 + 金币；首次通关时点亮「有新迷你游戏」标记
+## 通关结算：写挑战记录 + 金币；首次通关时点亮对应页的「新关卡」标记
 ##
+## 原版三个标记分开：迷你游戏 `mHasNewMiniGame` / 花瓶终结者 `mHasNewScaryPotter` /
+## 我是僵尸 `mHasNewIZombie`，选关界面按页读各自的标记闪「新」。
 ## 返回：`{ok, challenge_index, challenge_name, first_clear, record, unlocked, coins}`
 static func complete(challenge_index: int, coins: int, challenge_name: String) -> Dictionary:
+	if SurvivalProgress.is_survival_index(challenge_index):
+		Log.error("挑战进度：生存下标 %d 要走 complete_survival()，已忽略" % challenge_index)
+		return {"ok": false}
 	var profile := UserManager.get_current_profile()
 	if profile == null:
 		Log.error("挑战进度：没有当前用户，通关结算被忽略")
@@ -95,9 +126,8 @@ static func complete(challenge_index: int, coins: int, challenge_name: String) -
 	profile.add_coins(coins)
 	var unlocked: Array[String] = []
 	if first_clear:
-		## 原版通关一个迷你游戏后，选关界面把下一个可玩的卡片标成「新」
-		profile.has_new_minigame = true
-		unlocked.append("minigame")
+		## 原版通关一关后，选关界面把同一页的下一个可玩卡片标成「新」
+		unlocked.append(_touch_new_flag(profile, challenge_index))
 	UserManager.save_users()
 	Log.info("挑战进度：「%s」通关（下标 %d%s，金币 %d）"
 		% [challenge_name, challenge_index, "，首次" if first_clear else "，重玩", coins])
@@ -110,3 +140,57 @@ static func complete(challenge_index: int, coins: int, challenge_name: String) -
 		"unlocked": unlocked,
 		"coins": coins,
 	}
+
+
+## 首次通关点亮哪一页的「新」标记，返回标记名（计分板 / 选关界面读）
+static func _touch_new_flag(profile: PlayerProfile, challenge_index: int) -> String:
+	var entry: Dictionary = ChallengeDefs.ENTRIES[challenge_index]
+	if int(entry.get("page", -1)) != ChallengeDefs.PAGE_PUZZLE:
+		profile.has_new_minigame = true
+		return "minigame"
+	if ChallengeDefs.is_izombie_group(challenge_index):
+		profile.has_new_izombie = true
+		return "izombie"
+	profile.has_new_scary_potter = true
+	return "scary_potter"
+
+
+## 生存页通关结算：记录的是「守住几面旗」而不是「通关次数」，见 `SurvivalProgress.complete()`
+static func complete_survival(challenge_index: int, flags: int, coins: int,
+		challenge_name: String) -> Dictionary:
+	if not SurvivalProgress.is_survival_index(challenge_index):
+		Log.error("挑战进度：下标 %d 不是生存关，已忽略" % challenge_index)
+		return {"ok": false}
+	return SurvivalProgress.complete(challenge_index, flags, coins, challenge_name)
+
+
+## 无尽砸罐子：每轮清完把轮数落盘（原版 `PuzzleSaveStreak()`），返回落盘后的记录
+##
+## 无尽关不算「通关」：不写奖杯、不点亮「新关卡」，记录只是最高轮数，卡片按「%d轮」显示。
+static func save_pot_streak(challenge_index: int, rounds: int) -> int:
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		Log.warn("挑战进度：没有当前用户，砸罐子轮数没落盘")
+		return 0
+	if challenge_index < 0 or challenge_index >= CHALLENGE_COUNT:
+		Log.error("挑战进度：砸罐子轮数下标越界（%d）" % challenge_index)
+		return 0
+	profile.set_challenge_record(challenge_index, maxi(rounds, 0))
+	UserManager.save_users()
+	return profile.get_challenge_record(challenge_index)
+
+
+## 无尽我是僵尸：每轮吃完把轮数落盘（原版 `PuzzleSaveStreak()`），返回落盘后的记录
+##
+## 与无尽砸罐子同口径：不算通关、不写奖杯，记录只是最高轮数。
+static func save_izombie_streak(challenge_index: int, rounds: int) -> int:
+	var profile := UserManager.get_current_profile()
+	if profile == null:
+		Log.warn("挑战进度：没有当前用户，我是僵尸轮数没落盘")
+		return 0
+	if challenge_index < 0 or challenge_index >= CHALLENGE_COUNT:
+		Log.error("挑战进度：我是僵尸轮数下标越界（%d）" % challenge_index)
+		return 0
+	profile.set_challenge_record(challenge_index, maxi(rounds, 0))
+	UserManager.save_users()
+	return profile.get_challenge_record(challenge_index)

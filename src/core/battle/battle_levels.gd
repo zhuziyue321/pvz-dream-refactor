@@ -43,6 +43,108 @@ const MINIGAME_LEVELS: Dictionary = {
 		"adventure_level": 0,
 		"display_name": "小小大僵尸",
 	},
+	## 益智「花瓶终结者」九张盘 + 无限（解谜页前两行）
+	&"pvz:puzzle_vasebreaker_1": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_01.gd",
+		"adventure_level": 0,
+		"display_name": "花瓶终结者",
+	},
+	&"pvz:puzzle_vasebreaker_2": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_02.gd",
+		"adventure_level": 0,
+		"display_name": "一路向左",
+	},
+	&"pvz:puzzle_vasebreaker_3": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_03.gd",
+		"adventure_level": 0,
+		"display_name": "第3个花瓶",
+	},
+	&"pvz:puzzle_vasebreaker_4": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_04.gd",
+		"adventure_level": 0,
+		"display_name": "连锁反应",
+	},
+	&"pvz:puzzle_vasebreaker_5": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_05.gd",
+		"adventure_level": 0,
+		"display_name": "金属狂潮",
+	},
+	&"pvz:puzzle_vasebreaker_6": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_06.gd",
+		"adventure_level": 0,
+		"display_name": "胆怯的制陶工",
+	},
+	&"pvz:puzzle_vasebreaker_7": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_07.gd",
+		"adventure_level": 0,
+		"display_name": "戏法时刻",
+	},
+	&"pvz:puzzle_vasebreaker_8": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_08.gd",
+		"adventure_level": 0,
+		"display_name": "连锁反应之二",
+	},
+	&"pvz:puzzle_vasebreaker_9": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_09.gd",
+		"adventure_level": 0,
+		"display_name": "破坏之王",
+	},
+	&"pvz:puzzle_vasebreaker_endless": {
+		"script": "res://src/core/battle/levels/puzzle_vasebreaker_endless.gd",
+		"adventure_level": 0,
+		"display_name": "花瓶终结者(无限)",
+	},
+	## 益智「我是僵尸」九张盘 + 无限（解谜页后两行）
+	&"pvz:puzzle_izombie_1": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_01.gd",
+		"adventure_level": 0,
+		"display_name": "僵尸公敌",
+	},
+	&"pvz:puzzle_izombie_2": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_02.gd",
+		"adventure_level": 0,
+		"display_name": "僵尸公敌2",
+	},
+	&"pvz:puzzle_izombie_3": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_03.gd",
+		"adventure_level": 0,
+		"display_name": "地道战",
+	},
+	&"pvz:puzzle_izombie_4": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_04.gd",
+		"adventure_level": 0,
+		"display_name": "完全防御",
+	},
+	&"pvz:puzzle_izombie_5": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_05.gd",
+		"adventure_level": 0,
+		"display_name": "死亡气球",
+	},
+	&"pvz:puzzle_izombie_6": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_06.gd",
+		"adventure_level": 0,
+		"display_name": "力拔山河",
+	},
+	&"pvz:puzzle_izombie_7": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_07.gd",
+		"adventure_level": 0,
+		"display_name": "太空舞步",
+	},
+	&"pvz:puzzle_izombie_8": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_08.gd",
+		"adventure_level": 0,
+		"display_name": "飞檐走壁",
+	},
+	&"pvz:puzzle_izombie_9": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_09.gd",
+		"adventure_level": 0,
+		"display_name": "大混战",
+	},
+	&"pvz:puzzle_izombie_endless": {
+		"script": "res://src/core/battle/levels/puzzle_izombie_endless.gd",
+		"adventure_level": 0,
+		"display_name": "僵尸公敌(无限)",
+	},
 }
 
 

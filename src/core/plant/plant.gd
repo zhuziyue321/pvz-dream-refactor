@@ -333,14 +333,59 @@ func set_flash(amount: float) -> void:
 	_apply_flash()
 
 
+## 模仿者本体记下「要变成谁」（`BattleManager.place_plant()` 在入树前写）
+func set_imitater_target(target: StringName) -> void:
+	imitater_target = target
+
+
 ## 模仿者复制出来的植株：原版画的时候挂 `FILTERVARIATION_WASHED_OUT`（洗淡）
 ##
 ## 这里用动画根节点的 `modulate` 近似压成灰；闪白 / 冰冻仍走 `Plant.set_flash()` 那套，
 ## 两者叠着看问题不大（原版也是滤镜与 additive 叠加）。
-func set_imitater_copy(value: bool) -> void:
-	var tint := Color(0.62, 0.62, 0.62, 1.0) if value else Color.WHITE
+##
+## [param less_washed] 对应原版 `FILTERVARIATION_LESS_WASHED_OUT`：小喷菇 / 窝瓜 / 土豆雷 /
+## 大蒜 / 莲叶这五张原画本来就偏暗，洗淡轻一档（由 `BattleManager.morph_plant()` 按 id 判断）。
+func set_imitater_copy(value: bool, less_washed: bool = false) -> void:
+	is_imitater_copy = value
+	var tint := Color.WHITE
+	if value:
+		tint = IMITATER_LESS_WASHED_TINT if less_washed else IMITATER_WASHED_TINT
 	if animator != null:
 		animator.modulate = tint
+
+
+## 我是僵尸的纸板植物：原版 `IZombieDrawPlant()` 的四层棕褐剪影，这里用 `modulate` 近似
+func set_izombie_paper(value: bool) -> void:
+	_izombie_paper = value
+	if animator != null:
+		animator.modulate = Color(0.88, 0.74, 0.56, 1.0) if value else Color.WHITE
+
+
+func is_izombie_paper() -> bool:
+	return _izombie_paper
+
+
+## 我是僵尸：向日葵每掉 40 血掉一颗阳光（原版 `Zombie::EatPlant()` 的
+## `IZombiePlantDropRemainingSun()` 每 40 血一档；啃到 0 也算一档）
+func _on_damaged(damage: Dictionary) -> void:
+	if not _izombie_paper or id != &"pvz:sunflower":
+		return
+	var applied := int(damage.get(DamageKeys.APPLIED, 0))
+	if applied <= 0:
+		return
+	var after := int(damage.get(DamageKeys.HEALTH, get_health()))
+	var before := after + applied
+	@warning_ignore("integer_division")
+	var drops := maxi(before / 40 - maxi(after, 0) / 40, 0)
+	if drops <= 0:
+		return
+	for index in drops:
+		CoreEvents.emit(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, {
+			"position": position + Vector2(5.0 * index, 0.0) + Sun.CENTER_OFFSET,
+			"value": Sun.DEFAULT_VALUE,
+			"scale": 1.0,
+			"plant": self,
+		})
 
 
 ## 被僵尸咬一口：整株 additive 闪一下白 + 待机动画定住 0.5 秒

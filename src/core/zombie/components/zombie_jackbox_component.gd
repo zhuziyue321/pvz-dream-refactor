@@ -115,6 +115,10 @@ func _explode() -> void:
 				plant.take_damage(DamageKeys.create(EXPLODE_DAMAGE, _zombie, 0,
 						DamageKeys.TYPE_EXPLOSION))
 		ZombieParticles.jackbox_explode(parent, center, _zombie.z_index)
+	## 砸罐子关：3×3 内的罐子跟着炸开（原版 `Challenge::ScaryPotterJackExplode()`）
+	CoreEvents.emit(CoreEvents.BATTLE_JACKBOX_EXPLODED, {
+		"zombie": _zombie, "lane": _zombie.lane, "position": center,
+	})
 	_zombie.disappear(&"jackbox_explode")
 
 

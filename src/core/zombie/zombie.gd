@@ -366,6 +366,12 @@ var _blowing_away := false
 
 ## 定点召唤服务（由 `BattleManager` 注入；舞王召唤伴舞用，业务组件不反向引用战斗管理器）
 var summon_service: Callable = Callable()
+## 我是僵尸：这一只属于解谜关（咬植物掉阳光、到左沿不判负、只吃脑子）
+var is_izombie_mode := false
+## 我是僵尸：本行的脑子（由 `BattleManager` 在出生时接上；吃完 / 被换轮清掉后失效）
+var brain_target: IzombieBrain = null
+## 我是僵尸：向日葵掉阳光的出口（`BattleManager.drop_izombie_plant_sun`）
+var plant_sun_drop_service: Callable = Callable()
 ## 蹦极的两个口子（同样由 `BattleManager` 注入）：选目标格 / 抓走一格最上面的植物
 var bungee_target_service: Callable = Callable()
 var bungee_steal_service: Callable = Callable()
@@ -2326,6 +2332,43 @@ func is_flying() -> bool:
 	if balloon != null:
 		return balloon.is_flying_phase()
 	return definition != null and definition.is_flying()
+
+
+#region 我是僵尸
+## 本行还活着、还没被吃的脑子；没有返回 null
+func get_brain_target() -> IzombieBrain:
+	if brain_target == null or not is_instance_valid(brain_target) or not brain_target.is_alive():
+		return null
+	return brain_target
+
+
+## 脑子判定线（原版 `IZombieGetBrainTarget()` 的 `aZombieRect.mX <= 20`）
+##
+## 撑杆跳起跳前用 `x + 50`；气球 / 跳跳再 +25；其余用当前攻击框左沿。
+func get_brain_attack_left() -> float:
+	var left := position.x + get_attack_rect().position.x
+	if definition != null and definition.is_pole_vaulter() and not _vaulted:
+		left = position.x + 50.0
+	elif definition != null and (definition.is_balloon() or definition.is_pogo()):
+		left += 25.0
+	return left
+
+
+func is_brain_in_attack_range() -> bool:
+	return get_brain_target() != null and get_brain_attack_left() <= 20.0
+
+
+## 我是僵尸的蹦极：目标格由玩家点的格子决定（不走随机选格）
+func set_izombie_bungee_target(cell: Vector2i) -> void:
+	if bungee != null:
+		bungee.target_cell = cell
+
+
+## 我是僵尸的气球：飞到这条 x 线自动爆（原版固定 50）
+func configure_izombie_balloon(pop_x: float) -> void:
+	if balloon != null:
+		balloon.izombie_pop_x = pop_x
+#endregion
 #endregion
 
 
@@ -2506,7 +2549,7 @@ func _show_damage_number(amount: int) -> void:
 	if not GameplaySettings.is_show_damage() or amount <= 0 or not is_inside_tree():
 		return
 	DamageNumber.spawn(get_parent(), get_zombie_rect().get_center(),
-			z_index + DAMAGE_NUMBER_Z_OFFSET, amount)
+			mini(z_index + DAMAGE_NUMBER_Z_OFFSET, 4096), amount)
 
 
 ## 按实际吃伤害的那一层点亮受击反馈（护甲吃干净时本体不亮）

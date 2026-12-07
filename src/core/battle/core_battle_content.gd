@@ -32,6 +32,8 @@ static func register_all(registries: ModRegistries) -> Dictionary:
 	var zombies := ZombieRegistry.register_into(registries)
 	var bullets := BulletRegistry.register_into(registries)
 	var cards := CardRegistry.register_into(registries)
+	## 我是僵尸的僵尸卡：排在植物卡之后（与僵尸表同源，id 不冲突）
+	cards += ZombieCardData.register_into(registries)
 	## 战利品要排在植物之后：种子包类是一株植物派生一条（见 `LootRegistry`）
 	var loots := LootRegistry.register_into(registries)
 	Log.info("CoreBattleContent：核心战斗内容已登记（死亡方法 %d 条 / 场景 %d 条 / 流程 %d 条 / 关卡 %d 条 / 植物 %d 条 / 僵尸 %d 条 / 子弹 %d 条 / 卡片 %d 条 / 战利品 %d 条）"

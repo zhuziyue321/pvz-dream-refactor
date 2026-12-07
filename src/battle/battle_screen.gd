@@ -127,6 +127,9 @@ const PACKET_SCENE := "res://src/battle/card/seed_packet_ui.tscn"
 ## 砸罐子：罐子里崩出的可用种子包，落点相对罐子底边中点（卡面 50×70，左上角坐标）
 const POT_PACKET_START_OFFSET := Vector2(-25.0, -215.0)
 const POT_PACKET_REST_OFFSET := Vector2(-25.0, -178.0)
+## 无尽砸罐子：一轮清完到下一轮罐子落下之间停多久（原版 `mNextSurvivalStageCounter = 500` 的一半，
+## 本作没有那段 tick 计时，留 1 秒让「挑战更多花瓶」看得清）
+const POT_ENDLESS_GAP_SECONDS := 1.0
 ## 压在植物 / 罐子 / 僵尸之上、HUD 之下（草坪层的道具，跟地图走）
 const POT_PACKET_Z_INDEX := 3000
 ## 战利品掉在棋盘上的位置兜底（最后一只僵尸的位置取不到时 = 草坪中央）
@@ -290,6 +293,8 @@ var _hammer: HammerCursor = null
 var _pots: ScaryPotDirector = null
 ## 砸罐子：草坪上还没捡的可用种子包（换批 / 退出时一起清）
 var _pot_packets: Array[SeedPacketWidget] = []
+## 我是僵尸：植物纸板盘 + 脑子导演
+var _izombie: IzombieDirector = null
 ## 玩家是否已被允许操作草坪（教程排在开战之前，靠 `allow_operation()` 放开）
 var _operation_allowed := false
 ## 教程等待条件用的计数：捡起的卡 / 收走的阳光
@@ -358,6 +363,7 @@ func _ready() -> void:
 	_create_hand()
 	_create_whack_system()
 	_create_pot_system()
+	_create_izombie_system()
 	_create_placement_preview()
 	_create_operation_hints()
 	_create_debug_overlay()
@@ -822,6 +828,7 @@ func _connect_sun_requests() -> void:
 	ModLoader.events.subscribe(CoreEvents.BATTLE_SUN_SPAWN_REQUESTED, _on_sun_spawn_requested)
 	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_SPAWN_REQUESTED, _on_coin_spawn_requested)
 	ModLoader.events.subscribe(CoreEvents.BATTLE_COIN_MAGNET_REQUESTED, _on_coin_magnet_requested)
+	ModLoader.events.subscribe(CoreEvents.BATTLE_PLANT_MORPH_REQUESTED, _on_plant_morph_requested)
 
 
 func _on_sun_spawn_requested(payload: Dictionary) -> void:
@@ -961,13 +968,110 @@ func _create_pot_system() -> void:
 		_pots = null
 		return
 	_pots.seed_packet_dropped.connect(_on_pot_seed_packet_dropped)
+	_pots.sun_pot_dropped.connect(_on_pot_sun_dropped)
+
+
+## 建我是僵尸的导演（纸板植物盘 / 脑子 / 一轮吃完判定）
+##
+## 与砸罐子同一分工：逻辑挂在场景下，场上东西由导演摆；不再画额外 UI。
+func _create_izombie_system() -> void:
+	if _manager == null or _level_def == null or not _level_def.is_izombie:
+		return
+	_izombie = IzombieDirector.new()
+	_izombie.name = "IzombieDirector"
+	add_child(_izombie)
+	if not _izombie.setup(_manager, self, _level_def):
+		_izombie.queue_free()
+		_izombie = null
+
+
+## 我是僵尸整关：摆盘 → 放 5 颗脑子 → 玩家放僵尸吃脑 → 普通关吃完判胜 / 无尽关换轮
+##
+## 原版解谜没有波次、没有小推车：僵尸走进房子不判负，只从场上消失（见
+## `BattleManager._on_zombie_reached_house()`），输只有一种可能——阳光花光且一只僵尸都放不出。
+func run_izombie_battle(endless: bool = false) -> void:
+	if _izombie == null:
+		Log.warn("战斗场景：不是我是僵尸关，流程被跳过")
+		return
+	if _flow != null and _flow.phase == BattleFlow.Phase.IDLE:
+		_flow.start_battle()
+	var stage := 0
+	while true:
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if not _izombie.start_round(stage):
+			return
+		if endless and stage > 0:
+			show_tutorial_hint_fast("第 %d 轮" % (stage + 1))
+		else:
+			show_tutorial_hint_fast("我是僵尸：吃掉所有脑子！")
+		await _wait_izombie_round()
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
+			return
+		if not endless:
+			if _flow != null:
+				_flow.finish_battle()
+			return
+		stage += 1
+		if _level_def != null:
+			_level_def.on_izombie_round_cleared(stage)
+		show_tutorial_hint_fast("第 %d 轮完成！" % stage)
+		await get_tree().create_timer(POT_ENDLESS_GAP_SECONDS, false).timeout
+
+
+## 等这一轮 5 颗脑子吃完；输 / 退出也立刻返回，别把流程挂死
+##
+## 死局兜底：场上没有僵尸、阳光又买不起最便宜的一张卡，且持续 4 秒（留时间捡场上
+## 已经掉的太阳），按「僵尸进屋」判负。原版解谜也是这样收场，不然会一直干等。
+func _wait_izombie_round() -> void:
+	var stuck_since := -1
+	while true:
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if _izombie == null or _izombie.is_round_cleared():
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.BATTLE \
+				and _is_izombie_stuck():
+			if stuck_since < 0:
+				stuck_since = Time.get_ticks_msec()
+			elif Time.get_ticks_msec() - stuck_since >= 4000:
+				show_tutorial_hint_fast("没有阳光了……")
+				_flow.notify_house_reached()
+				return
+		else:
+			stuck_since = -1
+		await get_tree().process_frame
+
+
+## 我是僵尸死局：没有活僵尸，阳光又买不起卡槽里最便宜的一张
+func _is_izombie_stuck() -> bool:
+	if _manager == null or _manager.seed_bank == null:
+		return false
+	if not _manager.get_zombies().is_empty():
+		return false
+	var cheapest := 1 << 30
+	for index in _manager.seed_bank.get_count():
+		var card := _manager.seed_bank.get_card(index)
+		if card != null:
+			cheapest = mini(cheapest, card.sun_cost)
+	if cheapest == 1 << 30:
+		return true
+	return _manager.seed_bank.sun < cheapest
 
 
 ## 摆第 [param index] 批罐子（流程 `spawn_pots()` 调；第一批在戴夫开场前就摆）
-func spawn_pot_batch(index: int, _batches: Array = []) -> void:
+##
+## [param batches] 非空时先换一份配置（无尽关每轮按 `BattleLevel.get_pot_stage()` 递新盘）。
+func spawn_pot_batch(index: int, batches: Array = []) -> void:
 	if _pots == null:
 		Log.warn("战斗场景：不是砸罐子关，摆罐被跳过")
 		return
+	if not batches.is_empty():
+		_pots.set_batches(batches)
 	_pots.spawn_batch(index)
 
 
@@ -978,13 +1082,19 @@ func spawn_pot_batch(index: int, _batches: Array = []) -> void:
 ##   第 2 批清完 → 戴夫念「最后一批」→ 摆第 3 批；
 ##   第 3 批清完 → `SpawnLevelAward()`（4-5 的玉米卷已在 4-4 拿过，这里是分裂豌豆）。
 ## 本作把「摆下一批」放在台词念完之后（延时差一次对话，其余一致）。
-func run_pot_battle(_batches: Array = [], dialogs: Array = []) -> void:
+##
+## [param endless] = true 走无尽（益智「花瓶终结者(无限)」）：一轮清完不判胜，
+## 清场、记轮数、喊一句「挑战更多花瓶」再摆下一轮，只有被僵尸进屋才结束。
+func run_pot_battle(_batches: Array = [], dialogs: Array = [], endless: bool = false) -> void:
 	if _pots == null:
 		Log.warn("战斗场景：不是砸罐子关，砸罐子流程被跳过")
 		return
-	var configs: Array = _level_def.pot_batches
 	if _flow != null and _flow.phase == BattleFlow.Phase.IDLE:
 		_flow.start_battle()
+	if endless:
+		await _run_pot_endless()
+		return
+	var configs: Array = _level_def.pot_batches
 	for index in configs.size():
 		if index > 0:
 			_pots.clear_field()
@@ -1000,6 +1110,38 @@ func run_pot_battle(_batches: Array = [], dialogs: Array = []) -> void:
 			return
 	if _flow != null:
 		_flow.finish_battle()
+
+
+## 无尽砸罐子：一轮一轮打（原版 `FadeOutLevel()` → `mNextSurvivalStageCounter` 那段）
+##
+## 每轮清完：记轮数（`BattleLevel.on_pot_round_cleared()`）→ 清场（植物 / 僵尸 / 地上种子包）
+## → 喊「挑战更多花瓶！N」→ 按 `BattleLevel.get_pot_stage()` 摆下一轮。
+## 无尽关永远不判胜，只有僵尸进屋才结束；轮数每轮都落盘，输了也不丢。
+func _run_pot_endless() -> void:
+	var round := 0
+	while true:
+		await _wait_pot_batch_cleared()
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
+			return
+		round += 1
+		if _level_def != null:
+			_level_def.on_pot_round_cleared(round)
+		_pots.clear_field()
+		_clear_pot_packets()
+		var config: Dictionary = _level_def.get_pot_stage(round) if _level_def != null else {}
+		if config.is_empty():
+			Log.error("砸罐子无尽：第 %d 轮没有罐子配置，流程停住" % (round + 1))
+			return
+		_pots.set_batches([config])
+		show_tutorial_hint_fast("挑战更多花瓶！%d" % (round + 1))
+		await get_tree().create_timer(POT_ENDLESS_GAP_SECONDS, false).timeout
+		if _leaving or _level_finished or not is_instance_valid(self):
+			return
+		if _flow != null and _flow.phase == BattleFlow.Phase.LOSE:
+			return
+		_pots.spawn_batch(0)
 
 
 ## 等这一批清完；失败 / 退出时也立刻返回，别把流程挂死
@@ -2222,6 +2364,11 @@ func _on_hand_place_plant(item: HeldItem, at: Vector2) -> bool:
 		if not _manager.get_bowling_launch_reject_reason(index, cell.y, cell.x).is_empty():
 			return false
 		return _manager.launch_bowling(index, cell.y, cell.x) != null
+	## 我是僵尸：点草坪 = 放一只僵尸（红线右侧；蹦极投到植物区）
+	if _manager.is_izombie_level():
+		if not _manager.get_izombie_place_reject_reason(index, cell.y, cell.x).is_empty():
+			return false
+		return _manager.place_izombie(index, cell.y, cell.x) != null
 	var reason := _manager.get_place_reject_reason(index, cell.y, cell.x)
 	if not reason.is_empty():
 		## 原版 `Board::MouseDownWithPlant` 里不能种时出提示字幕（本工程还没接提示条）
@@ -2263,6 +2410,17 @@ func _on_pot_seed_packet_dropped(plant_id: StringName, board_position: Vector2) 
 	var tween := create_tween()
 	tween.tween_property(packet, "position", board_position + POT_PACKET_REST_OFFSET, 0.32) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+## 阳光罐砸开：按原版 `AddCoin(aXPos + 15*i, aYPos, COIN_SUN, COIN_MOTION_FROM_PLANT)` 冒阳光
+##
+## [param top_left] 是格子左上角（`ScaryPotDirector` 已经换算好），太阳根节点是 60x60 的中心。
+func _on_pot_sun_dropped(top_left: Vector2, count: int) -> void:
+	if _sun_spawner == null or _leaving or _level_finished:
+		return
+	for i in count:
+		_sun_spawner.spawn_from_plant(
+			top_left + Vector2(15.0 * i, 0.0) + Sun.CENTER_OFFSET, Sun.DEFAULT_VALUE)
 
 
 ## 点草坪上的可用种子包：拿在手上（原版 `Board::MouseDown()` 的 `COIN_USABLE_SEED_PACKET` 分支）
@@ -2369,6 +2527,8 @@ func _can_plant_hint(cell: Vector2i, card_index: int) -> bool:
 	## 坚果保龄球：能点的是「前三列里任意一行」，框照点击判定画，不按格子占用算
 	if _manager.is_bowling_level():
 		return _manager.get_bowling_launch_reject_reason(card_index, cell.y, cell.x).is_empty()
+	if _manager.is_izombie_level():
+		return _manager.get_izombie_place_reject_reason(card_index, cell.y, cell.x).is_empty()
 	return _manager.get_place_reject_reason(card_index, cell.y, cell.x).is_empty()
 
 

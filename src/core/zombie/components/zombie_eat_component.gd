@@ -112,6 +112,10 @@ func _process(delta: float) -> void:
 func _bite() -> bool:
 	if _zombie.is_climbing():
 		return true
+	## 我是僵尸：攻击框压到脑子上就改啃脑子（原版 `CheckIfPreyCaught()` 的
+	## `IZombieGetBrainTarget()` 分支），没压到才继续找植物
+	if _zombie.is_izombie_mode and _zombie.is_brain_in_attack_range():
+		return _bite_brain()
 	target = _find_prey()
 	if target == null:
 		_zombie.stop_eating()
@@ -126,6 +130,11 @@ func _bite() -> bool:
 		target = null
 		return false
 	target.take_damage(DamageKeys.create(DAMAGE_PER_EAT, _zombie, 0, DamageKeys.TYPE_EAT))
+	## 大蒜：咬到的第一口就恶心（原版 `AnimateChewSound()` 的 `SEED_GARLIC` 分支），
+	## 0.7 秒定格、1.7 秒换行；期间不再继续咬
+	if target.is_alive() and target.is_garlic():
+		_zombie.start_garlic_yuck()
+		return false
 	if not target.is_alive():
 		## 这一口咬死了：原版 `EatPlant()` 会 `PlaySample(SOUND_GULP)`，之后再切回走路
 		ZombieChewEffect.gulp()
@@ -134,6 +143,23 @@ func _bite() -> bool:
 	## 原版 `EatPlant()` 每口都把 `mRecentlyEatenCountdown` 顶回 50：被啃期间植物**全程**定住，
 	## 不能只在咬合音效那两拍续（中间会漏出晃动）。白闪仍归 `ZombieChewEffect`。
 	target.keep_eaten_freeze()
+	return false
+
+
+## 啃脑子的那一口：切啃食动画、扣 4 点；吃完播 gulp、断开目标
+##
+## 返回 false = 正常结算（和啃植物同一个含义：调用方可以继续补咬）。
+func _bite_brain() -> bool:
+	var brain := _zombie.get_brain_target()
+	if brain == null:
+		_zombie.stop_eating()
+		return false
+	_zombie.start_eating()
+	## `take_bite()` 返回 true = 这一口把脑子吃完了
+	if brain.take_bite(DAMAGE_PER_EAT):
+		ZombieChewEffect.gulp()
+		_zombie.brain_target = null
+		_zombie.stop_eating()
 	return false
 
 

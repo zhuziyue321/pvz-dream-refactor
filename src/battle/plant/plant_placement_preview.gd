@@ -29,6 +29,9 @@ var _map: BattleMap = null
 var _card_index := -1
 ## 幽灵的动画实例（定格在 idle 首帧）
 var _animator: PlantAnimator = null
+## 我是僵尸：僵尸卡的幽灵
+var _zombie_animator: ZombieAnimator = null
+var _is_zombie := false
 
 
 ## 装配：接上管理器（要求它已经带地图）；失败返回 false（已打日志）
@@ -46,13 +49,31 @@ func setup(manager: BattleManager) -> bool:
 ## 开始给某张卡预览（下标用来问管理器「这一格能不能种这张卡」；换卡就重建幽灵）
 func show_card(index: int, card: CardDef) -> void:
 	clear()
-	if card == null or card.plant_id == &"":
+	if card == null:
+		return
+	## 我是僵尸：卡槽里是僵尸卡，幽灵画整只僵尸
+	if card.is_zombie():
+		var zombie_ghost := ZombieRegistry.create_animator(
+			ModLoader.registries, card.zombie_id)
+		if zombie_ghost == null:
+			return
+		zombie_ghost.name = "ZombieGhost"
+		zombie_ghost.modulate = GHOST_TINT
+		add_child(zombie_ghost)
+		_zombie_animator = zombie_ghost
+		_is_zombie = true
+		_card_index = index
+		zombie_ghost.play_static(card.thumbnail_animation)
+		set_process(true)
+		_sync_target()
+		return
+	if card.plant_id == &"":
 		return
 	var animator := PlantRegistry.create_animator(ModLoader.registries, card.plant_id)
 	if animator == null:
 		return
 	animator.name = "Ghost"
-	animator.modulate = GHOST_TINT
+	animator.modulate = _ghost_tint(card)
 	add_child(animator)
 	_animator = animator
 	_card_index = index
@@ -89,11 +110,21 @@ func _sync_target() -> void:
 	if cell.x < 0 or cell.y < 0:
 		visible = false
 		return
-	var reason := _manager.get_place_reject_reason(_card_index, cell.y, cell.x)
-	if _manager.is_bowling_level():
+	var reason := ""
+	if _manager.is_izombie_level():
+		reason = _manager.get_izombie_place_reject_reason(_card_index, cell.y, cell.x)
+	elif _manager.is_bowling_level():
 		reason = _manager.get_bowling_launch_reject_reason(_card_index, cell.y, cell.x)
+	else:
+		reason = _manager.get_place_reject_reason(_card_index, cell.y, cell.x)
 	if not reason.is_empty():
 		visible = false
 		return
-	position = _map.get_plant_anchor(cell.x, cell.y)
+	var anchor := _map.get_plant_anchor(cell.x, cell.y)
+	if _is_zombie:
+		## 原版 `mPosX = GridToPixelX(col) - 30`；蹦极落在格中心（`BattleManager.place_izombie()`
+		## 里同一口径），这里用 -30 的近似已经够看
+		position = Vector2(anchor.x - 30.0, _map.get_zombie_y(anchor.x - 30.0, cell.y))
+	else:
+		position = anchor
 	visible = true

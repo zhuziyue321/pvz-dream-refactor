@@ -6,6 +6,8 @@ extends Node
 ##
 ##   {"columns": [6, 7, 8],              ## 这一批罐子摆在哪几列（每列 5 行，空格才摆）
 ##    "hint_pots": 0,                    ## 其中几只植物罐刷成绿叶提示罐（原版 POT_LEAF）
+##    "zombie_hint_pots": 0,             ## 其中几只巨人罐刷成僵尸脸（原版换 `POT_ZOMBIE`）
+##    "sun_pots": 0,                     ## 几只阳光罐（每只 1~3 颗阳光）
 ##    "plants": {"pvz:peashooter": 5, "pvz:squash": 5},
 ##    "zombies": {"pvz:normal": 4, "pvz:bucket": 1}}
 ##
@@ -19,6 +21,8 @@ extends Node
 signal batch_cleared
 ## 开出一张可用种子包：植物 id + 棋盘坐标（罐子底边中点，宿主自己往上摆卡）
 signal seed_packet_dropped(plant_id: StringName, board_position: Vector2)
+## 阳光罐砸开：格子左上角 + 要几颗阳光（原版 `SCARYPOT_SUN` 的 `AddCoin(..., COIN_SUN)`）
+signal sun_pot_dropped(board_position: Vector2, count: int)
 
 ## 罐子行号从 0 到 `get_row_count()-1`
 var _manager: BattleManager = null
@@ -45,7 +49,23 @@ func setup(manager: BattleManager, host: Node, batches: Array) -> bool:
 	## 僵尸死 / 离场都要重判「这一批清完没有」；管理器没有 `zombie_removed`，
 	## 死亡那一拍 + 宿主每帧的 `is_batch_cleared()` 轮询足够（推车把僵尸推走也走 `died`）
 	_manager.zombie_died.connect(_on_zombie_gone)
+	## 小丑僵尸炸开要带着 3×3 的罐子一起开（原版 `Challenge::ScaryPotterJackExplode()`）；
+	## 事件是全局总线，出场时记得退订（`_exit_tree`）
+	if ModLoader.events != null:
+		ModLoader.events.subscribe(CoreEvents.BATTLE_JACKBOX_EXPLODED, _on_jackbox_exploded)
 	return true
+
+
+func _exit_tree() -> void:
+	if ModLoader.events != null:
+		ModLoader.events.unsubscribe(CoreEvents.BATTLE_JACKBOX_EXPLODED, _on_jackbox_exploded)
+	if _manager != null and is_instance_valid(_manager) and _manager.zombie_died.is_connected(_on_zombie_gone):
+		_manager.zombie_died.disconnect(_on_zombie_gone)
+
+
+## 换一份罐子配置（无尽关每轮按 `BattleLevel.get_pot_stage()` 重设）
+func set_batches(batches: Array) -> void:
+	_batches = batches.duplicate(true)
 
 
 #region 摆罐
@@ -80,6 +100,9 @@ func spawn_batch(index: int) -> int:
 	for zombie_id: Variant in zombies:
 		for _i in int(zombies[zombie_id]):
 			contents.append({"kind": &"zombie", "id": StringName(zombie_id)})
+	var sun_pots := int(config.get("sun_pots", 0))
+	for _i in sun_pots:
+		contents.append({"kind": &"sun"})
 	if contents.is_empty():
 		Log.warn("砸罐子：批次 %d 没写内容，摆罐被跳过" % index)
 		return 0
@@ -96,11 +119,13 @@ func spawn_batch(index: int) -> int:
 		if _create_pot(content, cell.y, cell.x):
 			created += 1
 	_apply_hint_look(created, int(config.get("hint_pots", 0)))
+	_apply_zombie_hint(int(config.get("zombie_hint_pots", 0)))
 	_active = true
 	_cleared = false
 	_hammer_busy = false
-	Log.info("砸罐子：第 %d 批摆出 %d 只罐子（列 %s / 提示罐 %d）"
-		% [index + 1, created, str(columns), int(config.get("hint_pots", 0))])
+	Log.info("砸罐子：第 %d 批摆出 %d 只罐子（列 %s / 提示罐 %d / 僵尸脸 %d / 阳光罐 %d）"
+		% [index + 1, created, str(columns), int(config.get("hint_pots", 0)),
+			int(config.get("zombie_hint_pots", 0)), sun_pots])
 	return created
 
 
@@ -120,6 +145,25 @@ func _apply_hint_look(_total: int, hint_count: int) -> void:
 		Log.warn("砸罐子：提示罐要 %d 只，植物罐只够 %d 只" % [hint_count, hinted])
 
 
+## 把其中 [param hint_count] 只**巨人罐**刷成僵尸脸（原版 `ScaryPotterChangePotType(POT_ZOMBIE)`）
+##
+## 只有无尽关第 3 轮起刷；原版也是只挑 `ZOMBIE_GARGANTUAR` 的罐子换外观。
+func _apply_zombie_hint(hint_count: int) -> void:
+	if hint_count <= 0:
+		return
+	var candidates: Array[ScaryPot] = []
+	for pot: ScaryPot in _pots:
+		if pot.kind == &"zombie" and pot.zombie_id == &"pvz:gargantuar" \
+				and pot.look == ScaryPot.LOOK_BROWN:
+			candidates.append(pot)
+	candidates.shuffle()
+	var hinted := mini(hint_count, candidates.size())
+	for i in hinted:
+		candidates[i].set_look(ScaryPot.LOOK_ZOMBIE)
+	if hinted < hint_count:
+		Log.warn("砸罐子：僵尸脸罐要 %d 只，巨人罐只够 %d 只" % [hint_count, hinted])
+
+
 func _is_cell_free(lane: int, col: int) -> bool:
 	if _manager.get_plant_at(lane, col) != null:
 		return false
@@ -127,11 +171,15 @@ func _is_cell_free(lane: int, col: int) -> bool:
 
 
 func _create_pot(content: Dictionary, lane: int, col: int) -> bool:
+	var kind := StringName(content.get("kind", &"plant"))
 	var pot := ScaryPot.new()
-	pot.setup(StringName(content.get("kind", &"plant")),
-		StringName(content.get("id", &"")) if content.get("kind", &"plant") == &"plant" else &"",
-		StringName(content.get("id", &"")) if content.get("kind", &"plant") == &"zombie" else &"",
+	pot.setup(kind,
+		StringName(content.get("id", &"")) if kind == &"plant" else &"",
+		StringName(content.get("id", &"")) if kind == &"zombie" else &"",
 		ScaryPot.LOOK_BROWN, lane, col)
+	if kind == &"sun":
+		## 原版 `ScaryPotterPlacePot()`：`mSunCount = Rand(3) + 1`
+		pot.sun_count = randi_range(1, 3)
 	var map := _manager.get_map()
 	if map == null:
 		pot.free()
@@ -211,9 +259,22 @@ func _on_pot_opened(pot: ScaryPot) -> void:
 			seed_packet_dropped.emit(pot.plant_id, pot.position)
 		&"zombie":
 			_spawn_pot_zombie(pot)
+		&"sun":
+			_spawn_pot_suns(pot)
 		_:
 			Log.warn("砸罐子：罐子内容是 %s，既不是植物也不是僵尸" % String(pot.kind))
 	_check_cleared()
+
+
+## 阳光罐：冒出 1~3 颗阳光（原版 `ScaryPotterOpenPot()` 的 `SCARYPOT_SUN` 分支）
+##
+## 原版落点是格子左上角，第 i 颗往右偏 15；宿主给太阳根节点（60x60 的中心）再补偏移。
+func _spawn_pot_suns(pot: ScaryPot) -> void:
+	var map := _manager.get_map()
+	var at := pot.position
+	if map != null:
+		at = pot.position + Vector2(-map.cell_width * 0.5, -map.cell_height)
+	sun_pot_dropped.emit(at, maxi(pot.sun_count, 1))
 
 
 ## 罐子里开出僵尸：放在罐子那一格（原版 `ScaryPotterOpenZombiePot()` 用格子左边当 x）
@@ -264,6 +325,27 @@ func get_pot_count() -> int:
 
 func _on_zombie_gone(_zombie: Zombie = null) -> void:
 	_check_cleared()
+
+
+## 小丑僵尸炸开：炸点 3×3 内的罐子一起砸开（原版 `Challenge::ScaryPotterJackExplode()`）
+##
+## 连锁也走这一条：炸开的罐子里再冒出小丑 → 再炸 → 再把周围的罐子掀开。
+## 这里不走锤子（`break_pot()` 有「同一时刻只允许一把锤子」），直接 `open()`。
+func _on_jackbox_exploded(payload: Dictionary) -> void:
+	if not _active or _manager == null:
+		return
+	var map := _manager.get_map()
+	if map == null:
+		return
+	var cell := map.get_cell_at(payload.get("position", Vector2.ZERO))
+	if cell.x < 0:
+		return
+	for pot: ScaryPot in _pots.duplicate():
+		if pot == null or not is_instance_valid(pot) or pot.is_open:
+			continue
+		if absi(pot.col - cell.x) <= 1 and absi(pot.lane - cell.y) <= 1:
+			pot.open()
+	Log.info("砸罐子：小丑炸开 (%d,%d) 周围的罐子" % [cell.y, cell.x])
 
 
 func _check_cleared() -> void:

@@ -87,6 +87,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	## 我是僵尸：纸板向日葵不产阳光，改成被啃掉血时掉（`Plant._on_damaged()`）
+	if plant != null and plant.is_izombie_paper():
+		return
 	if _growing:
 		_advance_grow_anim(delta)
 		return

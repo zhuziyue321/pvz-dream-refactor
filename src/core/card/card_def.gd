@@ -32,10 +32,20 @@ const SHORT_REFRESH_TICKS := 3000
 const SHORT_REFRESH_INITIAL := 20.0
 const UPGRADE_INITIAL := 35.0
 
-## 带命名空间的卡片 id（与植物 id 同源）
+## 卡片种类：植物卡（默认） / 僵尸卡（我是僵尸）
+enum Kind {
+	PLANT,
+	ZOMBIE,
+}
+
+## 带命名空间的卡片 id（植物卡与植物 id 同源；僵尸卡与僵尸 id 同源）
 var id: StringName = &""
-## 卡面动画的来源植物 id（模组卡可以留空）
+## 卡片种类
+var kind: Kind = Kind.PLANT
+## 卡面动画的来源植物 id（僵尸卡留空）
 var plant_id: StringName = &""
+## 卡面动画的来源僵尸 id（我是僵尸的僵尸卡）
+var zombie_id: StringName = &""
 ## 界面显示名
 var display_name: String = ""
 ## 阳光消耗
@@ -52,6 +62,38 @@ var plant_def: PlantDef = null
 var imitater_target: StringName = &""
 ## 模仿者复制出来的卡（卡面要洗淡、底板仍按普通卡画）
 var is_imitater_copy := false
+## 僵尸卡的卡面缩放 / 落点（原版 `DrawSeedPacket()` 的僵尸分支；植物卡不用）
+var zombie_thumbnail_scale := 0.35
+var zombie_thumbnail_offset := Vector2(-3.0, -7.0)
+
+
+## 是不是僵尸卡（我是僵尸的卡槽：点草坪放僵尸，不种植物）
+func is_zombie() -> bool:
+	return kind == Kind.ZOMBIE
+
+
+## 从僵尸定义生成一张僵尸卡（我是僵尸专用）
+##
+## [param sun_cost] 原版 `Plant::GetSeedCost()` 的僵尸分支；[param scale] / [param offset]
+## 是卡面缓存图（`ReanimatorCache::MakeCachedZombieFrame()`）套进 50x70 后的缩放与落点。
+static func from_zombie_def(def: ZombieDef, sun_cost: int,
+		scale: float = 0.35, offset: Vector2 = Vector2(-3.0, -7.0)) -> CardDef:
+	var card := CardDef.new()
+	if def == null:
+		return card
+	card.kind = Kind.ZOMBIE
+	card.id = def.id
+	card.zombie_id = def.id
+	card.display_name = def.display_name
+	card.sun_cost = sun_cost
+	card.refresh_seconds = 0.0
+	card.source_scene = def.scene_path
+	card.thumbnail_animation = def.get_animation_name(ZombieDef.ROLE_IDLE)
+	if card.thumbnail_animation == &"":
+		card.thumbnail_animation = def.get_animation_name(ZombieDef.ROLE_WALK)
+	card.zombie_thumbnail_scale = scale
+	card.zombie_thumbnail_offset = offset
+	return card
 
 
 ## 从植物定义生成卡片（卡 id 与植物 id 同源）

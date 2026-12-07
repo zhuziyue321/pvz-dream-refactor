@@ -84,14 +84,23 @@ const BATTLE_PLANT_PLACING := &"battle.plant_placing"
 ## 一株植物种下：`{plant, card_index, lane, col, plant_id}`
 const BATTLE_PLANT_PLACED := &"battle.plant_placed"
 ## 一株植物从场上消失：`{plant, lane, col, cause}`
-## `cause` = `shovel`（铲子/关卡主动拔）或空（被吃 / 打死）
+## `cause` = `shovel`（铲子/关卡主动拔）、`morph`（模仿者变身收掉本体）或空（被吃 / 打死）
 const BATTLE_PLANT_REMOVED := &"battle.plant_removed"
+## 模仿者本体要变身：`{plant, target_id, lane, col}`
+## 由 `PlantImitaterComponent` 在 `anim_explode` 播完后发，战斗场景转给
+## `BattleManager.morph_plant()`：收掉本体、原地建被模仿的植物（洗淡）
+const BATTLE_PLANT_MORPH_REQUESTED := &"battle.plant_morph_requested"
 ## 一只僵尸出场：`{zombie, lane, zombie_id}`
 const BATTLE_ZOMBIE_SPAWNED := &"battle.zombie_spawned"
 ## 一只僵尸倒下：`{zombie, lane}`
 const BATTLE_ZOMBIE_DIED := &"battle.zombie_died"
 ## 一只僵尸走进房子：`{zombie, lane}`
 const BATTLE_ZOMBIE_HOUSE_REACHED := &"battle.zombie_house_reached"
+## 小丑僵尸炸开（原版 `Zombie::UpdateJackInTheBox()` 的爆炸那一拍）：`{zombie, lane, position}`
+##
+## `position` 是僵尸身体中心（棋盘坐标）。砸罐子关据此把 3×3 内的罐子一起炸开
+## （原版 `Challenge::ScaryPotterJackExplode()`）；不是砸罐子关就当普通爆炸，没人听。
+const BATTLE_JACKBOX_EXPLODED := &"battle.jackbox_exploded"
 ## 一行的小推车被僵尸触发（原版 LawnMower::StartMower）：`{lane}`
 const BATTLE_LAWN_MOWER_TRIGGERED := &"battle.lawn_mower_triggered"
 ## 暂停 / 恢复：`{paused: bool}`

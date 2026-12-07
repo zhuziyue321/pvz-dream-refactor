@@ -374,6 +374,9 @@ func _spawn(zombie_id: StringName, at: Vector2, order: int) -> void:
 	if not is_equal_approx(body_scale, 1.0):
 		animator.set_draw_scale(body_scale)
 	_play_preview_anim(animator)
+	# 旗帜僵尸：预览里也得有旗杆（原版预览建的是真 `Zombie`，一样 `AttachReanim`）
+	if animator.definition != null and animator.definition.has_flag_pole():
+		animator.install_flag_pole()
 	_roots.append(root)
 
 

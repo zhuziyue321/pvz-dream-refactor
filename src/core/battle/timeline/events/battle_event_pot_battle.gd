@@ -19,6 +19,8 @@ var spawn_index := -1
 var batches: Array = []
 ## 批间戴夫台词（每项 = `dave_dialog()` 的台词数组）
 var dialogs: Array = []
+## 无尽砸罐子：一轮清完不判胜，清场后按 `BattleLevel.get_pot_stage()` 再摆下一轮
+var endless := false
 
 
 func run(host: Node) -> void:
@@ -33,4 +35,4 @@ func run(host: Node) -> void:
 	if not host.has_method(&"run_pot_battle"):
 		Log.warn("砸罐子：宿主没有 run_pot_battle()，整关跳过")
 		return
-	await host.run_pot_battle(batches, dialogs)
+	await host.run_pot_battle(batches, dialogs, endless)

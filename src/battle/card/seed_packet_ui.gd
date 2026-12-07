@@ -125,6 +125,8 @@ var _pickable := false
 var _conveyor := false
 
 var _animator: PlantAnimator = null
+## 僵尸卡的卡面动画（我是僵尸）
+var _zombie_animator: ZombieAnimator = null
 ## 白闪层：`IMAGE_SEEDPACKETFLASH` 贴图（原版 `FlashIfReady()` 的粒子）
 var _flash_overlay: TextureRect = null
 var _flash_tween: Tween = null
@@ -169,7 +171,10 @@ func setup(packet_index: int, def: CardDef, defer_thumbnail: bool = false) -> bo
 
 ## 补建卡面植物（延迟装配用；已经建过就什么也不做）
 func ensure_thumbnail() -> void:
-	if card == null or (_animator != null and is_instance_valid(_animator)):
+	if card == null:
+		return
+	if (_animator != null and is_instance_valid(_animator)) \
+			or (_zombie_animator != null and is_instance_valid(_zombie_animator)):
 		return
 	_spawn_thumbnail(card)
 
@@ -183,6 +188,9 @@ func apply_card(def: CardDef) -> bool:
 	if _animator != null and is_instance_valid(_animator):
 		_animator.queue_free()
 		_animator = null
+	if _zombie_animator != null and is_instance_valid(_zombie_animator):
+		_zombie_animator.queue_free()
+		_zombie_animator = null
 	card = def
 	_background.texture = _make_packet_texture(def.get_packet_style())
 	_cost_label.text = str(def.sun_cost)
@@ -307,6 +315,11 @@ func get_thumbnail() -> PlantAnimator:
 	return _animator
 
 
+## 僵尸卡的卡面动画根（我是僵尸；测试 / 探针用）
+func get_zombie_thumbnail() -> ZombieAnimator:
+	return _zombie_animator
+
+
 ## 卡面缩放 / 落点：原版按植物查表（返回值只读：`[缩放, 像素偏移]`）
 static func get_thumbnail_transform(plant_id: StringName) -> Array:
 	var local := StringName(String(plant_id).get_slice(":", 1))
@@ -316,7 +329,20 @@ static func get_thumbnail_transform(plant_id: StringName) -> Array:
 
 
 func _spawn_thumbnail(def: CardDef) -> void:
-	if def.source_scene.is_empty() or def.plant_id == &"":
+	if def.source_scene.is_empty():
+		return
+	## 我是僵尸：僵尸卡的卡面是僵尸 idle 首帧，缩放 / 落点来自原版 DrawSeedPacket 的僵尸表
+	if def.is_zombie():
+		_zombie_animator = ZombieRegistry.create_animator(ModLoader.registries, def.zombie_id)
+		if _zombie_animator == null:
+			return
+		_zombie_animator.name = "ZombieThumbnail"
+		_zombie_animator.scale = Vector2(def.zombie_thumbnail_scale, def.zombie_thumbnail_scale)
+		_zombie_animator.position = def.zombie_thumbnail_offset
+		_plant_layer.add_child(_zombie_animator)
+		_zombie_animator.play_static(def.thumbnail_animation)
+		return
+	if def.plant_id == &"":
 		return
 	_animator = PlantRegistry.create_animator(ModLoader.registries, def.plant_id)
 	if _animator == null:
@@ -331,8 +357,11 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	if def.plant_id == &"pvz:explode_o_nut":
 		_animator.modulate = Color(1.0, 0.42, 0.42)
 	## 模仿者的复制卡：原版卡面按 `FILTERVARIATION_WASHED_OUT` 洗淡
+	## （小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶按 `LESS_WASHED_OUT` 轻一档）
 	if def.is_imitater_copy:
-		_animator.modulate = Color(0.62, 0.62, 0.62, 1.0)
+		_animator.modulate = Plant.IMITATER_WASHED_TINT
+		if def.plant_id in Plant.IMITATER_LESS_WASHED_IDS:
+			_animator.modulate = Plant.IMITATER_LESS_WASHED_TINT
 	_plant_layer.add_child(_animator)
 	## 原版卡面是静态缓存图：播到该动作首帧后定格（默认 `anim_idle`；
 	## 土豆地雷是 `anim_armed`；豌豆系要 head_idle 一起，`def.thumbnail_animation` 已经优先取 `full_idle`）

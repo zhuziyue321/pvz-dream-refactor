@@ -1,10 +1,11 @@
 class_name ScaryPot
 extends Node2D
-## 砸罐子关的罐子（原版 `GridItemType::GRIDITEM_SCARY_POT`，冒险 4-5）
+## 砸罐子关的罐子（原版 `GridItemType::GRIDITEM_SCARY_POT`，冒险 4-5 / 益智「花瓶终结者」）
 ##
 ## 一个罐子占一格，**挡种植**、不能踩；玩家空手点它（或用铲子）就砸开：
 ##   · 里面是植物 → 崩出一张**可用种子包**（`COIN_USABLE_SEED_PACKET`，捡起来自己找地方种）；
-##   · 里面是僵尸 → 原地放一只出来（`Challenge::ScaryPotterOpenZombiePot()`）。
+##   · 里面是僵尸 → 原地放一只出来（`Challenge::ScaryPotterOpenZombiePot()`）；
+##   · 里面是阳光 → 冒 1~3 颗阳光（原版 `SCARYPOT_SUN`，只有无尽关第 3 轮起有）。
 ##
 ## 外观照原版 `REANIM_SCARY_POT` 的静态两半：`Scary_Pot.png` 是 3 列 × 2 行
 ## （列 = 普通 / 绿叶（植物提示罐）/ 僵尸脸，行 = 罐子后半 / 前半），
@@ -60,11 +61,13 @@ const HAMMER_REST_SECONDS := 0.18
 ## 罐子属于哪一格
 var lane := -1
 var col := -1
-## 内容：`&"plant"` / `&"zombie"`
+## 内容：`&"plant"` / `&"zombie"` / `&"sun"`
 var kind: StringName = &"plant"
 ## 内容 id（`plant` / `zombie` 表）
 var plant_id: StringName = &""
 var zombie_id: StringName = &""
+## 阳光罐里几颗阳光（原版 `ScaryPotterPlacePot()` 的 `mSunCount = Rand(3) + 1`）
+var sun_count: int = 1
 ## 外观列号
 var look := LOOK_BROWN
 ## 已经砸开（防连点）
