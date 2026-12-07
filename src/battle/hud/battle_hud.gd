@@ -181,6 +181,8 @@ var _meter_ratio := 0.0
 var _flags_built_for := 0
 ## 进度条是否允许出现（宿主给；原版 `HasProgressMeter()`：第一波发出来之前不画）
 var _progress_enabled := false
+## 没有波次也要显示进度条（拉霸：条画的是阳光进度）
+var _progress_forced := false
 ## 本关进度条画不画旗（宿主给；原版 `ProgressMeterHasFlags()`，1-1 首周目不画）
 var _flags_enabled := true
 ## 大字（来袭 / 最后一波）的补间，出场时要先掐掉
@@ -573,9 +575,17 @@ func set_progress_visible(value: bool) -> void:
 		_refresh_progress()
 
 
+## 没有波次也要把进度条摆出来（拉霸：进度条画的是「已收集阳光 / 2000」，第一波之前就该在）
+func set_progress_forced(forced: bool) -> void:
+	_progress_forced = forced
+	_sync_progress_visible()
+	if _progress.visible:
+		_refresh_progress()
+
+
 ## 原版 `HasProgressMeter()` 还要求 `mProgressMeterWidth != 0`：第一波出来之前整条不画
 func _sync_progress_visible() -> void:
-	_progress.visible = _progress_enabled and (_wave > 0 or _boss_mode)
+	_progress.visible = _progress_enabled and (_wave > 0 or _boss_mode or _progress_forced)
 	_place_level_label()
 
 

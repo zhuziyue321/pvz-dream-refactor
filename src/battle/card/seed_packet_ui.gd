@@ -126,6 +126,8 @@ var _pickable := false
 ## 传送带上的卡（原版 `HasConveyorBeltSeedBank()`）：`Draw()` 里 `aDrawCost = false`，
 ## 于是「阳光不够就压暗」那一支整条不生效，卡面永远是正常亮度
 var _conveyor := false
+## 拉霸奖面：0 = 不是奖面，5 = 阳光，6 = 钻石（`seeds.png` 的帧号）
+var _slot_prize_style := 0
 
 var _animator: PlantAnimator = null
 ## 僵尸卡的卡面动画（我是僵尸）
@@ -195,6 +197,7 @@ func apply_card(def: CardDef) -> bool:
 		_zombie_animator.queue_free()
 		_zombie_animator = null
 	card = def
+	_slot_prize_style = 0
 	_background.texture = _make_packet_texture(def.get_packet_style())
 	_cost_label.text = str(def.sun_cost)
 	_spawn_thumbnail(def)
@@ -246,8 +249,39 @@ func set_conveyor_mode() -> void:
 	_pickable = true
 
 
-## 选卡界面用：留在候选格里的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, theDrawCost = true)`）。
+## 老虎机（拉霸）的卷轴面：不画价格、不画冷却，点击穿透（卡面由 `SlotMachineMode` 驱动）
 ##
+## 原版 `SeedPacket::Draw()` 的拉霸分支：`aDrawCost = false`，画卡时 `theGrayness = 128`
+## （旋转中整面压暗，停稳后才恢复原色；压暗由 `SlotReel` 每帧给 `modulate`）。
+func set_slot_face_mode() -> void:
+	_conveyor = true
+	_slot_prize_style = 0
+	_cost_label.visible = false
+	_cooldown_mask.visible = false
+	_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	modulate = Color.WHITE
+	self_modulate = Color.WHITE
+	_pickable = true
+
+
+## 把这张卡换成老虎机的「阳光 / 钻石」奖面（原版 `SEED_SLOT_MACHINE_SUN` / `_DIAMOND`）
+##
+## 两种奖面没有植物卡面：底板直接取 `seeds.png` 的第 5 / 6 帧（原版
+## `DrawSeedPacket()` 里 `aPacketBackground = 5 / 6` 那两支），价格与冷却都不画。
+func setup_slot_prize(style: int) -> void:
+	_clear_thumbnail()
+	_slot_prize_style = style
+	card = null
+	_background.texture = _make_packet_texture(style)
+	_cost_label.visible = false
+	_cooldown_mask.visible = false
+	_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	modulate = Color.WHITE
+	self_modulate = Color.WHITE
+	_pickable = true
+
+
+## 选卡界面用：留在候选格里的暗版卡（原版 `DrawSeedPacket(..., theGrayness = 55, theDrawCost = true)`）。
 ## 只当背景板用：整卡压暗，点击穿过（原版这张不是可点控件，选中 / 退回都判 `mChosenSeeds` 的状态）。
 func set_ghost_mode() -> void:
 	set_chooser_mode()
@@ -336,9 +370,24 @@ func refresh(packet: SeedPacketState, available_sun: int, selected: bool,
 	_cost_label.modulate = DISABLED_TINT if (cooling and affordable) else Color.WHITE
 
 
+## 清掉卡面植物（奖面 / 切卡时用）
+func _clear_thumbnail() -> void:
+	if _animator != null and is_instance_valid(_animator):
+		_animator.queue_free()
+	_animator = null
+	if _zombie_animator != null and is_instance_valid(_zombie_animator):
+		_zombie_animator.queue_free()
+		_zombie_animator = null
+
+
 ## 卡面动画的根（测试 / 探针用）
 func get_thumbnail() -> PlantAnimator:
 	return _animator
+
+
+## 拉霸奖面帧号（0 = 植物面，5 = 阳光，6 = 钻石；调试 / 判定用）
+func get_slot_prize_style() -> int:
+	return _slot_prize_style
 
 
 ## 僵尸卡的卡面动画根（我是僵尸；测试 / 探针用）

@@ -43,6 +43,8 @@ var _use_check_cache: Dictionary = {}
 #region 传送带（原版 `SeedBank::mConveyorBelt`）
 ## 传送带模式：卡片不要阳光、不进冷却，按时间从右侧滑入
 var is_conveyor: bool = false
+## 拉霸模式：三格是卷轴，卡面只当图案，**不能点、不能直接种**（原版 `CanPickUp()` 恒 false）
+var is_slot_machine: bool = false
 ## 传送带卡池（`CardDef`）；点卡 / 抽卡都从这里取
 var conveyor_pool: Array[CardDef] = []
 ## 抽卡权重（每项 `{card: StringName, weight: int}`；空 = 等概率）
@@ -331,6 +333,9 @@ func get_reject_reason(index: int) -> String:
 	## 传送带上的卡直接可用：没有冷却，也不看阳光（原版 `SeedPacket::CanPickUp` 的传送带分支）
 	if is_conveyor:
 		return ""
+	## 拉霸：卡面只是卷轴图案（原版 `SeedPacket::CanPickUp()` 的 `IsSlotMachineLevel()` 早退）
+	if is_slot_machine:
+		return "拉霸关的卡不能直接种，要拉杆抽"
 	var reason := _get_use_limit_reason(packet)
 	if reason.is_empty() or _ask_use_check(index, packet, reason):
 		return ""
@@ -392,6 +397,13 @@ func _use_check_signature(packet: SeedPacketState) -> String:
 	if not packet.is_ready():
 		return "cooldown|%s" % String(packet.card.id)
 	return "sun|%s|%d" % [String(packet.card.id), get_available_sun()]
+
+
+## 换掉第 [param index] 格的卡面（拉霸卷轴停稳后把卷轴面写回卡槽，供判定与提示读）
+func set_card(index: int, card: CardDef) -> void:
+	if index < 0 or index >= packets.size() or card == null:
+		return
+	packets[index].card = card
 
 
 ## 点卡：没拿起就拿起，已拿起同一张就放下；点不动时返回 false（原因走 `get_reject_reason()`）

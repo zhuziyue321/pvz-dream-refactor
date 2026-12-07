@@ -29,6 +29,9 @@ signal packet_rejected(index: int, reason: String)
 const BANK_SIZE := Vector2(446.0, 87.0)
 ## 底板贴图路径（卡槽 > 6 时右端要复制一段）
 const BANK_TEXTURE := "res://pak/images/SeedBank.png"
+## 拉霸关的底板 / 尺寸（原版 `IMAGE_SUNBANK`：78x87 的白纸片，只显示阳光数）
+const SUN_BANK_TEXTURE := "res://pak/images/SunBank.png"
+const SUN_BANK_SIZE := Vector2(78.0, 87.0)
 ## 原版右端复制段的宽度（`DrawImage(..., mWidth - 12, ...)`）
 const RIGHT_EDGE_WIDTH := 12.0
 ## 卡片场景（`AssetRegistry.instantiate`）
@@ -110,6 +113,11 @@ func setup(seed_bank: SeedBank) -> void:
 	if bank != null and bank.is_conveyor:
 		_setup_conveyor()
 		return
+	## 拉霸：底板换 SunBank（78x87），三张固定卡不画成静态卡面 —— 卷轴 / 拉杆 / 机身
+	## 由 `SlotMachineMode` 建成 `SlotMachineView` 挂在本栏上（见 `attach_slot_view()`）
+	if bank != null and bank.is_slot_machine:
+		_setup_slot_machine()
+		return
 	_clear_conveyor_ui()
 	if bank == null or bank.packets.is_empty():
 		Log.warn("SeedBankWidget：卡槽状态为空，本栏只画底板")
@@ -190,6 +198,36 @@ func _setup_conveyor() -> void:
 
 	_rebuild_conveyor_packets()
 	_refresh()
+
+
+## 拉霸：只换底板，卡面 / 机身由 `SlotMachineView` 盖在上面画
+##
+## 原版 `SeedBank::Draw()` 拉霸分支（`SeedPacket.cpp:1015`）：先画 `IMAGE_SUNBANK`（78x87），
+## 再把三张卡按 `x = 247 + 59i` 摆好，最后把 `IMAGE_SLOT_MACHINE` 压上去。
+## 本作把「卡 + 机身」整包交给 `SlotMachineView`，这里只负责底板与尺寸。
+func _setup_slot_machine() -> void:
+	_clear_conveyor_ui()
+	_background.texture = AssetRegistry.get_texture(SUN_BANK_TEXTURE)
+	_background.size = SUN_BANK_SIZE
+	_background_extension.visible = false
+	_packet_layer.visible = false
+	_sun_label.visible = true
+	## 整条仍按 446 占位：HUD 的铲子 / 菜单 / 卡槽点击区都按这条宽度算，拉霸关了铲子但别挪木牌
+	size = BANK_SIZE
+	_refresh()
+
+
+## 把拉霸视图挂到本栏上（`SlotMachineMode` 建好后调一次；同栏重复调只保留最新一层）
+func attach_slot_view(view: Control) -> void:
+	if view == null:
+		return
+	view.name = "SlotMachineView"
+	var old := get_node_or_null("SlotMachineView")
+	if old != null and old != view:
+		old.queue_free()
+	if view.get_parent() != self:
+		add_child(view)
+	view.position = Vector2.ZERO
 
 
 ## 名单变了（抽到 / 用掉一张）就整排重建；传送带位置由每帧从 `SeedBank` 读取
@@ -409,6 +447,11 @@ func _on_packet_clicked(index: int) -> void:
 ## 阳光不足：原版 `Board::mOutOfMoneyCounter = 70`，0.7 秒内阳光数按「0.2 秒一周期、前半红」闪
 func _start_out_of_money_blink() -> void:
 	_out_of_money_seconds = OUT_OF_MONEY_SECONDS
+
+
+## 拉霸拉不动时让阳光数红闪（与点卡点不动同一条 `mOutOfMoneyCounter`）
+func flash_out_of_money() -> void:
+	_start_out_of_money_blink()
 
 
 ## 订阅账本的「刚够买」信号：收一颗阳光把某几张卡送进可购买区间时，那几张白闪一下

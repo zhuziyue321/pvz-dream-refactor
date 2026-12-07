@@ -74,6 +74,7 @@ func setup(manager: BattleManager, scene_setting: BattleSceneSetting,
 		Log.error("天降阳光：管理器或阳光层为空，本关不掉阳光")
 		return false
 	_enabled = drop_sky and scene_setting != null and scene_setting.is_day_sun
+	_can_drop_sky = _enabled
 	if not _enabled:
 		set_process(false)
 		Log.info("天降阳光：本关不掉天空阳光（%s）"
@@ -84,6 +85,19 @@ func setup(manager: BattleManager, scene_setting: BattleSceneSetting,
 		/ TICKS_PER_SECOND
 	Log.info("天降阳光：就绪（首颗 %.2f 秒后）" % _countdown)
 	return true
+
+
+## 本关能不能掉天空阳光（`setup()` 定下；拉霸要在第一次拉杆前掐住、拉到再放开）
+var _can_drop_sky := false
+
+
+## 掐住 / 放开天降阳光（原版 `Board::UpdateSunSpawning()` 在 `TUTORIAL_SLOT_MACHINE_PULL`
+## 期间直接 return —— 拉霸关第一把之前不掉阳光；本关本来就不掉天空阳光时是空操作）
+func set_enabled(value: bool) -> void:
+	if not _can_drop_sky:
+		return
+	_enabled = value
+	set_process(value)
 
 
 ## 注入拾取优先级策略（拿卡 / 放卡不用另行通知：每次点击都会重新问一遍）
