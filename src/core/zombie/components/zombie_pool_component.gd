@@ -194,6 +194,9 @@ func _process_snorkel(delta: float) -> void:
 			_set_altitude(move_toward(_altitude, 0.0, SNORKEL_OUT_SPEED * delta))
 			if is_zero_approx(_altitude):
 				_phase = SnorkelPhase.WALKING
+				## 原版 `PickRandomSpeed()` 在切回陆地相位时重抽 0.66~0.68（水里固定 0.2，上岸要还原）
+				if _zombie.walk != null:
+					_zombie.walk.roll_default_speed()
 
 
 ## 起跳（原版 `PHASE_SNORKEL_INTO_POOL`）：播 `jumpinpool`，速度当场固定 0.2

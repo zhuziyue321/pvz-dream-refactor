@@ -92,6 +92,12 @@ func get_phase() -> int:
 	return _phase
 
 
+## 原版 `Zombie::EffectedByDamage()`：只有落到目标格（`BUNGEE_AT_BOTTOM`）与抓取段吃伤害，
+## 其余相位（等待 / 空降 / 升空 / 已退场）整段免疫
+func is_hittable() -> bool:
+	return _phase == Phase.AT_BOTTOM or _phase == Phase.GRABBING
+
+
 func _begin() -> void:
 	if _zombie == null or not is_instance_valid(_zombie) or not _zombie.is_alive():
 		return

@@ -701,6 +701,7 @@ func _create_manager() -> bool:
 	_manager.battle_ended.connect(_on_battle_ended)
 	## 战利品落在最后一只僵尸倒下的地方（原版 `last_battle_finish_glo_pos`）
 	_manager.zombie_died.connect(_on_zombie_died_for_loot)
+	_manager.zombie_loot_requested.connect(_on_zombie_loot_requested)
 	## 铲子教学的「铲掉一株 / 铲光」按实际拔掉的植物计数
 	_manager.plant_removed.connect(_on_plant_removed_for_tutorial)
 	## 地图此时已 relayout（棋盘原点确定），镜头停靠点才能按底图算准。
@@ -1905,7 +1906,14 @@ func _on_zombie_died_for_loot(zombie: Zombie) -> void:
 	if zombie == null or not is_instance_valid(zombie):
 		return
 	_last_zombie_death = zombie.position
-	_drop_zombie_coin(zombie)
+	_drop_zombie_coin(zombie, &"death")
+
+
+## 僵尸自己请求掉战利品（掉头那一帧 / 魅惑雪人当场）：不等倒地，当拍就掉
+func _on_zombie_loot_requested(zombie: Zombie, reason: StringName) -> void:
+	if zombie == null or not is_instance_valid(zombie):
+		return
+	_drop_zombie_coin(zombie, reason)
 
 
 #region 僵尸掉钱
@@ -1919,12 +1927,18 @@ func _on_zombie_died_for_loot(zombie: Zombie) -> void:
 ##   · 首周目 2-1 第 6 波后掉的第一枚固定成 1000（必出银子）。
 ##
 ## 掉出来的钱先抛上草坪再落下，落地后停 7.5 秒（钻石 15 秒）没人点就自己淡掉。
-func _drop_zombie_coin(zombie: Zombie) -> void:
+func _drop_zombie_coin(zombie: Zombie, reason: StringName = &"death") -> void:
 	if _leaving or zombie.is_mowed():
 		return
-	## 雪人僵尸必掉 4 颗钻石（原版 `DropLoot()` 里 `ZOMBIE_YETI` 分支在 `CanDropLoot()` 之前）
-	if zombie.definition != null and zombie.definition.is_yeti() and not zombie.is_mind_controlled():
-		_drop_yeti_diamonds(zombie)
+	## 这只已经掉过战利品（原版 `mDroppedLoot`）：掉头提前掉过的，倒地不再掉第二份
+	if zombie.has_dropped_loot():
+		return
+	## 雪人僵尸必掉 4 颗钻石（原版 `DropLoot()` 的 `ZOMBIE_YETI` 分支在 `CanDropLoot()` 之前）；
+	## 已经被魅惑的雪人在魅惑那一刻就掉过（见 `reason == &"mind_control"`），原版对魅惑雪人直接 return
+	if zombie.definition != null and zombie.definition.is_yeti():
+		if reason == &"mind_control" or not zombie.is_mind_controlled():
+			_drop_yeti_diamonds(zombie)
+			zombie.mark_loot_dropped()
 		return
 	if _level_loot != null or _level_finished:
 		return
@@ -1935,6 +1949,8 @@ func _drop_zombie_coin(zombie: Zombie) -> void:
 		return
 	if _manager != null and _manager.is_bowling_level():
 		return
+	## 原版 `DropLoot()` 一进来就置 `mDroppedLoot`：这次没掷中也不会在倒地时再掷一次
+	zombie.mark_loot_dropped()
 	## 原版 `aDropHit` 按 `theDropFactor`（僵尸价值）放大阈值
 	var value := maxi(zombie.get_value(), 1)
 	var first := _is_first_zombie_coin(level)

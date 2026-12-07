@@ -37,6 +37,8 @@ const SPLASH_PROGRESS := 0.49
 const ENTER_SPLASH_PROGRESS := 0.56
 ## 起跳 / 落水时 `mVelX` 归零（原版 `mVelX = 0.0f`）；跃起瞬间是 0.5
 const JUMP_SPEED := 0.5
+## 原版 `PickRandomSpeed()` 的 `PHASE_DOLPHIN_*_IN_POOL` 分支：水里固定 0.3
+const IN_POOL_SPEED := 0.3
 ## 水花落点与缩放（原版三处 `AddReanimation` 的坐标 / `OverrideScale(1.2f, 0.8f)`）
 const ENTER_SPLASH_OFFSET := Vector2(-83.0, 73.0)
 const JUMP_SPLASH_OFFSET := Vector2(-63.0, 73.0)
@@ -97,6 +99,9 @@ func get_walk_role() -> StringName:
 
 
 ## 当前攻击框（相对僵尸原点，宿主 `get_attack_rect()` 来取）
+##
+## 跃起段宿主统一给 `(-40,0,100,115)`（原版 `GetZombieAttackRect()` 的腾空口径），
+## 这里的 `ATTACK_JUMP` 只作为组件内部备用值。
 func get_attack_rect() -> Rect2:
 	match _phase:
 		Phase.RIDING:
@@ -105,6 +110,11 @@ func get_attack_rect() -> Rect2:
 			return ATTACK_JUMP
 		_:
 			return ATTACK_WALK
+
+
+## 是否正在跃起（原版 `PHASE_DOLPHIN_JUMPING`）：宿主的攻击框在这一段换成腾空宽框
+func is_jumping() -> bool:
+	return _phase == Phase.JUMPING
 
 
 func _process(delta: float) -> void:
@@ -222,6 +232,9 @@ func _finish_enter() -> void:
 	_zombie.position.x -= ENTER_SHIFT
 	_zombie.set_visual_offset(0.0)
 	_zombie.enter_pool(false)
+	## 原版水里这一段 `mVelX = 0.3`（`PickRandomSpeed()` 的 `..._IN_POOL` 分支）
+	if _zombie.walk != null:
+		_zombie.walk.set_speed(IN_POOL_SPEED)
 	## 骑海豚这一段不吃植物：撞到第一株就跃过去（原版这一相位不跑 `CheckIfPreyCaught()`）
 	_zombie.set_eat_blocked(true)
 	_zombie.play_walk(0.0)
@@ -233,6 +246,8 @@ func _finish_jump() -> void:
 	_zombie.position.x -= JUMP_SHIFT
 	_zombie.set_visual_offset(0.0)
 	_zombie.set_eat_blocked(false)
+	if _zombie.walk != null:
+		_zombie.walk.set_speed(IN_POOL_SPEED)
 	_zombie.play_walk(0.0)
 
 

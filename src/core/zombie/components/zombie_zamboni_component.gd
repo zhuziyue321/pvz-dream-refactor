@@ -28,9 +28,14 @@ const SPEED_CURVE_LIMIT_X := 400.0
 ## 冰道：车头前 118px 起铺，最左到 25（原版 `UpdateZamboni()`）
 const ICE_AHEAD_X := 118.0
 const ICE_MIN_X := 25.0
+## 原版 `ZamboniDeath()`：爆胎后 `mPhaseCounter = 280` tick（2.8 秒）再进 `ZOMBIE_DYING`
+const FLAT_DEATH_SECONDS := 2.8
 
 var _zombie: Zombie = null
 var _map: BattleMap = null
+## 轮胎已被地刺扎破（原版 `mFlatTires`）：车停死、不再铺冰 / 碾压，2.8 秒后倒地
+var _flat := false
+var _flat_left := 0.0
 
 
 func setup(host: Zombie) -> void:
@@ -42,8 +47,13 @@ func setup(host: Zombie) -> void:
 	host.set_eat_blocked(true)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _zombie == null or not is_instance_valid(_zombie) or not _zombie.is_alive():
+		return
+	if _flat:
+		_flat_left = maxf(_flat_left - delta, 0.0)
+		if _flat_left <= 0.0:
+			_zombie.die()
 		return
 	## 翻车 / 被碾 / 倒地这几段位置不受控，别再写速度或铺冰
 	if _zombie.state == Zombie.State.DIE or _zombie.state == Zombie.State.MOWERED:
@@ -51,6 +61,21 @@ func _process(_delta: float) -> void:
 	_apply_speed_curve()
 	_lay_ice()
 	_crush_plants()
+
+
+## 地刺扎破轮胎（原版 `ZamboniDeath()`：`mVelX = 0`、`mFlatTires = true`、
+## 播 `anim_wheelie`、`mPhaseCounter = 280` tick 后倒地；之后再挨地刺也只会原地哼）
+##
+## 近似：本作冰车 reanim 没有 `wheelie` 轨道，这里只把车停死 + 藏车轮贴图，
+## 2.8 秒后走普通倒地（轮胎粒子也省）。
+func on_spike_hit() -> void:
+	if _flat or _zombie == null or not _zombie.is_alive():
+		return
+	_flat = true
+	_flat_left = FLAT_DEATH_SECONDS
+	if _zombie.walk != null:
+		_zombie.walk.set_speed(0.0)
+	_zombie.set_eat_blocked(true)
 
 
 ## 原版 `UpdateZamboni()` 的车速曲线：700 → 0.25、300 → 0.05，线性

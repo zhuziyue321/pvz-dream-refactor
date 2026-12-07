@@ -168,6 +168,7 @@ const GEAR_TRACKS := {
 	&"door": &"Anim_screendoor",
 	&"football": &"Zombie_football_helmet",
 	&"newspaper": &"Zombie_paper_paper",
+	&"digger_hardhat": &"Zombie_digger_hardhat",
 }
 ## 读报僵尸的报纸破了：藏报纸 / 报纸手，放回被报纸挡住的左小臂（原版 `DetachShield()`）
 const NEWSPAPER_HIDDEN: Array[StringName] = [
@@ -1375,9 +1376,9 @@ func strip_metal_item() -> Dictionary:
 	return {"kind": kind, "damage_index": index, "position": at}
 
 
-## 金属类头盔：铁桶 / 橄榄球头盔（路障是塑料，不吸）
+## 金属类头盔：铁桶 / 橄榄球头盔 / 矿工安全帽（路障是塑料，不吸）
 func _is_metal_kind(kind: StringName) -> bool:
-	return kind == &"bucket" or kind == &"football"
+	return kind == &"bucket" or kind == &"football" or kind == &"digger_hardhat"
 
 
 ## 静默摘头盔（不喷粒子）：藏 `Anim_bucket` / `Zombie_football_helmet`，露出头发
@@ -1899,6 +1900,9 @@ func can_be_chilled() -> bool:
 		return false
 	if jackbox != null and jackbox.is_popping():
 		return false
+	## 蹦极：原版 `CanBeChilled()` / `CanBeFrozen()` 只认落到目标格那一段（空中不吃冰冻）
+	if bungee != null and not bungee.is_hittable():
+		return false
 	## 原版 `CanBeChilled()` 不排除跳跳腾空（被冻住的下落一跳照样减速）
 	## 数据表的冰车 id 是 `pvz:zomboni`（`Zombie_zamboni` 那套动画）
 	return definition == null or definition.id != &"pvz:zomboni"
@@ -1935,6 +1939,8 @@ func hit_ice_trap() -> void:
 ## 能不能被冻成冰块（原版 `CanBeFrozen()`：倒下 / 冰车不行；被策反的也不吃）
 func can_be_frozen() -> bool:
 	if mind_controlled or not is_alive() or state == State.MOWERED:
+		return false
+	if bungee != null and not bungee.is_hittable():
 		return false
 	return definition == null or definition.id != &"pvz:zomboni"
 

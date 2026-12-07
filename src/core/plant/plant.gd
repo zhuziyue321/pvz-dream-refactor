@@ -67,10 +67,27 @@ const HYPNOSIS_SOUND := "res://pak/sounds/floop.ogg"
 const IMITATER_WASHED_TINT := Color(0.62, 0.62, 0.62, 1.0)
 ## 原版 `FILTERVARIATION_LESS_WASHED_OUT` 的近似：75% 灰
 const IMITATER_LESS_WASHED_TINT := Color(0.75, 0.75, 0.75, 1.0)
-## 原版 `Plant::DrawSeedType()` 里用「轻洗淡」的五张：小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
+## 原版 `Plant::DrawSeedType()` 里用「轻洗淡」的五张：迷糊菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
 const IMITATER_LESS_WASHED_IDS: Array[StringName] = [
-	&"pvz:fume_shroom", &"pvz:squash", &"pvz:potato_mine", &"pvz:garlic", &"pvz:lily_pad",
+	&"pvz:hypno_shroom", &"pvz:squash", &"pvz:potato_mine", &"pvz:garlic", &"pvz:lily_pad",
 ]
+## 原版 `Plant::Squish()`：被碾后尸体留在场上 `mDisappearCountdown = 500` tick
+const SQUISH_TICKS := 500
+## 原版 `FOLEY_SQUISH`（pak 里没有 squish 音，用最接近的 splat2）
+const SQUISH_SOUND := "res://pak/sounds/splat2.ogg"
+## 原版 `Squish()` 里「一压就炸」的灰烬植物
+const SQUISH_EXPLOSIVE_IDS: Array[StringName] = [
+	&"pvz:cherry_bomb", &"pvz:jalapeno", &"pvz:doom_shroom", &"pvz:ice_shroom",
+	&"pvz:explode_o_nut",
+]
+## 睡眠 Z 的贴图（`Dream` 自制素材；原版是 `REANIM_SLEEPING` 里那三个 Z）
+const SLEEP_Z_TEXTURE := "res://assets/image/plant/zzz.png"
+## 三个 Z 的基准位置（相对格子左上；原版睡眠 reanim 挂在 `(mX + 50, mY + 40)`）
+const SLEEP_Z_OFFSETS: Array[Vector2] = [
+	Vector2(50.0, 18.0), Vector2(58.0, 0.0), Vector2(66.0, -18.0),
+]
+## 原版 Z 的尺寸约 24x36（200x300 的原图缩到 0.12）
+const SLEEP_Z_SCALE := 0.12
 
 ## 本株在注册表里的定义（`setup()` 成功后才有）
 var definition: PlantDef = null
@@ -78,6 +95,18 @@ var definition: PlantDef = null
 var behavior: PlantBehaviorComponent = null
 ## 白天蘑菇睡着（原版 `mIsAsleep`）：行为停摆、画面播 `sleep`
 var _asleep := false
+## 被碾扁（原版 `mSquished`）：行为停摆、尸体留在场上 500 tick 再消失
+var _squished := false
+var _squish_left := 0.0
+## 花盆 / 莲叶落地 100 tick 无敌（原版 `STATE_FLOWERPOT_INVULNERABLE` / `STATE_LILYPAD_INVULNERABLE`）
+var _invul_left := 0.0
+## 咖啡豆唤醒的 100 tick 弹跳（原版 `mWakeUpCounter`）
+var _wake_left := 0.0
+var _wake_sound_left := 0.0
+## 睡觉时头顶的三个 Z（原版 `REANIM_SLEEPING` 的近似）
+var _sleep_z_root: Node2D = null
+var _sleep_z_sprites: Array[Sprite2D] = []
+var _sleep_z_phase := 0.0
 ## 本场是不是夜晚（原版 `mBoard` 的昼夜）；没有地图（图鉴 / 卡面）按夜晚，免得预览里睡成一片
 var _stage_is_night := true
 ## 同格叠种层数（0 = 直接种在格上；1 = 种在莲叶 / 咖啡豆下面那株之上）
@@ -238,6 +267,10 @@ func _ready() -> void:
 	## 白天蘑菇要睡：延后一拍，别被 `play_idle()` 覆盖
 	if is_mushroom() and not _stage_is_night:
 		_apply_day_sleep.call_deferred()
+	## 花盆 / 莲叶落地 100 tick 不可被啃（原版 `STATE_*_INVULNERABLE`；只在实际战场里给）
+	if definition != null and find_battle_map() != null \
+			and (definition.id == FLOWER_POT_ID or definition.behavior == PlantDef.BEHAVIOR_LILY_PAD):
+		_invul_left = 100.0 / TICKS_PER_SECOND
 
 
 #region 动画
@@ -367,7 +400,7 @@ func set_imitater_target(target: StringName) -> void:
 ## 这里用动画根节点的 `modulate` 近似压成灰；闪白 / 冰冻仍走 `Plant.set_flash()` 那套，
 ## 两者叠着看问题不大（原版也是滤镜与 additive 叠加）。
 ##
-## [param less_washed] 对应原版 `FILTERVARIATION_LESS_WASHED_OUT`：小喷菇 / 窝瓜 / 土豆雷 /
+## [param less_washed] 对应原版 `FILTERVARIATION_LESS_WASHED_OUT`：迷糊菇 / 窝瓜 / 土豆雷 /
 ## 大蒜 / 莲叶这五张原画本来就偏暗，洗淡轻一档（由 `BattleManager.morph_plant()` 按 id 判断）。
 func set_imitater_copy(value: bool, less_washed: bool = false) -> void:
 	is_imitater_copy = value
@@ -387,6 +420,63 @@ func set_izombie_paper(value: bool) -> void:
 
 func is_izombie_paper() -> bool:
 	return _izombie_paper
+
+
+## 碾压（原版 `Plant::Squish()`）：不扣血，按规则改成「整株压扁 / 触发爆炸 / 免疫」
+##
+## 压扁伤害由冰车等载具用 `DamageKeys.TYPE_SQUISH` 发；这一钩子把血条完全让开，
+## 只决定演出（原版 `Squish()` 根本不走 `TakeDamage`）。
+func _modify_damage(damage: Dictionary) -> int:
+	if StringName(damage.get(DamageKeys.TYPE, &"")) != DamageKeys.TYPE_SQUISH:
+		return super._modify_damage(damage)
+	if _squished:
+		return 0
+	## 睡着 / 窝瓜已起身：免疫（原版 `if (!mIsAsleep)` 与 `SEED_SQUASH && mState != NOTREADY` 直接 return）
+	if _asleep:
+		return 0
+	if definition != null and definition.id in SQUISH_EXPLOSIVE_IDS:
+		## 灰烬植物被压先炸（原版 `DoSpecial()`）；冰菇 / 末日菇走 `PlantInstantComponent`
+		if behavior is PlantBombComponent:
+			(behavior as PlantBombComponent).detonate()
+		elif behavior is PlantInstantComponent:
+			(behavior as PlantInstantComponent).detonate()
+		return 0
+	if definition != null and definition.id == &"pvz:potato_mine" and behavior is PlantBombComponent:
+		## 原版：已起身的土豆雷被压先炸；还埋着的走普通压扁
+		if (behavior as PlantBombComponent).is_armed_mine():
+			(behavior as PlantBombComponent).detonate()
+			return 0
+	elif behavior is PlantSquashComponent and not (behavior as PlantSquashComponent).is_ready():
+		return 0
+	_squish()
+	return 0
+
+
+## 原版 `Squish()` 的收场：停行为、冻在当前帧、500 tick 后消失
+func _squish() -> void:
+	_squished = true
+	_squish_left = float(SQUISH_TICKS) / TICKS_PER_SECOND
+	_asleep = false
+	_hide_sleep_z()
+	_blink_anim = &""
+	_clear_blink_union()
+	if behavior != null:
+		behavior.set_process(false)
+		behavior.set_physics_process(false)
+	if animator != null:
+		animator.set_frozen(true)
+	## 原版把渲染层压到墓碑层（南瓜头 +1、花盆 -1）；这里用 z_index 近似「压在其它植物之后」
+	if definition != null:
+		if definition.id == &"pvz:pumpkin":
+			z_index += 1
+		elif definition.id == FLOWER_POT_ID:
+			z_index -= 1
+	SoundManager.play_foley(AssetRegistry.get_audio(SQUISH_SOUND))
+
+
+## 被压扁了没有（僵尸不再啃它、别的系统也别再把它当活植物）
+func is_squished() -> bool:
+	return _squished
 
 
 ## 我是僵尸：向日葵每掉 40 血掉一颗阳光（原版 `Zombie::EatPlant()` 的
@@ -435,6 +525,15 @@ func keep_eaten_freeze() -> void:
 
 
 func _process(delta: float) -> void:
+	if _squished:
+		_squish_left -= delta
+		if _squish_left <= 0.0:
+			die()
+		return
+	if _invul_left > 0.0:
+		_invul_left = maxf(_invul_left - delta, 0.0)
+	_advance_wake(delta)
+	_advance_sleep_z(delta)
 	_advance_eaten(delta)
 	_advance_blink(delta)
 
@@ -448,6 +547,75 @@ func _advance_eaten(delta: float) -> void:
 	if _eaten_flash_ticks > 0.0:
 		_eaten_flash_ticks = maxf(_eaten_flash_ticks - delta * TICKS_PER_SECOND, 0.0)
 		_apply_flash()
+
+
+## 咖啡豆唤醒的弹跳（原版 `Plant::Draw()` 的 `mWakeUpCounter` 分支）
+##
+## 100 tick 里最后 70 tick 做一次 `EASE_SIN_WAVE` 的竖向压弹（1.0 → 0.8），
+## 第 60 tick 播 `FOLEY_WAKEUP`（即唤醒后 0.4 秒）。
+func _advance_wake(delta: float) -> void:
+	if _wake_left <= 0.0:
+		return
+	_wake_left = maxf(_wake_left - delta, 0.0)
+	_wake_sound_left -= delta
+	if _wake_sound_left <= 0.0 and _wake_sound_left > -1.0:
+		_wake_sound_left = -1.0
+		SoundManager.play_foley(AssetRegistry.get_audio("res://pak/sounds/wakeup.ogg"))
+	var counter := _wake_left * TICKS_PER_SECOND
+	var factor := 1.0
+	if counter <= 70.0:
+		## `TodAnimateCurveFloat(70, 0, counter, 1.0, 0.8, EASE_SIN_WAVE)`
+		var progress := 1.0 - counter / 70.0
+		factor = 1.0 - 0.2 * sin(progress * PI * 0.5)
+	if animator != null:
+		animator.scale.y = factor
+		animator.position.y = 80.0 - 80.0 * factor
+
+
+## 睡觉头顶的 Z：三个 Sprite 按 3 秒一轮错开淡入淡出（原版 `REANIM_SLEEPING` 的近似）
+func _advance_sleep_z(delta: float) -> void:
+	if _sleep_z_sprites.is_empty():
+		return
+	_sleep_z_phase = fmod(_sleep_z_phase + delta, 3.0)
+	for index in _sleep_z_sprites.size():
+		var sprite := _sleep_z_sprites[index]
+		if not is_instance_valid(sprite):
+			continue
+		var phase := fmod(_sleep_z_phase / 3.0 + float(index) * 0.33, 1.0)
+		var alpha := sin(phase * PI)
+		sprite.modulate.a = clampf(alpha, 0.0, 1.0)
+		sprite.scale = Vector2.ONE * SLEEP_Z_SCALE * (0.8 + 0.2 * phase)
+		sprite.position = SLEEP_Z_OFFSETS[index] + Vector2(0.0, -8.0 * phase)
+
+
+## 开始睡：挂三个 Z
+func _show_sleep_z() -> void:
+	if not _sleep_z_sprites.is_empty():
+		return
+	var texture := AssetRegistry.get_texture(SLEEP_Z_TEXTURE)
+	if texture == null:
+		return
+	_sleep_z_root = Node2D.new()
+	_sleep_z_root.name = "SleepZ"
+	add_child(_sleep_z_root)
+	for index in SLEEP_Z_OFFSETS.size():
+		var sprite := Sprite2D.new()
+		sprite.texture = texture
+		sprite.centered = true
+		sprite.scale = Vector2.ONE * SLEEP_Z_SCALE
+		sprite.position = SLEEP_Z_OFFSETS[index]
+		sprite.z_index = 1
+		_sleep_z_root.add_child(sprite)
+		_sleep_z_sprites.append(sprite)
+	_sleep_z_phase = 0.0
+
+
+## 醒来 / 死亡：收掉 Z
+func _hide_sleep_z() -> void:
+	if _sleep_z_root != null and is_instance_valid(_sleep_z_root):
+		_sleep_z_root.queue_free()
+	_sleep_z_root = null
+	_sleep_z_sprites.clear()
 
 
 ## 通用眨眼（原版 `Plant::UpdateBlink()` → `DoBlink()`）
@@ -660,6 +828,25 @@ func find_battle_map() -> BattleMap:
 	return null
 
 
+## 往上找战斗流程（`BattleManager.get_flow()`）；图鉴 / 卡面里没有，返回 null
+func find_battle_flow() -> BattleFlow:
+	var node: Node = get_parent()
+	while node != null:
+		if node.has_method(&"get_flow"):
+			var flow: Variant = node.call(&"get_flow")
+			if flow is BattleFlow:
+				return flow as BattleFlow
+		node = node.get_parent()
+	return null
+
+
+## 本关战利品是否已经掉了（原版 `Board::HasLevelAwardDropped()`）：
+## 最后一波清完 → 流程进 WIN，此时产阳光 / 产钱的植物停手
+func is_level_award_dropped() -> bool:
+	var flow := find_battle_flow()
+	return flow != null and flow.phase == BattleFlow.Phase.WIN
+
+
 ## 这一行能不能出弹（三重射手的上下两行）：越过棋盘 / 本关没开这一行都不打
 func can_shoot_lane(lane: int) -> bool:
 	var map := find_battle_map()
@@ -692,9 +879,27 @@ func is_garlic() -> bool:
 ## 地刺与缠绕水草不在 `mPlants` 的可选目标里（僵尸踩过去 / 踩进来被缠），
 ## 其它植物照常。地刺类在 4-1 还会多出「钢地刺」，同样按 `is_spiky()` 收口。
 func can_be_eaten() -> bool:
-	if definition == null:
+	if definition == null or _squished or _invul_left > 0.0:
 		return false
 	return not is_spiky() and definition.behavior != PlantDef.BEHAVIOR_TANGLE_KELP
+
+
+## 僵尸这一口能不能真的咬下去（原版 `Zombie::EatPlant()` 的白名单）
+##
+## 原版对三类植物「咬了也 return、不扣血」：
+##   · 醒着的灰烬 / 定时炸弹（樱桃、火爆辣椒）—— 反正马上要炸；
+##   · 已经起身的土豆雷 —— 一碰就炸，咬不动；
+##   · 还没就绪的窝瓜（`mState != NOTREADY`）—— 已经在起跳，压不到。
+## 埋着的土豆雷 / 待命的窝瓜照常可以咬。
+func accepts_zombie_bite(_zombie: Zombie) -> bool:
+	if behavior is PlantBombComponent:
+		var bomb := behavior as PlantBombComponent
+		if bomb.is_mine():
+			return not bomb.is_armed_mine()
+		return false
+	if behavior is PlantSquashComponent:
+		return (behavior as PlantSquashComponent).is_ready()
+	return true
 
 
 ## 白天睡着的蘑菇不干活（原版 `mIsAsleep`）；行为组件与眨眼都看它
@@ -732,16 +937,19 @@ func set_asleep(value: bool) -> void:
 	if _asleep:
 		if not play_sleep(TRANSITION_BLEND_SECONDS):
 			play_idle(TRANSITION_BLEND_SECONDS)
+		_show_sleep_z()
 	else:
 		play_idle(TRANSITION_BLEND_SECONDS)
+		_hide_sleep_z()
 
 
-## 咖啡豆叫醒（原版 `mWakeUpCounter = 100` 渐醒；这里直接换回待机 + 播唤醒音）
+## 咖啡豆叫醒（原版 `mWakeUpCounter = 100`：1 秒弹跳 + 第 60 tick 播唤醒音）
 func wake_up() -> void:
 	if not _asleep:
 		return
 	set_asleep(false)
-	SoundManager.play_foley(AssetRegistry.get_audio("res://pak/sounds/wakeup.ogg"))
+	_wake_left = 1.0
+	_wake_sound_left = 0.4
 
 
 ## 被僵尸咬到嘴里的瞬间：迷糊菇策反那只僵尸，自己消失
@@ -773,6 +981,7 @@ func try_hypnotize(eater: Zombie) -> bool:
 ## 以后要加「烧成灰」「被砸扁」的植物演出，再按方法单独覆盖对应钩子。
 func _play_default_death() -> void:
 	stop_animation()
+	_hide_sleep_z()
 	_dispose()
 
 

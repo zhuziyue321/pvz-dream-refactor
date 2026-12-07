@@ -83,3 +83,8 @@ func _finish_landing() -> void:
 ## 正在飞 / 正在落地（其它组件不用再判 `state`）
 func is_busy() -> bool:
 	return _flying or _landing
+
+
+## 原版 `PHASE_IMP_GETTING_THROWN`：腾空段只吃 `DAMAGES_OFF_GROUND`
+func is_thrown() -> bool:
+	return _flying

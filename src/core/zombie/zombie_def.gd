@@ -18,6 +18,10 @@ const ROLE_IDLE := &"idle"
 const ROLE_WALK := &"walk"
 const ROLE_EAT := &"eat"
 const ROLE_DIE := &"die"
+## 原版 `Zombie::PlayDeathAnim()` 的另外两支倒地：一半概率换 `death2`，
+## 1% 概率（还要关卡 / 场上人数门槛）换 `superlongdeath`；没有这两段的僵尸退回 `die`
+const ROLE_DIE_2 := &"die2"
+const ROLE_DIE_LONG := &"die_long"
 const ROLE_RISE := &"rise"
 ## 撑杆跳：起跳前跑（`run`）、腾空（`jump`）；落地后回到 `walk`
 const ROLE_RUN := &"run"
@@ -111,6 +115,8 @@ const ANIM_ALIASES := {
 		&"drive", &"drop", &"stomp_1"],
 	&"eat": [&"eat", &"eat2", &"eat_nopaper", &"smash", &"grab"],
 	&"die": [&"death", &"die", &"death2", &"superlongdeath"],
+	&"die2": [&"death2"],
+	&"die_long": [&"superlongdeath"],
 	&"rise": [&"rise", &"rise2"],
 	&"dance": [&"dance", &"moonwalk"],
 	&"run": [&"run", &"walk"],
@@ -190,6 +196,12 @@ var flags: Dictionary = {}
 var hidden_prefixes: PackedStringArray = PackedStringArray()
 ## 强制显示的部件名前缀（压过 `hidden_prefixes`）
 var shown_prefixes: PackedStringArray = PackedStringArray()
+## 头部换图（原版 `SetImageOverride("anim_head1", ...)`）；空 = 用 reanim 自带贴图
+##
+## 红眼巨人借普通巨人的 reanim，只把头换成 `Zombie_gargantuar_head_redeye.png`。
+var head_override: String = ""
+## 掉头后头部换图（原版 `SetImageOverride("anim_head1", ..._HEAD2_REDEYE)`）
+var head_override_damaged: String = ""
 
 
 static func from_dict(data: Dictionary) -> ZombieDef:
@@ -231,6 +243,8 @@ static func from_dict(data: Dictionary) -> ZombieDef:
 		def.flags = (raw_flags as Dictionary).duplicate()
 	def.hidden_prefixes = _to_names(data.get("hidden", []))
 	def.shown_prefixes = _to_names(data.get("shown", []))
+	def.head_override = String(data.get("head_override", ""))
+	def.head_override_damaged = String(data.get("head_override_damaged", ""))
 	return def
 
 

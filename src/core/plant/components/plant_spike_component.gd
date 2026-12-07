@@ -130,6 +130,9 @@ func _damage_row() -> void:
 			continue
 		if rect_overlap(rect, zombie.get_zombie_rect()) < 0.0:
 			continue
+		## 原版 `TakeDamage(..., DAMAGE_SPIKE)`：冰车第一次被地刺扎到就爆胎（普通地刺也能扎破）
+		if zombie.definition != null and zombie.definition.is_zamboni():
+			zombie.notify_spike_hit()
 		if _vehicle_damage > 0 and _is_vehicle(zombie):
 			zombie.take_damage(DamageKeys.create(_vehicle_damage, plant, 0,
 					DamageKeys.TYPE_NORMAL))

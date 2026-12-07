@@ -256,6 +256,12 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 2000,
 		"health": 270,
 		"death_rate": 14,
+		"eat_rate": 20.0,
+		## 原版 `PickRandomSpeed()` 的 `ZOMBIE_SNORKEL` 分支：陆地 0.66~0.68（水里由组件固定 0.2）
+		"speed_min": 0.66,
+		"speed_max": 0.68,
+		## 原版 `ZombieInitialize()`：受击框 `(12,0,62,115)`（整只往前趴、潜水镜更靠左）
+		"zombie_rect": [12, 0, 62, 115],
 		"flags": {&"is_aquatic": true, &"is_snorkel": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -317,6 +323,10 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 1500,
 		"health": 500,
 		"death_rate": 14,
+		## 原版 `PickRandomSpeed()` 的 `PHASE_DOLPHIN_WALKING` / `..._WITHOUT_DOLPHIN`
+		## 分支：草地 0.89~0.91（水里由组件固定 0.3）
+		"speed_min": 0.89,
+		"speed_max": 0.91,
 		## 原版 `ZombieInitialize()`：`mAnimTicksPerFrame = 6`，攻击框草地 `(30,0,30,115)`、
 		## 骑海豚时 `(-29,0,70,115)`（切换靠 `ZombieDolphinComponent`）
 		"ticks_per_frame": 6,
@@ -339,6 +349,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"speed_min": 0.66,
 		"speed_max": 0.68,
 		"ticks_per_frame": 6,
+		"eat_rate": 20.0,
 		"attack_rect": [20, 0, 50, 115],
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
@@ -358,8 +369,11 @@ const ZOMBIES: Array[Dictionary] = [
 		"speed_min": 0.23,
 		"speed_max": 0.37,
 		"ticks_per_frame": 12,
+		"eat_rate": 20.0,
 		"air_attack_rect": [20, 30, 50, 115],
 		"air_zombie_rect": [36, 30, 42, 115],
+		## 原版气球落地也不改 `mZombieRect`：地面受击框同样带 30 px 抬升
+		"zombie_rect": [36, 30, 42, 115],
 		"flags": {&"is_flying": true},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -380,6 +394,11 @@ const ZOMBIES: Array[Dictionary] = [
 		"ticks_per_frame": 12,
 		"zombie_rect": [50, 0, 28, 115],
 		"death_rate": 18,
+		"eat_rate": 20.0,
+		## 原版 `ZombieInitialize()`：`mHelmType = HELMTYPE_DIGGER`、`mHelmHealth = 100`
+		## （安全帽 + 头灯，掉光才打本体）
+		"helmet": &"digger_hardhat",
+		"helmet_health": 100,
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],
@@ -415,6 +434,7 @@ const ZOMBIES: Array[Dictionary] = [
 		"weight": 1,
 		"health": 1350,
 		"death_rate": 14,
+		"eat_rate": 20.0,
 		"speed_min": 0.4,
 		"speed_max": 0.4,
 		"ticks_per_frame": 12,
@@ -511,7 +531,10 @@ const ZOMBIES: Array[Dictionary] = [
 		"level": 48,
 		"wave": 1,
 		"weight": 0,
-		"health": 70,
+		## 原版 `ZombieInitialize()`：默认 270，只有 I, Zombie 关改成 70
+		## （覆写在 `BattleManager._register_zombie()`，按 `is_izombie_mode` 判断）
+		"health": 270,
+		"eat_rate": 20.0,
 		## 小鬼和普通僵尸共用默认受击 / 攻击框（原版没给 ZOMBIE_IMP 单独设框）
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
@@ -548,6 +571,10 @@ const ZOMBIES: Array[Dictionary] = [
 		"ticks_per_frame": 8,
 		"zombie_rect": [-17, -38, 125, 154],
 		"attack_rect": [-30, -38, 89, 154],
+		## 原版 `SetImageOverride("anim_head1", IMAGE_REANIM_ZOMBIE_GARGANTUAR_HEAD_REDEYE)`，
+		## 掉头后换 `..._HEAD2_REDEYE`（`Zombie.cpp:439-442` / `9614-9616`）
+		"head_override": "res://pak/reanim/Zombie_gargantuar_head_redeye.png",
+		"head_override_damaged": "res://pak/reanim/Zombie_gargantuar_head2_redeye.png",
 		"flags": {},
 		"hidden": [&"Anim_cone", &"Anim_bucket", &"Anim_screendoor", &"Zombie_flaghand", &"Zombie_duckytube", &"Anim_tongue", &"Zombie_mustache", &"Zombie_innerarm_screendoor", &"Zombie_outerarm_screendoor", &"Zombie_whitewater", &"Zombie_whitewater2"],
 		"shown": [],

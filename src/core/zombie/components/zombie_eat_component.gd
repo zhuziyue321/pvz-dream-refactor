@@ -124,6 +124,11 @@ func _bite() -> bool:
 	if _zombie.try_climb_ladder(target):
 		target = null
 		return true
+	## 原版 `EatPlant()` 的白名单：醒着的樱桃 / 辣椒、已起身的土豆雷、起跳中的窝瓜都咬不动，
+	## 这一口直接 return（不扣血），植物自己的引信 / 起跳照走
+	if not target.accepts_zombie_bite(_zombie):
+		_zombie.start_eating()
+		return false
 	_zombie.start_eating()
 	## 迷糊菇：第一口咬下去先把这只僵尸策反（原版 `AnimateChewSound()`），植物直接没
 	if target.try_hypnotize(_zombie):

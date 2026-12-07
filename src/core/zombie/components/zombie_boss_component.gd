@@ -53,9 +53,9 @@ const HEAD_IDLE_BEFORE_SECONDS := 5.0
 const HEAD_IDLE_AFTER_SECONDS := 3.0
 ## 召唤落点（原版 `mPosX = 600`）
 const SPAWN_X := 600.0
-## 三阶段血量阈值（原版 `GetBodyDamageIndex()`：40000 的 50% / 25%）
-const STAGE_ONE_HEALTH := 20000
-const STAGE_TWO_HEALTH := 10000
+## 三阶段血量阈值（原版 `GetBodyDamageIndex()`：`mBodyHealth < 4/5` → 1、`< 1/2` → 2）
+const STAGE_ONE_FRACTION := 4.0 / 5.0
+const STAGE_TWO_FRACTION := 1.0 / 2.0
 ## 死亡时头收回的播放倍率（原版 rate 24，素材 12 fps）
 const DEATH_HEAD_SPEED := 2.0
 ## 蹦极等最多等多久（三只都回来 / 被打死；正常约 8 秒）
@@ -240,10 +240,11 @@ func _tick_timers(delta: float) -> void:
 ## 三个阶段随血量推进（原版 `GetBodyDamageIndex()`）；只记状态，换阶段动作在待机里发
 func _refresh_stage() -> void:
 	var health := _zombie.get_health()
+	var maximum := maxi(_zombie.get_max_health(), 1)
 	var next := 0
-	if health <= STAGE_TWO_HEALTH:
+	if health < maximum * STAGE_TWO_FRACTION:
 		next = 2
-	elif health <= STAGE_ONE_HEALTH:
+	elif health < maximum * STAGE_ONE_FRACTION:
 		next = 1
 	_stage = next
 
@@ -261,12 +262,15 @@ func _choose_attack() -> void:
 		_start_head_attack()
 		return
 	if _stage != _applied_stage:
-		## 原版：破损指数一变就先砸车；一阶段顺手解锁踩踏，二阶段缩短蹦极计时
+		## 原版 `UpdateBoss()`：破损指数一变，1 阶段立刻放蹦极、2 阶段立刻放砸车
+		## （`mode == 1 → BossBungeeAttack()`、`mode == 2 → BossRVAttack()`）；
+		## 一阶段顺手解锁踩踏
 		_applied_stage = _stage
 		_stomp_left = 4.0
 		if _stage >= 2:
-			_bungee_left = 6.5
-		_start_rv()
+			_start_rv()
+		else:
+			_start_bungee()
 		return
 	if _stomp_left >= 0.0 and _stomp_left <= 0.0 and _find_stomp_row() >= 0:
 		_start_stomp()

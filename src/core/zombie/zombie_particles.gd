@@ -278,6 +278,10 @@ const REANIM_TEXTURES := {
 		"res://pak/reanim/Zombie_paper_paper2.png",
 		"res://pak/reanim/Zombie_paper_paper3.png"],
 	&"pole": ["res://pak/reanim/Zombie_polevaulter_pole.png"],
+	## 矿工安全帽（原版 `HELMTYPE_DIGGER`：`Zombie_digger_hardhat` 三档）
+	&"digger_hardhat": ["res://pak/reanim/Zombie_digger_hardhat.png",
+		"res://pak/reanim/Zombie_digger_hardhat2.png",
+		"res://pak/reanim/Zombie_digger_hardhat3.png"],
 }
 
 ## 破损分档 / 掉落粒子的部件 track
@@ -288,6 +292,7 @@ const TRACKS := {
 	&"football": &"Zombie_football_helmet",
 	&"newspaper": &"Zombie_paper_paper",
 	&"pole": &"Zombie_polevaulter_pole",
+	&"digger_hardhat": &"Zombie_digger_hardhat",
 }
 
 ## 头盔掉落：按破损档取 `cone1/2/3`、`bucket1/2/3`（原版 `DropHelm()` 的 `OverrideImage`）
@@ -393,6 +398,13 @@ static func _gear_definition(kind: StringName, damage_index: int) -> Dictionary:
 			definition["ground_y"] = 30.0
 		&"football":
 			## `ZombieHelmet.xml`：50 tick、落地 90、反弹 .3、自转 -200~-400
+			definition["angle_min"] = 120.0
+			definition["angle_max"] = 180.0
+			definition["system_duration"] = 50
+			definition["alpha_fade_from"] = 0.8
+			definition["ground_y"] = 90.0
+		&"digger_hardhat":
+			## 借 `ZombieHelmet.xml` 一套（原版 `DropHelm()` 对硬帽没有单独粒子表）
 			definition["angle_min"] = 120.0
 			definition["angle_max"] = 180.0
 			definition["system_duration"] = 50

@@ -40,6 +40,12 @@ const THROWN_HIDDEN_PREFIXES: Array[StringName] = [
 ]
 const SOUND_SMASH := "res://pak/sounds/gargantuar_thump.ogg"
 const SOUND_THROW := "res://pak/sounds/imp.ogg"
+## 原版砸钢地刺：巨人自己吃 20、钢地刺按 `SpikeRockTakeDamage()` 掉 50（450 血 = 9 下）
+const SPIKEROCK_SELF_DAMAGE := 20
+const SPIKEROCK_DAMAGE := 50
+## 被魅惑的巨人砸僵尸：红眼 1000、普通 500（原版 `TakeDamage(1000, 0U)` / `500`）
+const RED_EYE_DAMAGE := 1000
+const NORMAL_TARGET_DAMAGE := 500
 
 enum Phase { NORMAL, SMASHING, THROWING }
 
@@ -70,8 +76,14 @@ func _process(delta: float) -> void:
 
 
 ## 走路中：先判投掷（原版在找植物之前），再判砸击
+##
+## 被魅惑的巨人只砸僵尸、不砸植物（原版 `mMindControlled` 分支直接走 `FindZombieTarget()`）。
 func _check_actions() -> void:
 	if not _zombie.can_walk():
+		return
+	if _zombie.is_mind_controlled():
+		if _find_zombie_target() != null:
+			_begin_smash(null)
 		return
 	if _can_throw():
 		_begin_throw()
@@ -111,7 +123,14 @@ func _advance_smash(delta: float) -> void:
 
 
 ## 砸击那一帧：原版是现场重找目标（前摇期间被铲掉 / 换种都按新目标算）
+##
+## 两个原版特例：
+##   · 被魅惑的巨人砸同行的僵尸（`mMindControlled` → `FindZombieTarget()`，红眼 1000 / 普通 500）；
+##   · 砸到钢地刺：巨人自己吃 20，钢地刺按 `SpikeRockTakeDamage()` 掉 50、不整株消失（450 血 = 9 下）。
 func _smash_current_cell() -> void:
+	if _zombie.is_mind_controlled():
+		_smash_zombie_target()
+		return
 	var plant := _find_plant()
 	if plant == null:
 		return
@@ -126,9 +145,46 @@ func _smash_current_cell() -> void:
 			continue
 		if other.lane != lane or other.col != col:
 			continue
+		if other.id == &"pvz:spike_rock":
+			_zombie.take_body_damage(SPIKEROCK_SELF_DAMAGE)
+			other.take_damage(DamageKeys.create(SPIKEROCK_DAMAGE, _zombie, 0,
+					DamageKeys.TYPE_NORMAL))
+			continue
 		other.set_death_cause(&"gargantuar")
 		other.die(DeathMethods.SMASH)
 	_play_sound(SOUND_SMASH)
+
+
+## 被魅惑的巨人：砸同行僵尸（原版 `Zombie::UpdateGargantuar()` 的 `mMindControlled` 分支）
+func _smash_zombie_target() -> void:
+	var target := _find_zombie_target()
+	if target == null:
+		return
+	var damage := RED_EYE_DAMAGE if _zombie.definition != null \
+			and _zombie.definition.id == &"pvz:redeye_gargantuar" else NORMAL_TARGET_DAMAGE
+	target.take_damage(DamageKeys.create(damage, _zombie, 0, DamageKeys.TYPE_NORMAL))
+	_play_sound(SOUND_SMASH)
+
+
+## 原版 `FindZombieTarget()`：同行、离得最近、横向重叠 ≥ 20 的僵尸（跳过自己和同类魅惑僵尸）
+func _find_zombie_target() -> Zombie:
+	var parent := _zombie.get_parent()
+	if parent == null:
+		return null
+	var zombie_rect := _zombie.get_attack_rect()
+	var attack := Rect2(_zombie.position + zombie_rect.position, zombie_rect.size)
+	var best: Zombie = null
+	for child: Node in parent.get_children():
+		var other := child as Zombie
+		if other == null or other == _zombie or not other.is_alive():
+			continue
+		if other.lane != _zombie.lane or other.is_mind_controlled():
+			continue
+		if _rect_overlap(attack, other.get_zombie_rect()) < MIN_OVERLAP:
+			continue
+		if best == null or other.position.x < best.position.x:
+			best = other
+	return best
 
 
 ## 攻击框够得到的最上层植物（同行 + 横向重叠 ≥ 20）

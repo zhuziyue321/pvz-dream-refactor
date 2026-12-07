@@ -42,6 +42,8 @@ signal plant_removed(plant: Plant)
 signal zombie_spawned(zombie: Zombie)
 ## 一只僵尸倒下（倒地动画开始，实体可能还没释放）
 signal zombie_died(zombie: Zombie)
+## 僵尸主动请求掉战利品（原版 `DropLoot()`：掉头那一帧 / 魅惑雪人当场 / 倒地兜底）
+signal zombie_loot_requested(zombie: Zombie, reason: StringName)
 ## 我是僵尸：吃掉一颗脑子（lane = 行号，total = 累计吃掉几颗）
 signal brain_eaten(lane: int, total: int)
 ## 我是僵尸：玩家放下一只僵尸（关卡脚本用它收提示条）
@@ -908,6 +910,12 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 	var def := PlantRegistry.find(registries, card.plant_id)
 	if def == null:
 		return "这张卡没有对应的植物"
+	## 关卡自己的格子限种（观星：星星轮廓点上只收星星果 / 南瓜头）：
+	## 系统规则（越界 / 弹坑 / 已占 / 墓碑…）照旧在下面判，关卡只加「这一关特有」的那几条
+	if level != null:
+		var level_reason := level.get_cell_plant_reject_reason(def, lane, col)
+		if not level_reason.is_empty():
+			return level_reason
 	## 玉米加农炮占两格（原版 `mWidth = 140`）：右邻格也必须空着、不是弹坑 / 墓碑 / 已占
 	var span := def.get_column_span()
 	if span > 1:
@@ -970,6 +978,23 @@ func get_place_reject_reason(card_index: int, lane: int, col: int) -> String:
 	return ""
 
 
+## 关卡自定义限种要弹给玩家的那句话（原版 `Board::MouseDownWithPlant()` → `DisplayAdvice`）
+##
+## 只有**关卡自己**拒种时才返回文字：系统原因（这一格已经有植物 / 有墓碑 / 阳光不够…）
+## 原版也不弹字幕，所以这里只转问 [method BattleLevel.get_cell_plant_reject_reason]。
+## 空串 = 不用弹。
+func get_place_advice(card_index: int, lane: int, col: int) -> String:
+	if level == null or seed_bank == null or lane < 0 or col < 0:
+		return ""
+	var card := seed_bank.get_card(card_index)
+	if card == null:
+		return ""
+	var def := PlantRegistry.find(registries, card.plant_id)
+	if def == null:
+		return ""
+	return level.get_cell_plant_reject_reason(def, lane, col)
+
+
 ## 种下一张卡：成功返回植物实体（已入树、已扣阳光、已进冷却），失败返回 null
 ##
 ## 落位：`BattleMap.get_plant_anchor()`（原版格子左上，与目标格子幽灵同一个点）；
@@ -982,7 +1007,7 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	var card := seed_bank.get_card(card_index)
 	if card == null:
 		return null
-	## 可取消：模组据此做「禁种区 / 额外费用 / 换成别的植物」
+	## 可取消 + 可改值：模组据此做「禁种区 / 额外费用 / 换成别的植物」
 	var placing := CoreEvents.emit(CoreEvents.BATTLE_PLANT_PLACING, {
 		"card_index": card_index,
 		"lane": lane,
@@ -991,13 +1016,16 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		"sun_cost": card.sun_cost,
 		"cancelled": false,
 	})
-	if bool(placing.get(ModEventBus.CANCEL_KEY, false)):
+	if CoreEvents.is_cancelled(placing):
 		Log.info("战斗管理器：种植物被模组取消（%d, %d / %s）"
 			% [lane, col, String(card.plant_id)])
 		return null
+	## 监听可以换植物 / 改费用：换出来的 id 必须先登记，改出来的费用按实际值扣
+	var target_plant_id: StringName = StringName(placing.get("plant_id", card.plant_id))
+	var sun_cost := int(placing.get("sun_cost", card.sun_cost))
 	## 模仿者：卡面带的是被模仿的植物，**种下去的却是模仿者本体**（原版 `mSeedType =
 	## SEED_IMITATER` + `mImitaterType`）；约 3 秒后本体播 `explode` 才原地变身成目标
-	var body_id := &"pvz:imitater" if card.is_imitater_copy else card.plant_id
+	var body_id := &"pvz:imitater" if card.is_imitater_copy else target_plant_id
 	var plant := PlantRegistry.create_plant(registries, body_id)
 	if plant == null:
 		return null
@@ -1005,18 +1033,18 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 		plant.set_imitater_target(card.imitater_target)
 	plant.set_shadow_night(is_night_stage())
 	plant.set_stage_night(is_night_stage())
-	if not seed_bank.try_use(card_index):
+	if not seed_bank.try_use(card_index, sun_cost):
 		plant.free()
 		return null
 	## 坚果愈合术：旧坚果先退场，新株占同一格（原版 `Board::AddPlant()` 先 `Die()` 旧的、
 	## 再 `AddPlant()` 建一株满血的；拆下来的旧株不掉战利品、不算「铲掉」）
 	var aid_target := get_plant_at(lane, col)
-	if is_first_aid_target(aid_target, card.plant_id):
+	if is_first_aid_target(aid_target, target_plant_id):
 		var repaired_health := aid_target.get_health()
 		aid_target.set_death_cause(&"first_aid")
 		aid_target.die()
 		Log.info("战斗管理器：坚果愈合术修复 (%d, %d) 的 %s（旧株剩 %d 血退场）"
-			% [lane, col, String(card.plant_id), repaired_health])
+			% [lane, col, String(target_plant_id), repaired_health])
 	plant.stack_level = get_plants_at(lane, col).size()
 	plant.set_cell(lane, col)
 	if map != null:
@@ -1037,7 +1065,7 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 	CoreEvents.emit(CoreEvents.CARD_USED, {
 		"index": card_index,
 		"card_id": card.id,
-		"sun_cost": card.sun_cost,
+		"sun_cost": sun_cost,
 	})
 	_play_planting_effect(plant, lane, col)
 	return plant
@@ -1049,7 +1077,7 @@ func place_plant(card_index: int, lane: int, col: int) -> Plant:
 ## `battle.plant_morph_requested`）。口径：
 ##   · 先 `Die()` 本体再 `AddPlant()`（原版同序），所以本体不进「被铲」计数、也不掉战利品；
 ##   · 位置 / 叠种层数 / 夜影跟本体一致（莲叶上的模仿者变身后还在莲叶上）；
-##   · 新株挂洗淡（原版 `FILTERVARIATION_WASHED_OUT`；小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
+##   · 新株挂洗淡（原版 `FILTERVARIATION_WASHED_OUT`；迷糊菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶
 ##     走 `LESS_WASHED_OUT`，见 `Plant.IMITATER_LESS_WASHED_IDS`）。
 ##
 ## 成功返回新株；本体已经不在 / 目标没登记返回 null（已打日志）。
@@ -1387,25 +1415,39 @@ func spawn_zombie(zombie_id: StringName, lane: int, extra_offset_x: float = 0.0,
 		wave_number: int = 0) -> Zombie:
 	if _closing:
 		return null
-	if lane < 0 or lane >= get_row_count():
-		Log.warn("战斗管理器：僵尸行号越界（%d / 共 %d 行）" % [lane, get_row_count()])
+	## 可取消 + 可改值：模组可以禁掉这一只，或换成别的僵尸 / 换行
+	var spawning := CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNING, {
+		"zombie_id": zombie_id,
+		"lane": lane,
+		"wave": maxi(wave_number, 0),
+		"summoned": false,
+		"cancelled": false,
+	})
+	if CoreEvents.is_cancelled(spawning):
+		Log.info("战斗管理器：僵尸出场被模组取消（%s / 第 %d 行）"
+			% [String(zombie_id), lane])
 		return null
-	var zombie := ZombieRegistry.create_zombie(registries, zombie_id)
+	var spawn_id := StringName(spawning.get("zombie_id", zombie_id))
+	var spawn_lane := int(spawning.get("lane", lane))
+	if spawn_lane < 0 or spawn_lane >= get_row_count():
+		Log.warn("战斗管理器：僵尸行号越界（%d / 共 %d 行）" % [spawn_lane, get_row_count()])
+		return null
+	var zombie := ZombieRegistry.create_zombie(registries, spawn_id)
 	if zombie == null:
 		return null
 	## 夜晚关用夜影（原版 `IMAGE_PLANTSHADOW2`）
 	zombie.set_shadow_night(is_night_stage())
 	_apply_level_zombie_scale(zombie)
 	zombie.from_wave = maxi(wave_number, 0)
-	zombie.set_cell(lane)
-	var offset := _spawn_offset_x(zombie_id) + extra_offset_x
-	zombie.position = get_zombie_spawn_position(lane) + Vector2(offset, 0.0)
+	zombie.set_cell(spawn_lane)
+	var offset := _spawn_offset_x(spawn_id) + extra_offset_x
+	zombie.position = get_zombie_spawn_position(spawn_lane) + Vector2(offset, 0.0)
 	_register_zombie(zombie)
 	zombie_spawned.emit(zombie)
 	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNED, {
 		"zombie": zombie,
-		"lane": lane,
-		"zombie_id": zombie_id,
+		"lane": spawn_lane,
+		"zombie_id": spawn_id,
 	})
 	return zombie
 
@@ -1418,10 +1460,21 @@ func spawn_summoned_zombie(zombie_id: StringName, lane: int, at: Vector2,
 		wave_number: int = 0) -> Zombie:
 	if _closing:
 		return null
+	var spawning := CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNING, {
+		"zombie_id": zombie_id,
+		"lane": lane,
+		"wave": maxi(wave_number, 0),
+		"summoned": true,
+		"cancelled": false,
+	})
+	if CoreEvents.is_cancelled(spawning):
+		Log.info("战斗管理器：召唤僵尸被模组取消（%s / 第 %d 行）" % [String(zombie_id), lane])
+		return null
+	var spawn_id := StringName(spawning.get("zombie_id", zombie_id))
 	if lane < 0 or lane >= get_row_count():
 		Log.warn("战斗管理器：召唤僵尸行号越界（%d / 共 %d 行）" % [lane, get_row_count()])
 		return null
-	var zombie := ZombieRegistry.create_zombie(registries, zombie_id)
+	var zombie := ZombieRegistry.create_zombie(registries, spawn_id)
 	if zombie == null:
 		return null
 	zombie.set_shadow_night(is_night_stage())
@@ -1437,7 +1490,7 @@ func spawn_summoned_zombie(zombie_id: StringName, lane: int, at: Vector2,
 	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_SPAWNED, {
 		"zombie": zombie,
 		"lane": lane,
-		"zombie_id": zombie_id,
+		"zombie_id": spawn_id,
 		"summoned": true,
 	})
 	return zombie
@@ -1462,6 +1515,8 @@ func _register_zombie(zombie: Zombie) -> void:
 	## 投石车：选目标 / 打一发篮球
 	zombie.catapult_target_service = Callable(self, "find_catapult_target")
 	zombie.catapult_fire_service = Callable(self, "catapult_fire")
+	## 战利品：掉头 / 魅惑雪人 / 倒地三处共用，真正生成金币在战斗界面
+	zombie.loot_service = Callable(self, "request_zombie_loot")
 	## 巨人投小鬼的距离按原版 `StageHasRoof()` 缩 180 px
 	zombie.stage_has_roof = map != null and map.is_roof_stage()
 	## 我是僵尸：接脑子 / 向日葵掉阳光 / 气球到左沿自动爆
@@ -1469,8 +1524,18 @@ func _register_zombie(zombie: Zombie) -> void:
 		zombie.is_izombie_mode = true
 		zombie.brain_target = get_brain_at(zombie.lane)
 		zombie.plant_sun_drop_service = Callable(self, "drop_izombie_plant_sun")
+		## 原版 `ZombieInitialize()`：只有 I, Zombie 关的小鬼是 70 血（普通关 270）
+		if zombie.definition != null and zombie.definition.id == &"pvz:imp":
+			zombie.override_body_health(70)
 		if zombie.definition != null and zombie.definition.is_balloon():
 			zombie.configure_izombie_balloon(50.0)
+
+
+## 僵尸请求掉战利品（原版 `DropLoot()`）：在这里转成信号，由战斗界面生成金币 / 钻石
+func request_zombie_loot(zombie: Zombie, reason: StringName = &"death") -> void:
+	if zombie == null or not is_instance_valid(zombie):
+		return
+	zombie_loot_requested.emit(zombie, reason)
 
 
 ## 僵尸出生点（原版 `mPosX = 780 + Rand(40)`、`mPosY = GetPosYBasedOnRow(row)`）
@@ -2038,6 +2103,11 @@ func _on_plant_removed(plant: Plant) -> void:
 
 
 func _on_zombie_died(zombie: Zombie) -> void:
+	## 图鉴：记下「击败过这种僵尸」（原版 `AlmanacPlayerDefeatedZombie()`）。
+	## 只改内存档，落盘跟着关卡结算的 `save_users()` 走，不在每只僵尸死时写盘。
+	var profile := UserManager.get_current_profile()
+	if profile != null:
+		profile.mark_zombie_defeated(zombie.id)
 	zombie_died.emit(zombie)
 	CoreEvents.emit(CoreEvents.BATTLE_ZOMBIE_DIED, {"zombie": zombie, "lane": zombie.lane})
 

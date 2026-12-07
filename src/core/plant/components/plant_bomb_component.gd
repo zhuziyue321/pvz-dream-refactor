@@ -314,6 +314,21 @@ func handles_own_blink() -> bool:
 	return true
 
 
+## 外部强制引爆（原版 `Squish()` 里灰烬植物被压先 `DoSpecial()`）
+func detonate() -> void:
+	_explode()
+
+
+## 土豆雷是否已起身待发（原版 `mState != STATE_NOTREADY`；埋着的被压不炸）
+func is_armed_mine() -> bool:
+	return _mode == Mode.MINE and _mine_state == MineState.ARMED
+
+
+## 是土豆雷（地雷分支）还是定时炸弹（樱桃 / 辣椒）
+func is_mine() -> bool:
+	return _mode == Mode.MINE
+
+
 func _ready() -> void:
 	if _mode == Mode.TIMED:
 		## 原版种下就切到 `anim_explode`（引信点燃那一帧起），同时播「吸气」音
@@ -361,7 +376,7 @@ func _start_fuse() -> void:
 	play_action(&"explode", false, _fuse_animation_speed())
 
 
-## 引信抖动：原版 `Plant::Animate()` 每 tick 把 `mShakeOffsetX/Y` 随机成 -1/0，
+## 引信抖动：原版 `Plant::Animate()` 每 tick 把 `mShakeOffsetX/Y` 随机成 `RandRangeFloat(-1, 1)`，
 ## `Draw()` 再叠到本体上 —— 樱桃炸弹在烧的 1 秒里整株一直在抖。
 ##
 ## 只挪动画层（影子留在原地，原版抖的也只有 reanim 本体）；`Animator` 是植物的子节点，偏移不会影响落格。
@@ -369,8 +384,8 @@ func _shake_body() -> void:
 	if plant == null or plant.animator == null:
 		return
 	plant.animator.position = Vector2(
-		float(randi_range(-SHAKE_PIXELS, 0)),
-		float(randi_range(-SHAKE_PIXELS, 0)),
+		randf_range(-SHAKE_PIXELS, SHAKE_PIXELS),
+		randf_range(-SHAKE_PIXELS, SHAKE_PIXELS),
 	)
 
 

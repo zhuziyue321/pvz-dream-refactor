@@ -19,16 +19,21 @@ const FLY_HEIGHT := 25.0
 const POP_SECONDS := 0.5
 ## 原版气球掉到地面的 `aFallTime = 0.68`
 const FALL_SECONDS := 0.68
+## 落水先往下沉 20 px（原版 `LandFlyer()` 池子分支的 `mAltitude = -20`）
+const POOL_SINK_DEPTH := 20.0
+const POOL_SINK_SECONDS := 0.25
 
 const SOUND_POP := "res://pak/sounds/balloon_pop.ogg"
 
-enum Phase { AIR, POPPING, GROUND }
+enum Phase { AIR, POPPING, GROUND, SINKING }
 
 var _zombie: Zombie = null
 ## 气球的飞行血（原版 `mFlyingHealth`）
 var _flying_health := FLYING_HEALTH
 var _phase: Phase = Phase.AIR
 var _timer := 0.0
+## 落水下沉：剩余秒数（原版 `mAltitude` 从 0 沉到 -20）
+var _sink_left := 0.0
 ## 已经落地的高度（0 = 到地面）
 var _height := FLY_HEIGHT
 var _started := false
@@ -97,6 +102,13 @@ func _process(delta: float) -> void:
 				_zombie.set_visual_offset(-_height)
 				if _timer <= 0.0:
 					_finish_landing()
+		Phase.SINKING:
+			## 原版 `LandFlyer()` 的落水分支：先沉到 `mAltitude = -20`，再水花 + `DieWithLoot()`
+			_sink_left = maxf(_sink_left - delta, 0.0)
+			_zombie.set_visual_offset(lerpf(0.0, POOL_SINK_DEPTH,
+					clampf(1.0 - _sink_left / POOL_SINK_SECONDS, 0.0, 1.0)))
+			if _sink_left <= 0.0:
+				_zombie.drown(POOL_SINK_DEPTH)
 		_:
 			pass
 
@@ -111,15 +123,16 @@ func _begin_pop() -> void:
 	_play(SOUND_POP)
 
 
-## 落地完成：影子回来、解除禁啃
-##
 ## 落点在水道上就直接淹死（原版 `LandFlyer()` 的 `IsOnPool()` 分支）：
 ## 气球是唯一会飞过泳池的种，砸下来那一格是水面就不该继续走。
+## 原版这里先 `mAltitude = -20` 沉一格、`PoolSplash(true)`、再 `DieWithLoot()`，所以多一段 `SINKING`。
 func _finish_landing() -> void:
 	_height = 0.0
 	_zombie.set_visual_offset(0.0)
 	if _is_over_pool():
-		_zombie.drown()
+		_phase = Phase.SINKING
+		_sink_left = POOL_SINK_SECONDS
+		_zombie.set_eat_blocked(true)
 		return
 	if _zombie.shadow != null:
 		_zombie.shadow.visible = true
