@@ -55,6 +55,11 @@ const MINIGAME_LEVELS: Dictionary = {
 		"adventure_level": 0,
 		"display_name": "坚果保龄球2",
 	},
+	&"pvz:minigame_03_slot_machine": {
+		"script": "res://src/core/battle/levels/minigame_03_slot_machine.gd",
+		"adventure_level": 0,
+		"display_name": "拉霸",
+	},
 	&"pvz:minigame_15_whack_a_zombie": {
 		"script": "res://src/core/battle/levels/minigame_15_whack_a_zombie.gd",
 		"adventure_level": 0,
@@ -69,6 +74,17 @@ const MINIGAME_LEVELS: Dictionary = {
 		"script": "res://src/core/battle/levels/minigame_07_seeing_stars.gd",
 		"adventure_level": 0,
 		"display_name": "观星",
+	},
+	## 僵尸迷阵 / 旋风（常称宝石迷阵 / 转转看）：同一块盘面，输入不同
+	&"pvz:minigame_04_beghouled": {
+		"script": "res://src/core/battle/levels/minigame_04_beghouled.gd",
+		"adventure_level": 0,
+		"display_name": "僵尸迷阵",
+	},
+	&"pvz:minigame_08_beghouled_twist": {
+		"script": "res://src/core/battle/levels/minigame_08_beghouled_twist.gd",
+		"adventure_level": 0,
+		"display_name": "僵尸迷阵 旋风",
 	},
 	## 益智「花瓶终结者」九张盘 + 无限（解谜页前两行）
 	&"pvz:puzzle_vasebreaker_1": {

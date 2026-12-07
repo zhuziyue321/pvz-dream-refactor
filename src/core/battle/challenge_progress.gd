@@ -11,11 +11,21 @@ extends RefCounted
 ## 挑战表下标 → 已经能玩的关卡 id（`BattleLevels.MINIGAME_LEVELS` 的子集）
 ## 不在这里的卡片点下去仍是「关卡玩法尚未移植」；生存页 0~14 由 `SurvivalProgress` 直接映射
 const IMPLEMENTED_LEVELS: Dictionary = {
+	## 迷你游戏第 1 张（GameMode 枚举下标 15）：植物僵尸（ZomBotany）
+	15: &"pvz:minigame_zombotany",
+	## 迷你游戏第 17 张（GameMode 枚举下标 31）：植物僵尸 2（ZomBotany 2）
+	31: &"pvz:minigame_zombotany_2",
 	16: &"pvz:minigame_01_bowling",
 	## 迷你游戏第 2 张（GameMode 枚举下标 32）：坚果保龄球2
 	32: &"pvz:minigame_02_bowling2",
+	## 迷你游戏第 3 张（GameMode 枚举下标 18）：拉霸（老虎机）
+	17: &"pvz:minigame_03_slot_machine",
+	## 迷你游戏第 4 张（GameMode 枚举下标 19）：僵尸迷阵（宝石迷阵）
+	19: &"pvz:minigame_04_beghouled",
 	## 迷你游戏第 7 张（GameMode 枚举下标 21）：观星
 	21: &"pvz:minigame_07_seeing_stars",
+	## 迷你游戏第 8 张（GameMode 枚举下标 23）：僵尸迷阵·旋风（宝石迷阵 转转看）
+	23: &"pvz:minigame_08_beghouled_twist",
 	## 迷你游戏第 10 张（GameMode 枚举下标 24）：小小大僵尸
 	24: &"pvz:minigame_10_little_trouble",
 	## 迷你游戏第 15 张（GameMode 枚举下标 29）
