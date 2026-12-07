@@ -12,6 +12,10 @@ extends RefCounted
 ## 不在这里的卡片点下去仍是「关卡玩法尚未移植」；生存页 0~14 由 `SurvivalProgress` 直接映射
 const IMPLEMENTED_LEVELS: Dictionary = {
 	16: &"pvz:minigame_01_bowling",
+	## 迷你游戏第 2 张（GameMode 枚举下标 32）：坚果保龄球2
+	32: &"pvz:minigame_02_bowling2",
+	## 迷你游戏第 7 张（GameMode 枚举下标 21）：观星
+	21: &"pvz:minigame_07_seeing_stars",
 	## 迷你游戏第 10 张（GameMode 枚举下标 24）：小小大僵尸
 	24: &"pvz:minigame_10_little_trouble",
 	## 迷你游戏第 15 张（GameMode 枚举下标 29）

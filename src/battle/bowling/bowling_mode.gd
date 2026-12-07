@@ -1,6 +1,6 @@
 class_name BowlingMode
 extends BattleMode
-## 坚果保龄球（1-5 首周目 + 迷你游戏 01）：红线 + 「这一点能不能发射」+ 放坚果。
+## 坚果保龄球（1-5 首周目 + 迷你游戏 01 / 02）：红线 + 「这一点能不能发射」+ 放坚果。
 ##
 ## 原版这一支在 `Challenge::CanPlantAt()` / `Board::CanPlantAt()` 里按
 ## `IsWallnutBowlingLevel()` 分叉；本地搬成一个模式节点，管理器不再认识「保龄球」。
@@ -15,16 +15,30 @@ const STRIPE_POSITION := Vector2(268.0, 77.0)
 const MAX_COL := 2
 ## 首周目 1-5 的关号：那一关的红线要等戴夫说到「我们去玩保龄球！」才出现
 const FIRST_ADVENTURE_LEVEL := 5
+## 首周目「命中掉钱」开闸的关号（原版 `!IsFirstTimeAdventureMode() || level > 10`）
+const COIN_REWARD_LEVEL := 10
 
 var _stripe: TextureRect = null
 var _nuts: Array[BowlingNut] = []
+## 这一关坚果撞僵尸掉不掉钱（1-5 首通不掉，重打 / 迷你游戏掉）
+var _coin_rewards := true
 
 
 func setup_mode(battle_manager: BattleManager, level_def: BattleLevel, host_node: Node = null) -> bool:
 	if not super.setup_mode(battle_manager, level_def, host_node):
 		return false
+	_coin_rewards = _resolve_coin_rewards(level_def)
 	_build_stripe()
 	return true
+
+
+## 原版条件 `(!IsFirstTimeAdventureMode() || mPlayerInfo->GetLevel() > 10)`
+func _resolve_coin_rewards(level_def: BattleLevel) -> bool:
+	if level_def == null or level_def.adventure_level <= 0:
+		return true
+	if level_def.adventure_level > COIN_REWARD_LEVEL:
+		return true
+	return _is_level_cleared()
 
 
 ## 红线：挂在草坪层最底下（跟地图一起平移）
@@ -111,7 +125,7 @@ func launch(card_index: int, lane: int, col: int) -> BowlingNut:
 	nut.position = map.get_plant_anchor(col, lane)
 	nut.z_index = lane * 50 + 35
 	manager.get_battlefield().add_child(nut)
-	if not nut.setup(manager, card.plant_id, lane):
+	if not nut.setup(manager, card.plant_id, lane, _drop_bowling_coin, _coin_rewards):
 		nut.queue_free()
 		return null
 	if not seed_bank.try_use(card_index):
@@ -134,6 +148,12 @@ func get_nuts() -> Array[BowlingNut]:
 
 func _on_nut_finished(nut: BowlingNut) -> void:
 	_nuts.erase(nut)
+
+
+## 命中掉钱：币挂在战斗场景的 UI 层（核心层不认屏幕坐标），交给宿主造
+func _drop_bowling_coin(kind: StringName, board_pos: Vector2) -> void:
+	if host != null and is_instance_valid(host) and host.has_method(&"drop_bowling_coin"):
+		host.call(&"drop_bowling_coin", kind, board_pos)
 
 
 func _is_level_cleared() -> bool:

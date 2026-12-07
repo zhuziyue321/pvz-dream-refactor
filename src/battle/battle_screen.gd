@@ -1889,6 +1889,31 @@ func _drop_zombie_coin(zombie: Zombie, reason: StringName = &"death") -> void:
 		% [coin.get_label(), value, hit])
 
 
+## 保龄球命中掉钱（原版 `Plant::UpdateBowling()` 的 `mLaunchCounter` 分支）：
+## 从坚果中心往上抛一枚，落到本行草坪上停 7.5 秒，点一下才进袋。
+##
+## [param board_at] 棋盘坐标（坚果中心）；币挂在 `UILayer`，所以这里补一次棋盘原点。
+func drop_bowling_coin(kind: StringName, board_at: Vector2) -> void:
+	if _ui_layer == null or _leaving:
+		return
+	var origin := Vector2.ZERO
+	if _manager != null and _manager.get_map() != null:
+		origin = _manager.get_map().get_battle_origin()
+	var scene := String(COIN_SCENES.get(kind, COIN_SCENES[&"gold"]))
+	var coin := AssetRegistry.instantiate(scene) as CoinBase
+	if coin == null:
+		Log.error("战斗场景：金币场景实例化失败（%s / %s）" % [String(kind), scene])
+		return
+	var ground := clampf(board_at.y + COIN_GROUND_DROP, COIN_GROUND_Y_MIN, COIN_GROUND_Y_MAX)
+	coin.setup_ground(origin.y + ground,
+		Rect2(origin.x + 30.0, 0.0, BattleMap.BOARD_SIZE.x - 60.0, 1.0))
+	coin.scored.connect(_on_coin_scored)
+	coin.expired.connect(_on_coin_expired)
+	_ui_layer.add_child(coin)
+	coin.position = origin + board_at
+	_coins_in_flight += 1
+
+
 ## 雪人掉钻石：4 颗从倒地位置各自散开下落（原版 `DropLootPiece(COIN_DIAMOND, ...)` × 4）
 func _drop_yeti_diamonds(zombie: Zombie) -> void:
 	if _ui_layer == null:

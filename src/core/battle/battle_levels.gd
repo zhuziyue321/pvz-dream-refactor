@@ -33,6 +33,11 @@ const MINIGAME_LEVELS: Dictionary = {
 		"adventure_level": 0,
 		"display_name": "坚果保龄球",
 	},
+	&"pvz:minigame_02_bowling2": {
+		"script": "res://src/core/battle/levels/minigame_02_bowling2.gd",
+		"adventure_level": 0,
+		"display_name": "坚果保龄球2",
+	},
 	&"pvz:minigame_15_whack_a_zombie": {
 		"script": "res://src/core/battle/levels/minigame_15_whack_a_zombie.gd",
 		"adventure_level": 0,
@@ -42,6 +47,11 @@ const MINIGAME_LEVELS: Dictionary = {
 		"script": "res://src/core/battle/levels/minigame_10_little_trouble.gd",
 		"adventure_level": 0,
 		"display_name": "小小大僵尸",
+	},
+	&"pvz:minigame_07_seeing_stars": {
+		"script": "res://src/core/battle/levels/minigame_07_seeing_stars.gd",
+		"adventure_level": 0,
+		"display_name": "观星",
 	},
 	## 益智「花瓶终结者」九张盘 + 无限（解谜页前两行）
 	&"pvz:puzzle_vasebreaker_1": {

@@ -2726,16 +2726,18 @@ func _on_damaged(damage: Dictionary) -> void:
 
 
 ## 坚果保龄球命中（原版 `Plant::UpdateBowling()` 的 `FindTargetZombie` 分支）：
-##   · 铁网门 → 1800（直接穿门打本体，门和本体一起扣）；
-##   · 其他护盾（报纸 / 梯子）→ 只扣护盾 400（`ARMOR_ONLY`，余量不落本体）；
+##   · 铁网门（且坚果已在换行途中）→ 1800（直接穿门打本体，门和本体一起扣）；
+##   · 其他护盾（报纸 / 梯子，或直着滚撞到的门）→ 只扣护盾 400（`ARMOR_ONLY`，余量不落本体）；
 ##   · 有头盔 → 只扣头盔 900（铁桶 1100 要撞两下才掉，第三次才死）；
 ##   · 都没有 → 本体 1800。
 ## 全部走 `take_damage()` 这一条管线：受击闪白 / 模组事件 / 伤害数字都照常，
 ## 不需要在这里补表现回调。
 ## [param source] 伤害来源（滚过来的坚果），会进 `entity.damage` payload。
-func take_bowling_hit(source: Node = null) -> void:
+## [param bounced] 这颗坚果是不是已经在换行途中（原版 `mState != STATE_NOTREADY`）：
+##   铁网门只有在**换行之后**才吃 1800（直着滚的第一次撞门仍按「只扣护盾 400」算）。
+func take_bowling_hit(source: Node = null, bounced: bool = false) -> void:
 	if shield_health > 0:
-		if definition != null and definition.shield_kind == &"door":
+		if definition != null and definition.shield_kind == &"door" and bounced:
 			take_damage(DamageKeys.create(1800, source,
 					Entity.DamageFlag.HITS_SHIELD_AND_BODY, DamageKeys.TYPE_EXPLOSION))
 		else:
@@ -2747,6 +2749,13 @@ func take_bowling_hit(source: Node = null) -> void:
 		take_damage(DamageKeys.create(mini(900, helmet_health), source,
 				Entity.DamageFlag.ARMOR_ONLY, DamageKeys.TYPE_EXPLOSION))
 		return
+	take_damage(DamageKeys.create(1800, source, 0, DamageKeys.TYPE_EXPLOSION))
+
+
+## 巨型坚果碾过（原版 `Plant::UpdateBowling()` 的 `SEED_GIANT_WALLNUT` 分支）：
+## 不吃「保龄球只扣一截护甲」那套规矩，就是 1800 一次性砸下来，
+## 护盾 → 头盔 → 本体依次吃满（1800 够穿掉铁网门 1100 + 本体 270）
+func take_bowling_crush(source: Node = null) -> void:
 	take_damage(DamageKeys.create(1800, source, 0, DamageKeys.TYPE_EXPLOSION))
 
 

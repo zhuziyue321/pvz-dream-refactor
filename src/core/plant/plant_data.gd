@@ -229,7 +229,7 @@ const PLANTS: Array[Dictionary] = [
 		"launch_rate": 150,
 		"behavior": &"shooter",
 		"params": {"bullet": &"pvz:puff", "scaredy": true, "damage_flags": 9,
-			"muzzle": Vector2(40.0, 40.0),
+			"muzzle": Vector2(40.0, 40.0), "first_shot_ticks": 24,
 			"foley": "res://pak/sounds/puff.ogg"},
 		"reanim": "ScaredyShroom",
 		"scene": "res://assets/reanim/plants/scaredy_shroom/ScaredyShroom.tscn",
@@ -356,6 +356,9 @@ const PLANTS: Array[Dictionary] = [
 		"behavior": &"spike",
 		"params": {"damage": 20, "attack_left": 20.0, "attack_width": 30.0,
 			"attack_ticks": 100, "hit_ticks": 75, "damage_flags": 1,
+			## 原版 `SpikeweedAttack()`：普通地刺扎到冰车 / 投石车同样给载具 1800，
+			## 自己按 `Die()` 直接没（没有钢刺的 450 血可扣）
+			"vehicle_damage": 1800, "vehicle_self_damage": 1000000,
 			"foley": "res://pak/sounds/throw.ogg"},
 		"reanim": "Caltrop",
 		"scene": "res://assets/reanim/plants/spikeweed/Caltrop.tscn",
@@ -487,7 +490,7 @@ const PLANTS: Array[Dictionary] = [
 		"launch_rate": 150,
 		"behavior": &"shooter",
 		"params": {"bullet": &"pvz:star", "star": true, "muzzle": Vector2(25.0, 25.0),
-			"shoot_fps": 28.0, "first_shot_ticks": 32},
+			"shoot_fps": 28.0, "first_shot_ticks": 39},
 		"reanim": "Starfruit",
 		"scene": "res://assets/reanim/plants/starfruit/Starfruit.tscn",
 		"animations": [&"blink", &"idle", &"shoot", &"face"],
@@ -536,7 +539,7 @@ const PLANTS: Array[Dictionary] = [
 		## 原版 `Plant::Fire()`：出膛点 `mX + 5, mY - 12`，`mShootingCounter` 32 tick 播完、
 		## 到第 1 tick 才真正松手（所以 `first_shot_ticks` 取 31）；卷心菜 `PROJECTILE_CABBAGE` 走抛物线
 		"params": {"bullet": &"pvz:cabbage", "lobbed": true, "muzzle": Vector2(5.0, -12.0),
-			"shoot_fps": 35.0, "first_shot_ticks": 31},
+			"shoot_fps": 35.0, "first_shot_ticks": 31, "damage_flags": 13},
 		"reanim": "Cabbagepult",
 		"scene": "res://assets/reanim/plants/cabbage_pult/Cabbagepult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -569,7 +572,7 @@ const PLANTS: Array[Dictionary] = [
 		"params": {"bullet": &"pvz:kernel", "lobbed": true, "muzzle": Vector2(19.0, -37.0),
 			"shoot_fps": 35.0, "first_shot_ticks": 29,
 			"butter_bullet": &"pvz:butter", "butter_chance": 0.25,
-			"butter_muzzle": Vector2(12.0, -56.0)},
+			"butter_muzzle": Vector2(12.0, -56.0), "damage_flags": 13},
 		"reanim": "Cornpult",
 		"scene": "res://assets/reanim/plants/kernel_pult/Cornpult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"full_idle", &"face"],
@@ -645,7 +648,7 @@ const PLANTS: Array[Dictionary] = [
 		"behavior": &"shooter",
 		## 原版 `Plant::Fire()`：出膛 `(mX + 25, mY - 46)`，`mShootingCounter` 36 → 第 1 tick 出膛
 		"params": {"bullet": &"pvz:melon", "lobbed": true, "muzzle": Vector2(25.0, -46.0),
-			"shoot_fps": 35.0, "first_shot_ticks": 35},
+			"shoot_fps": 35.0, "first_shot_ticks": 35, "damage_flags": 13},
 		"reanim": "Melonpult",
 		"scene": "res://assets/reanim/plants/melon_pult/Melonpult.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -697,7 +700,7 @@ const PLANTS: Array[Dictionary] = [
 		## 攻击框 `Rect(mX - 80, mY - 80, 240, 240)`、上下各扩一行，伤害 20 穿盾
 		"params": {"fume": true, "gloom": true, "damage": 20,
 			"damage_flags": 9, "gloom_rect": Rect2(-80.0, -80.0, 240.0, 240.0),
-			"muzzle": Vector2(40.0, 40.0), "first_shot_ticks": 50},
+			"muzzle": Vector2(40.0, 40.0), "first_shot_ticks": 74},
 		"reanim": "GloomShroom",
 		"scene": "res://assets/reanim/plants/gloom_shroom/GloomShroom.tscn",
 		"animations": [&"blink", &"idle", &"sleep", &"shooting", &"face"],
@@ -715,7 +718,7 @@ const PLANTS: Array[Dictionary] = [
 		## 原版 `FindTargetAndFire()` 对香蒲不限行（`mPlantCol = -1` 的全场索敌），
 		## 弹道是 `MOTION_HOMING` 的尖刺；伤害范围位 `GetDamageRangeFlags()` = 11（地 / 空 / 狗）
 		"params": {"bullet": &"pvz:cattail_spike", "homing": true, "damage_flags": 11,
-			"muzzle": Vector2(10.0, 5.0), "first_shot_ticks": 50, "shoot_fps": 30.0},
+			"muzzle": Vector2(20.0, -3.0), "first_shot_ticks": 31, "shoot_fps": 30.0},
 		"reanim": "Cattail",
 		"scene": "res://assets/reanim/plants/cattail/Cattail.tscn",
 		"animations": [&"blink", &"idle", &"shooting", &"face"],
@@ -853,6 +856,22 @@ const PLANTS: Array[Dictionary] = [
 		"scene": "res://assets/reanim/plants/wall_nut/Wallnut.tscn",
 		"animations": [&"idle", &"face", &"blink_twitch", &"blink_twice", &"blink_thrice"],
 		"health": 4000,
+		"flags": {"bowling_only": true},
+	},
+	## 坚果保龄球2 专用：巨型坚果（原版 `SEED_GIANT_WALLNUT`）
+	## 血量 12000、2 倍体型 2 倍速，撞谁都是 1800 一下碾过去、不换行（见 `BowlingNut`）
+	{
+		"id": &"pvz:giant_wall_nut",
+		"name": "巨型坚果",
+		"desc": "巨型坚果会碾过一整行僵尸，连铁网门也挡不住。",
+		"sun": 0,
+		"refresh": 0.0,
+		"subclass": &"normal",
+		"launch_rate": 0,
+		"reanim": "Wallnut",
+		"scene": "res://assets/reanim/plants/wall_nut/Wallnut.tscn",
+		"animations": [&"idle", &"face", &"blink_twitch", &"blink_twice", &"blink_thrice"],
+		"health": 12000,
 		"flags": {"bowling_only": true},
 	},
 

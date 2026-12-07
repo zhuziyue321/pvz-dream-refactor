@@ -79,6 +79,9 @@ const THUMBNAIL_TABLE := {
 	## 这里不经过缓存图，两步合一：缩放 0.4 × 0.85 = **0.34**；
 	## 原点 = switch 偏移 (8,13) + 画布多缩的 12px × 0.4 = **(12.8, 17.8)**。
 	&"potato_mine": [0.34, Vector2(12.8, 17.8)],
+	## 巨型坚果（坚果保龄球2）：原版 `DrawSeedPacket()` 的 `SEED_GIANT_WALLNUT` 分支
+	## `aScale *= 0.75` → 0.375，落点 (52, 58+1)
+	&"giant_wall_nut": [0.375, Vector2(52.0, 59.0)],
 	&"magnet_shroom": [0.5, Vector2(5.0, 13.0)],
 	&"pumpkin": [0.4, Vector2(8.0, 13.0)],
 	&"chomper": [0.4, Vector2(8.0, 13.0)],
@@ -357,7 +360,7 @@ func _spawn_thumbnail(def: CardDef) -> void:
 	if def.plant_id == &"pvz:explode_o_nut":
 		_animator.modulate = Color(1.0, 0.42, 0.42)
 	## 模仿者的复制卡：原版卡面按 `FILTERVARIATION_WASHED_OUT` 洗淡
-	## （小喷菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶按 `LESS_WASHED_OUT` 轻一档）
+	## （迷糊菇 / 窝瓜 / 土豆雷 / 大蒜 / 莲叶按 `LESS_WASHED_OUT` 轻一档）
 	if def.is_imitater_copy:
 		_animator.modulate = Plant.IMITATER_WASHED_TINT
 		if def.plant_id in Plant.IMITATER_LESS_WASHED_IDS:
