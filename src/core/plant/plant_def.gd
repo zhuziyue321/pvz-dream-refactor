@@ -213,6 +213,12 @@ func is_aquatic() -> bool:
 	return bool(flags.get(&"is_aquatic", false))
 
 
+## 只能出现在坚果保龄球传送带上的植物（坚果 / 爆炸坚果 / 巨型坚果）：
+## 原版这几张卡没有 `SEED_*` 的普通解锁位，选卡界面 / 卡槽不该出现
+func is_bowling_only() -> bool:
+	return bool(flags.get(&"bowling_only", false))
+
+
 func get_stats() -> Dictionary:
 	return {
 		"id": String(id),

@@ -65,6 +65,8 @@ var is_imitater_copy := false
 ## 僵尸卡的卡面缩放 / 落点（原版 `DrawSeedPacket()` 的僵尸分支；植物卡不用）
 var zombie_thumbnail_scale := 0.35
 var zombie_thumbnail_offset := Vector2(-3.0, -7.0)
+## 只在坚果保龄球的传送带上出现的卡（坚果 / 爆炸坚果 / 巨型坚果）：不进选卡池 / 卡槽
+var bowling_only := false
 
 
 ## 是不是僵尸卡（我是僵尸的卡槽：点草坪放僵尸，不种植物）
@@ -109,6 +111,7 @@ static func from_plant_def(def: PlantDef) -> CardDef:
 	card.source_scene = def.scene_path
 	card.thumbnail_animation = _resolve_thumbnail_animation(def)
 	card.plant_def = def
+	card.bowling_only = def.is_bowling_only()
 	return card
 
 

@@ -88,7 +88,9 @@ static func get_available(registries: ModRegistries, unlocked_count: int,
 		if cards.size() >= limit:
 			break
 		var card := table.get_entry(id) as CardDef
-		if card != null and not card.is_upgrade() and not card.is_zombie():
+		## 保龄球专用卡（坚果 / 爆炸坚果 / 巨型坚果）只走关卡传送带，不进选卡池 / 卡槽
+		if card != null and not card.is_upgrade() and not card.is_zombie() \
+				and not card.bowling_only:
 			cards.append(card)
 	return cards
 
