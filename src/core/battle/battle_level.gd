@@ -105,6 +105,19 @@ var first_wave_delay: float = DEFAULT_FIRST_WAVE_DELAY
 var is_mini_boss: bool = false
 ## 最终 boss 关（原版 5-10，僵王战）
 var is_final_boss: bool = false
+## 僵王投放僵尸的表（原版 `gBossZombieList`）：只在 `is_final_boss` 关生效，
+## 空 = 用 `allowed_zombies`
+var boss_zombie_pool: Array[StringName] = []
+## 生存模式（5 场地 × 3 难度，见 `SurvivalLevel`）
+var is_survival: bool = false
+## 生存场地（`SurvivalProgress.Area`：1 白天 / 2 黑夜 / 3 泳池 / 4 浓雾 / 5 屋顶）
+var survival_area: int = 0
+## 生存难度（`SurvivalProgress.Difficulty`：1 普通 / 2 困难 / 3 无限）
+var survival_difficulty: int = 0
+## 每阶（每面旗）的波数：普通 10，困难 / 无限 20（原版 `GetNumWavesPerSurvivalStage()`）
+var survival_waves_per_stage: int = 10
+## 要守住的旗数：普通 5 / 困难 10 / 无限 0（不封顶）
+var survival_flags: int = 0
 ## 本关通关掉落的战利品 id（`loot` 表：`sunflower_seed_packet` / `shovel` / `trophy` …，
 ## 见 `LootRegistry`）
 ##
@@ -416,6 +429,12 @@ func get_allowed_zombies(registries: ModRegistries) -> Array[StringName]:
 			continue
 		ids.append(zombie_id)
 	return ids
+
+
+## 生存模式第 [param stage] 阶（0 起）的允许出怪表（原版 `InitZombieWavesSurvival()`）：
+## 非生存关 = 整关一张表；生存关由 `SurvivalLevel` 覆写成「按阶算」
+func get_survival_allowed_zombies(registries: ModRegistries, _stage: int) -> Array[StringName]:
+	return get_allowed_zombies(registries)
 
 
 ## 整关出怪表预生成时对某一波的加工（默认原样返回）：一关专属的「固定客串」挂这里
@@ -1004,11 +1023,24 @@ func configure_flow(flow: BattleFlow, scene: BattleSceneSetting, round_index: in
 	flow.setup(scene, adventure_level, round_index,
 		convert_wave_count(base, round_index), get_first_wave_delay(round_index))
 	flow.use_flag_wave_gap = flag_wave_gap
+	## 生存：每阶 10 / 20 波、旗间不结算（流程换成 `BattleFlowSurvival`）
+	if is_survival and flow.has_method("configure_survival"):
+		flow.configure_survival(self)
 	## 砸罐子关没有波次：僵尸全从罐子里出来，胜负由罐子层按「罐空 + 无活僵尸」判
 	## （`BattleFlow.finish_battle()`），别让流程自己发波 / 插旗
 	if is_pot_mode:
 		flow.spawn_waves = false
 		flow.use_flag_waves = false
+	## 我是僵尸同样没有波次：胜负由脑子层判（5 颗吃完 / 无僵尸且没钱）
+	if is_izombie:
+		flow.spawn_waves = false
+		flow.use_flag_waves = false
+	## 僵王战：僵尸全部由僵王投放，没有自然波次 / 旗帜波 / 最后一波大字；
+	## 胜负由僵王死亡那一下 `BattleFlow.finish_battle()` 判（见 `ZombieBossComponent`）
+	if is_final_boss:
+		flow.spawn_waves = false
+		flow.use_flag_waves = false
+		flow.use_final_wave_banner = false
 	## 打僵尸（冒险 2-5 / 迷你游戏 15）：原版 `WhackAZombieSpawning()` 把波写成**固定 20 秒窗口**
 	## —— 没有旗帜波，也不按「本波打残」提前发下一波，窗口最后 3 秒不再冒新怪（那一段在导演里）。
 	if is_whack_a_zombie:

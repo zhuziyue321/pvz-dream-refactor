@@ -205,7 +205,31 @@ static func register_into(registries: ModRegistries) -> int:
 		var data: Dictionary = MINIGAME_LEVELS[level_id]
 		if registries.register(TABLE, level_id, data.duplicate()):
 			registered += 1
+	## 生存 15 关：id / 名字只由 `SurvivalProgress` 一处给，脚本名从 id 推
+	var survival_ids := SurvivalProgress.get_all_level_ids()
+	for survival_index in survival_ids.size():
+		var level_id := survival_ids[survival_index]
+		var path := survival_script_path(level_id)
+		if path.is_empty() or not ResourceLoader.exists(path):
+			Log.error("BattleLevels：生存关卡 %s 的脚本缺失（%s）" % [String(level_id), path])
+			continue
+		if registries.register(TABLE, level_id, {
+			"script": path,
+			"adventure_level": 0,
+			"display_name": SurvivalProgress.display_name_of(
+				SurvivalProgress.entry_index_of(level_id)),
+		}):
+			registered += 1
 	return registered
+
+
+## 生存关卡 id → 脚本路径（`pvz:survival_01_normal` → `…/survival_01_normal.gd`）
+static func survival_script_path(level_id: StringName) -> String:
+	var text := String(level_id)
+	var prefix := ID_NAMESPACE + ":"
+	if not text.begins_with(prefix):
+		return ""
+	return "%s/%s.gd" % [SCRIPT_DIR, text.trim_prefix(prefix)]
 
 
 ## 冒险序号 → 显示名（`1-1`）；只用于登记值，不做本地化

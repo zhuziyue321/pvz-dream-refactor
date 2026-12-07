@@ -50,6 +50,9 @@ const DAVE_SELL_DIALOG_SCENE := "res://src/battle/dave/dave_sell_dialog.tscn"
 ## 设到 `TimeSeedChoserSlideOnEnd + 10` = 4260 tick，而滑出（`TimeSeedChoserSlideOffStart` = 4500）
 ## 与左移（`TimePanLeftStart` = 4500）都要等到 4500 才起，差 240 tick = 0.24 秒）
 const CHOOSER_CLOSE_DELAY := 0.24
+## 生存模式守住一面旗后的停留（原版 `Board::FadeOutLevel()` 的 `mNextSurvivalStageCounter = 500`
+## tick）：这段时间只有「更多僵尸即将到来！」，之后才重选卡、换下一阶
+const SURVIVAL_INTERLUDE_SECONDS := 5.0
 ## HUD 刷新间隔（秒）：波次倒计时每帧变，但没必要每帧重排 Label
 const HUD_REFRESH_INTERVAL := 0.1
 ## 出错时停留多久再回主菜单（让玩家看到原因）
@@ -695,6 +698,10 @@ func _create_flow() -> bool:
 	_flow.final_wave_incoming.connect(_on_final_wave_incoming)
 	_flow.final_wave_sound.connect(_on_final_wave_sound)
 	_flow.phase_changed.connect(_on_flow_phase_changed)
+	var survival := _flow as BattleFlowSurvival
+	if survival != null:
+		## 生存换阶：出怪计划按新一阶的允许表重生成，进度条归零
+		survival.next_stage_started.connect(_on_survival_next_stage)
 	_level_def.on_flow_started(_flow)
 	return true
 
@@ -1424,13 +1431,16 @@ func spawn_graves(entries: Array[Dictionary]) -> void:
 ## 选完把卡组重填进 `SeedBank`（冷却从这里重新起算，与原版 `CloseSeedChooser()` 同口径），
 ## 再对齐原版 `CutScene` 的收尾节奏：确认后画面再停 0.24 秒，然后**面板滑出与镜头左移并行**
 ## （都是 `TimeSeedChoserSlideOffStart` = 4500 tick 起）—— 面板 0.25 秒滑完，镜头 1.5 秒停稳。
-func begin_choose_card() -> void:
+##
+## [param preselect] 非空 = 这次用这份预选（生存旗间重选卡时传当前卡组；
+## 原版 `InitSurvivalStage()` 每次重开选卡界面都保留上一阶选的卡）。
+func begin_choose_card(preselect: Array[CardDef] = []) -> void:
 	if _leaving:
 		return
 	## 原版卡槽栏与选卡界面在同一拍从下方 / 上方进场（`TimeSeedBankOnStart` 与
 	## `TimeSeedChoserSlideOnStart` 都是 4000 tick）：卡槽补一次落位，选卡面板自己播 `play_open()`
 	_reveal_seed_bank()
-	var chosen: Array = await _run_seed_chooser()
+	var chosen: Array = await _run_seed_chooser(preselect)
 	if _leaving:
 		return
 	if chosen.is_empty():
@@ -1467,7 +1477,7 @@ func begin_choose_card() -> void:
 ##
 ## 确认之后**不销毁面板**：滑出要等 0.24 秒才起、而且与镜头左移并行，
 ## 收尾统一交给 `begin_choose_card()` 的 `_close_seed_chooser()` / `_free_chooser()`。
-func _run_seed_chooser() -> Array:
+func _run_seed_chooser(preselect: Array[CardDef] = []) -> Array:
 	if _level_def == null:
 		return []
 	var candidates := _level_def.get_chooser_cards(ModLoader.registries)
@@ -1486,8 +1496,9 @@ func _run_seed_chooser() -> Array:
 	_overlay.move_child(_chooser, 0)
 	_position_chooser()
 	var slots := mini(maxi(_level_def.get_card_slot_count(), 1), candidates.size())
-	if not _chooser.setup(candidates, slots,
-			_level_def.get_preselected_cards(ModLoader.registries)):
+	var preselected := preselect if not preselect.is_empty() \
+		else _level_def.get_preselected_cards(ModLoader.registries)
+	if not _chooser.setup(candidates, slots, preselected):
 		_chooser.queue_free()
 		_chooser = null
 		return []
@@ -1579,6 +1590,12 @@ func is_level_failed() -> bool:
 ## → `FadeOutLevel()` 播胜利音乐、逐辆把没用的小推车换成金币 → 600 tick 白场 → 颁奖屏。
 func gain_level_loot(loot: String) -> void:
 	if _leaving or _level_finished:
+		return
+	## 生存没有「掉在地上的战利品」：奖杯直接记在挑战页（原版 `CheckForGameEnd()` →
+	## `ShowChallengeScreen(SURVIVAL)`），所以只锁定操作 + 播完白场就交给 `finish_level()`
+	if _is_survival_level():
+		_lock_after_win()
+		await _fade_out_level()
 		return
 	var loot_def := _pick_level_loot(loot)
 	if loot_def == null:
@@ -2107,6 +2124,9 @@ func _ensure_fade_rect() -> ColorRect:
 ##
 ## 迷你游戏：只有首次解锁新内容的通关才进。
 func _should_show_award(result: Dictionary) -> bool:
+	## 生存没有战利品 / 颁奖屏：原版直接回挑战页（奖杯在卡片上出现）
+	if _is_survival_level():
+		return false
 	if _level_loot == null:
 		return false
 	if _entry.has("challenge_index"):
@@ -2170,12 +2190,24 @@ func finish_level() -> void:
 	if won:
 		_level_def.on_level_won(_flow)
 		if _entry.has("challenge_index"):
-			result = ChallengeProgress.complete(int(_entry["challenge_index"]),
-				_level_coins, _level_def.display_name)
+			var challenge_index := int(_entry["challenge_index"])
+			if _is_survival_level():
+				var survival := _flow as BattleFlowSurvival
+				result = ChallengeProgress.complete_survival(challenge_index,
+					survival.get_flags_completed() if survival != null else 0,
+					_level_coins, _level_def.display_name)
+			else:
+				result = ChallengeProgress.complete(challenge_index,
+					_level_coins, _level_def.display_name)
 		else:
 			result = AdventureProgress.complete_level(int(_entry.get("level", 0)), _level_coins)
 	else:
 		_level_def.on_level_lost(_flow)
+		## 生存打到一半输了也要落盘（原版 `SurvivalSaveScore()`：记到第几面旗）
+		if _is_survival_level() and _entry.has("challenge_index"):
+			var survival := _flow as BattleFlowSurvival
+			SurvivalProgress.save_score(int(_entry["challenge_index"]),
+				survival.get_flags_completed() if survival != null else 0)
 	var payload := {
 		"won": won,
 		"level": int(_entry.get("level", 0)),
@@ -2287,6 +2319,71 @@ func _on_final_wave_sound() -> void:
 ## 最后一波已经发完：清场判定归管理器（场上僵尸清光后判胜）
 func _on_all_waves_spawned() -> void:
 	pass
+
+
+#region 生存模式（旗间接续）
+## 本关是不是生存模式（5 场地 × 3 难度那 15 关）
+func _is_survival_level() -> bool:
+	return _level_def != null and _level_def.is_survival
+
+
+## 守住一面旗后的过场（`BattleEventStartBattle` 在 `flow.is_waiting_next_stage()` 时 await）
+##
+## 原版 `Board::FadeOutLevel()` 的生存分支 + `InitSurvivalStage()`：
+##   · 5 秒「更多僵尸即将到来！」+ `SOUND_HUGE_WAVE`，**不放**胜利音乐、不淡出棋盘；
+##   · 5 秒后清掉手上的卡 / 铲子，重开选卡界面（预选保留上一阶的卡组），
+##     再重播「准备…安放…植物」；
+## 草坪 / 阳光 / 小推车 / 卡槽余额一律不动 —— 所以这里只做表现，不碰管理器的实体。
+##
+## 与原版的差异：原版这段整个棋盘是冻住的（`GamePause` / `FreezeEffectsForCutscene`），
+## 本作没冻，天降阳光 / 植物产阳光在过场里照走（写进 `模块/生存模式.md`）。
+func run_survival_stage_interlude(_flow: BattleFlow) -> void:
+	if _leaving or _flow == null:
+		return
+	## 原版 `RefreshSeedPacketFromCursor()`：手里拿着的卡 / 铲子先放下
+	if _hand != null:
+		_hand.clear()
+	if _hud != null:
+		_hud.clear_shovel()
+	_operation_allowed = false
+	show_tutorial_hint("更多僵尸即将到来！")
+	_play_sfx(SFX_HUGE_WAVE)
+	Log.info("战斗场景：生存守住一面旗，%s 秒后换下一阶" % str(SURVIVAL_INTERLUDE_SECONDS))
+	await _wait(SURVIVAL_INTERLUDE_SECONDS)
+	if not is_instance_valid(self) or _leaving:
+		return
+	show_tutorial_hint("")
+	## 重选卡：原版 `ShowSeedChooserScreen()` 会把上一阶选的卡留在界面上
+	await begin_choose_card(_current_bank_cards())
+	if not is_instance_valid(self) or _leaving:
+		return
+	_operation_allowed = true
+	if _level_def != null and _level_def.can_play_ready_set_plant():
+		await play_ready_set_plant()
+
+
+## 下一阶开表：出怪计划按新一阶的允许表重生成，进度条从 0 重新画
+func _on_survival_next_stage(stage: int, _flags_completed: int) -> void:
+	if _spawner != null:
+		_spawner.rebuild_survival_stage(stage)
+	if _manager != null:
+		_manager.reset_mower_wave_history()
+	if _hud != null and _flow != null:
+		_hud.set_wave(0, _flow.wave_count)
+	Log.info("战斗场景：生存进入第 %d 阶" % (stage + 1))
+
+
+## 当前卡槽里的卡（生存重选卡时原样预选回去）
+func _current_bank_cards() -> Array[CardDef]:
+	var cards: Array[CardDef] = []
+	if _seed_bank == null:
+		return cards
+	for index in _seed_bank.get_count():
+		var card := _seed_bank.get_card(index)
+		if card != null:
+			cards.append(card)
+	return cards
+#endregion
 
 
 ## 拿起一张卡：做成手持物拿在鼠标上，点草坪种下（ESC 放下；右键不响应）
@@ -3607,6 +3704,11 @@ func _on_almanac_closed() -> void:
 ## 回主菜单
 func _return_to_menu() -> void:
 	if not _stop_battle():
+		return
+	## 生存（含输了以后的结算框「主菜单」）回生存页，原版 `ShowChallengeScreen(SURVIVAL)`
+	if _is_survival_level():
+		ChallengeScreen.requested_page = ChallengeDefs.PAGE_SURVIVAL
+		GlobalUtils.change_scene(BattleLauncher.CHALLENGE_SCREEN_PATH)
 		return
 	BattleLauncher.leave_to_start_menu()
 

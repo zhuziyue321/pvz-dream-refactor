@@ -67,13 +67,19 @@ static func trophies_needed() -> int:
 		return GOLD_SUNFLOWER_TROPHIES
 	var got := 0
 	for index in CHALLENGE_COUNT:
-		if profile.get_challenge_record(index) > 0:
+		if SurvivalProgress.is_survival_slot(index):
+			## 生存页四个空位没有关，不计奖杯
+			if SurvivalProgress.is_survival_index(index) and SurvivalProgress.is_beaten(index):
+				got += 1
+		elif profile.get_challenge_record(index) > 0:
 			got += 1
 	return maxi(GOLD_SUNFLOWER_TROPHIES - got, 0)
 
 
-## 挑战表下标对应的关卡 id；没实现返回空
+## 挑战表下标对应的关卡 id；没实现返回空（生存页 0~14 直接查 `SurvivalProgress`）
 static func get_level_id(challenge_index: int) -> StringName:
+	if SurvivalProgress.is_survival_index(challenge_index):
+		return SurvivalProgress.level_id(challenge_index)
 	return StringName(IMPLEMENTED_LEVELS.get(challenge_index, &""))
 
 

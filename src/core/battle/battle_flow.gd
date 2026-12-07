@@ -116,6 +116,8 @@ var wave_interval_seconds: float = WAVE_INTERVAL_SECONDS
 var wave_interval_range_seconds: float = WAVE_INTERVAL_RANGE_SECONDS
 ## 是否由流程自己发波（砸罐子关关掉：僵尸只从罐子里出来，`advance()` 不再数倒计时）
 var spawn_waves: bool = true
+## 最后一波是否出 `REANIM_FINAL_WAVE` 大字（生存模式每阶只是旗波，原版不出）
+var use_final_wave_banner: bool = true
 ## 战斗已进行时长（秒，只在 BATTLE 阶段累加）
 var elapsed: float = 0.0
 ## 最后一波是否已经发完
@@ -341,7 +343,7 @@ func _apply_wave_skip() -> void:
 ## 原版 `Board::NextWaveComing()`：最后一波大字 + 首波 / 旗帜波预告
 func _next_wave_coming() -> void:
 	var next_wave := wave + 1
-	if next_wave == wave_count:
+	if use_final_wave_banner and next_wave == wave_count:
 		_final_wave_sound_left = FINAL_WAVE_SOUND_DELAY_SECONDS
 		final_wave_incoming.emit()
 	next_wave_coming.emit(next_wave, is_flag_wave(next_wave))

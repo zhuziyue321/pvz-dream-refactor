@@ -21,7 +21,7 @@ class_name ZombieWaves
 ##
 ## 与原版的差异（都是因为本作还没接对应系统，写在这里免得重踩）：
 ##   · 割草机行保护（`mWaveRowGotLawnMowered`）没接 —— 选行在 `ZombieSpawner` 里均等随机；
-##   · 只覆盖冒险模式；生存 / 小游戏 / 传送带各有自己的出怪表，等模式移植再接；
+##   · 时间顺序之外的模式差异走 `opts`：生存的点数按跨阶波号算、无限关不补最后一波；
 ##   · 4-10 的雪人、5-10 的僵王不进自然出怪（关卡脚本的允许列表里本来也没有）；
 ##   · 旗帜波判定与 `BattleFlow.is_flag_wave()` 同源（首周目不足 10 波整关一旗、1-1 无旗）。
 
@@ -62,17 +62,25 @@ const ROOF_BLOCKED_IDS: Array[StringName] = [&"pvz:zomboni", &"pvz:bobsled"]
 ## [param is_flag] 用流程给的判定，保证出怪内容与进度条 / 大波提示一致；
 ## [param points_multiplier] 点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球等）；
 ## [param respect_first_wave] 随机抽怪是否看僵尸的 `first_wave`（挑战关允许列表直接全开）。
+## [param opts] 特殊模式的附加项（都可不传）：
+##   · `absolute_wave_index`：生存模式跨阶的 0 起波号（点数按它算，原版
+##     `mSurvivalStage * 每阶波数 + aWave`）；
+##   · `survival_points`：按生存的 `wave * 2 / 5 + 1` 算点数；
+##   · `allow_missing_fill`：最后一波是否补齐没出过的类型（生存无限关不补）。
 static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 		adventure_level: int, round_index: int,
 		wave_number: int, is_flag: bool, total_waves: int,
 		rng: RandomNumberGenerator = null, points_multiplier: float = 1.0,
-		respect_first_wave: bool = true) -> Array[StringName]:
+		respect_first_wave: bool = true, opts: Dictionary = {}) -> Array[StringName]:
 	var generator := rng
 	if generator == null:
 		generator = RandomNumberGenerator.new()
 		generator.randomize()
 	var wave_index := maxi(wave_number - 1, 0)
-	var points := base_wave_points(wave_index, round_index, adventure_level)
+	var absolute_index := int(opts.get("absolute_wave_index", -1))
+	var points_index := absolute_index if absolute_index >= 0 else wave_index
+	var points := base_wave_points(points_index, round_index, adventure_level,
+		bool(opts.get("survival_points", false)))
 	var ids: Array[StringName] = []
 
 	## 旗帜波：普僵 + 旗帜僵尸（原版先写死这两批，再让剩余点数随机）
@@ -107,7 +115,9 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 				and ids.size() < MAX_ZOMBIES_IN_WAVE:
 			ids.append(FINAL_BOSS_ZOMBIE)
 			points -= value_of(registries, FINAL_BOSS_ZOMBIE)
-		points -= _append_missing_types(registries, allowed, ids)
+		## 生存无限关不补（原版 `!IsSurvivalEndless` 才走 PutInMissingZombies）
+		if bool(opts.get("allow_missing_fill", true)):
+			points -= _append_missing_types(registries, allowed, ids)
 
 	## 剩余点数：按权重抽（先排掉买不起的，再抽 —— 原版 `PickZombieType()` 的做法）
 	while points > 0 and ids.size() < MAX_ZOMBIES_IN_WAVE:
@@ -122,10 +132,12 @@ static func build_wave(registries: ModRegistries, allowed: Array[StringName],
 
 ## 本波的基础点数：原版 `aZombiePoints`（未乘旗帜波 2.5 的那一份）
 ##
-## 原版三条分支在本作只剩前两条（生存 / 坚不可摧还没移植）：
-##   二周目冒险且不是 1-5 → `wave * 2 / 5 + 1`，其余 → `wave / 3 + 1`。
-static func base_wave_points(wave_index: int, round_index: int, adventure_level: int) -> int:
-	if round_index > 1 and adventure_level != 5:
+## 原版三条分支在本作只剩这几条：
+##   生存 → `wave * 2 / 5 + 1`（原版 `IsSurvivalMode()` 那一支，波号是跨阶累计的）；
+##   二周目冒险且不是 1-5 → 同上；其余 → `wave / 3 + 1`。
+static func base_wave_points(wave_index: int, round_index: int, adventure_level: int,
+		survival: bool = false) -> int:
+	if survival or (round_index > 1 and adventure_level != 5):
 		return floori(float(wave_index) * 2.0 / 5.0) + 1
 	return floori(float(wave_index) / 3.0) + 1
 

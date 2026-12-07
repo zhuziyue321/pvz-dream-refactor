@@ -16,11 +16,15 @@ const TABLE := &"battle_flow"
 #region 核心流程 id
 ## 冒险模式（本作唯一实现；其它模式以后要么复用、要么注册自己的流程）
 const ADVENTURE := &"pvz:adventure"
+## 生存模式（多阶 / 旗间不结算，见 `BattleFlowSurvival`）
+const SURVIVAL := &"pvz:survival"
 #endregion
 
 ## 核心流程的脚本路径（登记值里存它；取用走 AssetRegistry，不写裸 load）
 const ADVENTURE_SCRIPT := "res://src/core/battle/battle_flow.gd"
 const ADVENTURE_DISPLAY_NAME := "冒险模式"
+const SURVIVAL_SCRIPT := "res://src/core/battle/battle_flow_survival.gd"
+const SURVIVAL_DISPLAY_NAME := "生存模式"
 
 
 #region 登记
@@ -33,6 +37,11 @@ static func register_into(registries: ModRegistries) -> int:
 	if registries.register(TABLE, ADVENTURE, {
 		"script": ADVENTURE_SCRIPT,
 		"display_name": ADVENTURE_DISPLAY_NAME,
+	}):
+		registered += 1
+	if registries.register(TABLE, SURVIVAL, {
+		"script": SURVIVAL_SCRIPT,
+		"display_name": SURVIVAL_DISPLAY_NAME,
 	}):
 		registered += 1
 	return registered

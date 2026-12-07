@@ -147,6 +147,10 @@ func _build_wave_plan() -> void:
 	_wave_plan.clear()
 	if manager == null or manager.level == null:
 		return
+	## 生存：整关计划按「一阶一份」算，第 1 阶由这里建，后面每阶由 `rebuild_survival_stage()`
+	if manager.level.is_survival:
+		_build_survival_plan(0)
+		return
 	var total := _resolve_wave_count()
 	if total <= 0:
 		return
@@ -162,6 +166,44 @@ func _build_wave_plan() -> void:
 				wave, is_flag, total, _rng,
 				manager.level.zombie_points_multiplier,
 				manager.level.respect_zombie_first_wave),
+			wave, total, manager.round_index))
+
+
+## 生存换阶：按新一阶的允许表重生成整阶计划（原版 `InitSurvivalStage() → InitZombieWaves()`）
+##
+## 计划只覆盖「这一阶的 10 / 20 波」，波号 1 起；跨阶的波号只喂给点数公式，
+## 所以第 2 阶第 1 波的点数 = `(10) * 2 / 5 + 1`（普通），与原版一致。
+func rebuild_survival_stage(stage: int) -> void:
+	if manager == null or manager.level == null or not manager.level.is_survival:
+		return
+	_build_survival_plan(stage)
+	Log.info("出怪系统：生存第 %d 阶计划就绪（允许 %d 种 / %d 波）"
+		% [stage + 1, _allowed.size(), _wave_plan.size()])
+
+
+## 建某一阶的整阶计划
+func _build_survival_plan(stage: int) -> void:
+	_wave_plan.clear()
+	_wave_zombies.clear()
+	var total := _resolve_wave_count()
+	if total <= 0:
+		return
+	_allowed = manager.level.get_survival_allowed_zombies(_registries, stage)
+	var flow := manager.get_flow()
+	var endless := flow is BattleFlowSurvival and (flow as BattleFlowSurvival).endless
+	for wave in range(1, total + 1):
+		var is_flag := flow != null and flow.is_flag_wave(wave)
+		_wave_plan.append(manager.level.decorate_wave(
+			ZombieWaves.build_wave(_registries, _allowed,
+				manager.level.adventure_level, manager.round_index,
+				wave, is_flag, total, _rng,
+				manager.level.zombie_points_multiplier,
+				manager.level.respect_zombie_first_wave,
+				{
+					"absolute_wave_index": stage * total + wave,
+					"survival_points": true,
+					"allow_missing_fill": not endless,
+				}),
 			wave, total, manager.round_index))
 
 

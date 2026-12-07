@@ -54,4 +54,18 @@ func run(host: Node) -> void:
 		## 暂停面板打开时整棵树暂停（原版 `Board::Update()` 也停），波长 / 大波预告都该冻住
 		if host.get_tree().paused:
 			continue
+		if survival != null and survival.is_waiting_next_stage():
+			if not in_interlude:
+				in_interlude = true
+				if host.has_method("run_survival_stage_interlude"):
+					await host.run_survival_stage_interlude(survival)
+				else:
+					Log.error("战斗流程事件：宿主没有 run_survival_stage_interlude()，直接进下一阶")
+				if not is_instance_valid(host) or not host.is_inside_tree():
+					return
+				if host.has_method("is_flow_cancelled") and bool(host.is_flow_cancelled()):
+					return
+				survival.start_next_stage()
+				in_interlude = false
+			continue
 		flow.advance(host.get_process_delta_time())

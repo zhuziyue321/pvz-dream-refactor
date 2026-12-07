@@ -533,7 +533,8 @@ func _render_card(index: int) -> void:
 		elif ChallengeDefs.is_endless(index):
 			record_label.visible = true
 			if _page == ChallengeDefs.PAGE_SURVIVAL:
-				record_label.text = "最长波数\n记录： %d" % record
+				## 生存记录的单位是「守住的旗数」（原版 `Longest Streak` 也是旗），不是波
+				record_label.text = "最长记录\n%d 面旗" % record
 			else:
 				record_label.text = "1轮" if record == 1 else "%d轮" % record
 	elif needed > 0:
