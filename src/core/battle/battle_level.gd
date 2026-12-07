@@ -161,6 +161,8 @@ var conveyor_initial_cards: Array[StringName] = []
 ## 传送带从开转到来第一张卡的间隔（秒；原版 `mConveyorBeltCounter`，普通 400 tick，
 ## 小小大僵尸 200 tick）
 var conveyor_initial_delay: float = 4.0
+## 传送带补卡间隔倍率（1 = 原速；5-10 僵王战 0.5 = 出卡翻倍）
+var conveyor_interval_scale: float = 1.0
 ## 出怪点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球 / 小小大僵尸）
 var zombie_points_multiplier: float = 1.0
 ## 出怪整只缩放（原版 `mScaleZombie`）：1.0 = 原尺寸，小小大僵尸 0.5。
@@ -1035,6 +1037,16 @@ func on_level_won(_flow: BattleFlow) -> void:
 ## 本关失败
 func on_level_lost(_flow: BattleFlow) -> void:
 	pass
+
+
+## 传送带抽卡权重钩子：每抽一张调一次，返回这张卡本次的权重（0 = 本次不抽它）
+##
+## [param bank] 卡槽（可读 `conveyor_packet_count()` 数场上已有的同类卡）；
+## [param battlefield] 战斗管理器（可读 `get_plants()` 数场上空花盆）。
+## 默认原样放行；只有需要按场面调权重的关（5-10 僵王战）覆写。
+func conveyor_weight_for(_card_id: StringName, weight: int, _bank: SeedBank,
+		_battlefield: Node) -> int:
+	return weight
 #endregion
 
 

@@ -410,6 +410,43 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 
 
 #region 进度条（原版 `Board::DrawProgressMeter`）
+## 僵王模式（5-10）：进度条变血条，常显、不画僵尸头与旗帜
+var _boss_mode := false
+## 僵王血量比（1 = 满血）
+var _boss_ratio := 1.0
+
+
+## 切成僵王血条（进关时由宿主按 `is_final_boss` 给）
+func set_boss_mode(active: bool) -> void:
+	_boss_mode = active
+	if active:
+		_progress_enabled = true
+		_progress_head.hide()
+		_flag_layer.hide()
+		## 原版僵王血条偏红（`PROGRESS_METER` 的红色分段）：整体压一点绿蓝
+		_progress.modulate = Color(1.0, 0.72, 0.72)
+		## 等 `set_boss_health()` 拿到真实血量再画，避免开战前闪一条空槽
+		_progress.hide()
+		return
+	_sync_progress_visible()
+	if _progress.visible:
+		_refresh_progress()
+
+
+## 刷僵王血条（宿主每 `HUD_REFRESH_INTERVAL` 调一次）
+func set_boss_health(current: int, maximum: int) -> void:
+	if maximum <= 0:
+		## 还没登场 / 已经退场：整条不画（原版 `mProgressMeterWidth` 为 0）
+		_progress.hide()
+		return
+	_boss_ratio = clampf(float(current) / float(maximum), 0.0, 1.0)
+	if not _boss_mode:
+		return
+	_progress_enabled = true
+	_sync_progress_visible()
+	_refresh_progress()
+
+
 ## 每波写一次：进度段长度 + 僵尸头位置 + 旗帜升降
 func set_wave(wave: int, total: int) -> void:
 	_wave = maxi(wave, 0)
@@ -430,12 +467,12 @@ func set_progress_visible(value: bool) -> void:
 
 ## 原版 `HasProgressMeter()` 还要求 `mProgressMeterWidth != 0`：第一波出来之前整条不画
 func _sync_progress_visible() -> void:
-	_progress.visible = _progress_enabled and _wave > 0
+	_progress.visible = _progress_enabled and (_wave > 0 or _boss_mode)
 
 
 func _refresh_progress() -> void:
 	var total := maxi(_wave_total, 1)
-	var ratio := clampf(float(_wave) / float(total), 0.0, 1.0)
+	var ratio := _boss_ratio if _boss_mode else clampf(float(_wave) / float(total), 0.0, 1.0)
 	var clip := METER_FILL_MAX * ratio
 	_progress_fill.visible = clip >= 0.5
 	_progress_fill.position.x = METER_FILL_RIGHT - clip
@@ -443,6 +480,8 @@ func _refresh_progress() -> void:
 	var atlas := _progress_fill.texture as AtlasTexture
 	if atlas != null:
 		atlas.region = Rect2(METER_FILL_RIGHT - clip, METER_FRAME_HEIGHT, clip, METER_FRAME_HEIGHT)
+	if _boss_mode:
+		return
 	_progress_head.position.x = lerpf(METER_HEAD_RIGHT, METER_HEAD_LEFT, ratio)
 	for entry: Dictionary in _flags:
 		var pole := entry["pole"] as TextureRect

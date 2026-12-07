@@ -47,6 +47,12 @@ var conveyor_offsets: Array[float] = []
 var conveyor_version: int = 0
 ## 传送带是否暂停：原版 `mConveyorBeltCounter` 从开战才走，过场 / 铲子教学期间皮带不动
 var conveyor_paused: bool = false
+## 补卡间隔倍率（1 = 原速；僵王战 0.5 = 出卡翻倍）
+var conveyor_interval_scale: float = 1.0
+## 抽卡前的权重钩子：`Callable(card_id, weight, bank, battlefield) -> int`（0 = 本次不抽）
+var conveyor_weight_rule: Callable = Callable()
+## 权重钩子读场面用的战斗管理器（由宿主在 `setup_conveyor()` 后注入）
+var conveyor_context: Node = null
 
 ## 每张卡的基准 X（原版 `Board::GetSeedPacketPositionX()` 的传送带分支：
 ## `theIndex * 50 + 91`）
@@ -157,13 +163,14 @@ func _advance_conveyor(delta: float) -> void:
 ## 下一张卡要等多久（原版按当前张数分档：≤4 张 4 秒，5~6 张 4.25，7~8 张 5，>8 张 10）
 func _conveyor_interval() -> float:
 	var count := packets.size()
+	var interval := 4.0
 	if count > 8:
-		return 10.0
-	if count > 6:
-		return 5.0
-	if count > 4:
-		return 4.25
-	return 4.0
+		interval = 10.0
+	elif count > 6:
+		interval = 5.0
+	elif count > 4:
+		interval = 4.25
+	return interval * maxf(conveyor_interval_scale, 0.01)
 
 
 ## 往传送带末尾加一张卡；新卡从右侧滑入

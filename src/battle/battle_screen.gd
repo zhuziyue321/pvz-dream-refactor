@@ -573,6 +573,10 @@ func _create_seed_bank() -> void:
 				_level_def.conveyor_initial_delay):
 			_seed_bank = null
 			return
+		## 僵王战：补卡翻倍 + 按场面调权重（规则写在关卡脚本 `conveyor_weight_for()`）
+		_seed_bank.conveyor_interval_scale = _level_def.conveyor_interval_scale
+		_seed_bank.conveyor_weight_rule = Callable(_level_def, "conveyor_weight_for")
+		_seed_bank.conveyor_context = _manager
 		Log.info("战斗场景：传送带卡槽就绪（卡池 %d 张 / 开局 %d 张）"
 			% [pool.size(), initial.size()])
 		return
@@ -606,6 +610,9 @@ func _create_hud() -> bool:
 	_hud.packet_rejected.connect(_on_packet_rejected)
 	_hud.menu_pressed.connect(_open_pause_menu)
 	_hud.shovel_toggled.connect(_on_shovel_toggled)
+	## 僵王关：进度条改画 boss 血条（常显、不画僵尸头与旗帜）
+	if _level_def.is_final_boss:
+		_hud.set_boss_mode(true)
 	return true
 
 
@@ -2593,6 +2600,9 @@ func _refresh_hud() -> void:
 	_hud.set_wave(_flow.wave, _flow.wave_count)
 	## 原版 `HasProgressMeter()`：`mProgressMeterWidth` 为 0（第一波没出来）时整条不画
 	_hud.set_progress_visible(_flow.wave_count > 0 and _flow.wave > 0)
+	## 僵王战：没有波次，进度条改画僵王血条
+	if _level_def != null and _level_def.is_final_boss and _manager != null:
+		_hud.set_boss_health(_manager.get_boss_health(), _manager.get_boss_max_health())
 
 
 ## 播一条音效（走 `AssetRegistry` 缓存 + 音效池）
@@ -3051,6 +3061,9 @@ func setup_conveyor(cards: Array[StringName] = [], weights: Array[Dictionary] = 
 	if not _seed_bank.setup_conveyor(pool, use_weights, initial, delay):
 		Log.error("战斗场景：传送带装配失败（卡池为空）")
 		return
+	_seed_bank.conveyor_interval_scale = _level_def.conveyor_interval_scale
+	_seed_bank.conveyor_weight_rule = Callable(_level_def, "conveyor_weight_for")
+	_seed_bank.conveyor_context = _manager
 	## 卡槽栏按新内容重建（`BattleHud.setup()` 会先摘掉旧的那一份）
 	if _hud != null:
 		_hud.setup(_seed_bank)
@@ -3064,6 +3077,13 @@ func start_conveyor() -> void:
 		Log.warn("战斗场景：本关不是传送带，start_conveyor 被跳过")
 		return
 	_seed_bank.set_conveyor_paused(false)
+
+
+## 开战事件调：僵王关让 boss 登场（非 boss 关什么都不做）
+func spawn_final_boss() -> void:
+	if _manager == null or _level_def == null or not _level_def.is_final_boss:
+		return
+	_manager.spawn_final_boss()
 
 
 ## 起本关的暴雨夜（4-10）：雨 + 黑幕/闪电，原版 `Challenge::UpdateStormyNight()`

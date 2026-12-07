@@ -354,6 +354,8 @@ var imp: ZombieImpComponent = null
 var ladder: ZombieLadderComponent = null
 ## 爬梯：任何地面僵尸遇到已架好的梯子都从上面翻过去（全类型都挂）
 var climb: ZombieClimbComponent = null
+## 僵王博士（原版 `Zombie::UpdateBoss()`；只有 `pvz:boss` 会建）
+var boss: ZombieBossComponent = null
 
 ## 是否处于「空中形态」（气球：受击框抬高 30 px、只吃 DAMAGES_FLYING）
 var _airborne := false
@@ -655,6 +657,14 @@ func _setup_behavior() -> void:
 		add_child(imp)
 		imp.setup(self)
 
+	## 僵王：本体不走路不啃食，全部招式都在组件状态机里（见 `ZombieBossComponent`）
+	if definition.is_boss():
+		set_eat_blocked(true)
+		boss = ZombieBossComponent.new()
+		boss.name = "BossComponent"
+		add_child(boss)
+		boss.setup(self)
+
 	## 动画已经在 `_setup_entity()` 里挂好，这里只接计时器；它排在 Animator 之后，
 	## 每帧由它的 `_process()` 在播放器推进完再写闪白 / 回弹参数
 	hit_flash = ZombieHitFlashComponent.new()
@@ -802,7 +812,11 @@ func _ready() -> void:
 	super()
 	set_facing(-1)
 	if definition != null:
-		play_walk()
+		## 僵王没有 walk 段：由行为组件直接播入场，不先播走路（原版 `BossSpawn()`）
+		if boss == null:
+			play_walk()
+		else:
+			boss.begin()
 		_install_flag_pole()
 		if dancer != null:
 			dancer.begin()
@@ -1571,6 +1585,9 @@ func play_dance_raise() -> bool:
 ## 照 `Zombie::GetZombieAttackRect()`：走回头时按 `mWidth` 镜像、再叠 `mBodyY`（出土时框跟着沉下去）。
 ## 返回的是**相对僵尸原点**的框，调用方自己加 `position`。
 func get_attack_rect() -> Rect2:
+	## 僵王没有攻击框（原版 `mZombieAttackRect` 留空）：踩踏 / 吐球都按自己的判定走
+	if is_boss():
+		return Rect2()
 	var rect: Rect2
 	if definition != null and definition.is_pole_vaulter() and not _vaulted:
 		rect = definition.vault_rect
@@ -2090,6 +2107,9 @@ func _set_ice_tint(on: bool) -> void:
 ##     本作出土**只裁画面**（`_apply_rise_clip()`），框仍按全长算 —— `effected_by_damage()` 已经
 ##     把 `RISE` 归到「走 OFF_GROUND 才吃」，那一截漏判与否都不影响能不能被打。先不削。
 func get_zombie_rect() -> Rect2:
+	## 僵王：原版身体框硬编码 `Rect(700, 80, 90, 430)`，与 `mPos` 绑定，不吃缩放 / 沉地
+	if is_boss():
+		return Rect2(position + Vector2(700.0, 80.0), Vector2(90.0, 430.0))
 	var rect := ZOMBIE_RECT
 	if _airborne and definition != null and definition.air_zombie_rect.size != Vector2.ZERO:
 		rect = definition.air_zombie_rect
@@ -2399,6 +2419,9 @@ func effected_by_damage(damage_flags: int) -> bool:
 			return false
 	elif mind_controlled:
 		return false
+	## 僵王：只有低头的三个相位吃伤害（原版 `EffectedByDamage()` 按 `mBossPhase` 拦）
+	if boss != null:
+		return is_alive() and boss.is_vulnerable()
 	## 原版：`PHASE_POLEVAULTER_IN_VAULT` / `PHASE_RISING_FROM_GRAVE` 要 `DAMAGES_OFF_GROUND` 才吃伤害
 	if (state == State.VAULT or state == State.RISE) \
 			and not (damage_flags & DamageRangeFlags.OFF_GROUND):
@@ -2467,6 +2490,9 @@ func take_body_damage(amount: int, damage_type: StringName = DamageKeys.TYPE_LOS
 ## 护甲把这一发吃干净（返回 0）时本体血量不动，也不会掉胳膊 / 掉头 —— 那在 `_on_damaged()` 里判。
 func _modify_damage(damage: Dictionary) -> int:
 	var amount := DamageKeys.amount(damage)
+	## 僵王：血量封在 1，且只有易伤窗口吃伤害（原版 `BossModifyDamage()`）
+	if boss != null:
+		return boss.modify_damage(amount)
 	## 气球：先吃气球血（原版 `TakeDamage()` 里 `if (IsFlying()) TakeFlyingDamage()` 排在最前）
 	if balloon != null and balloon.is_flying_phase():
 		var remaining_fly := balloon.take_flying_damage(amount)
@@ -2505,7 +2531,7 @@ func _on_damaged(damage: Dictionary) -> void:
 	## 伤害数字：残血流失（每 0.05 秒一发）不弹，避免掉头后刷屏
 	if StringName(damage.get(DamageKeys.TYPE, DamageKeys.TYPE_NORMAL)) != DamageKeys.TYPE_LOSS:
 		_show_damage_number(DamageKeys.amount(damage))
-	if applied > 0:
+	if applied > 0 and boss == null:
 		_update_damage_states()
 	## 附加效果：减速骑在伤害上（寒冰豌豆），是字典的顶层键 `pvz:chill`；
 	## 护甲吃干净也照样减速（原版 chill 与扣血分开结算）

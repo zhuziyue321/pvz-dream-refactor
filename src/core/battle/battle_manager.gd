@@ -123,6 +123,8 @@ var _ended_emitted := false
 var _closing := false
 ## 出怪入场位置随机（原版 `Rand(ZOMBIE_START_RANDOM_OFFSET)`）
 var _spawn_rng := RandomNumberGenerator.new()
+## 僵王（`is_final_boss` 关才有；死亡演出由它自己的组件收尾）
+var _boss: Zombie = null
 
 
 #region 装配 / 生命周期
@@ -161,6 +163,7 @@ func setup(level_def: BattleLevel, scene_setting: BattleSceneSetting,
 	_rake_placed = false
 	_mower_wave_by_lane.clear()
 	_spawned_zombies = 0
+	_boss = null
 	_started_emitted = false
 	_finished_emitted = false
 	_ended_emitted = false
@@ -1414,6 +1417,185 @@ func _apply_level_zombie_scale(zombie: Zombie) -> void:
 	if level == null or is_equal_approx(level.zombie_scale, 1.0):
 		return
 	zombie.set_body_scale(level.zombie_scale)
+
+
+#region 僵王（冒险 5-10）
+## 僵王出生点：原版 `mPosX = mPosY = 0`，活动框在 `Rect(700, 80, 90, 430)`
+const BOSS_POSITION := Vector2.ZERO
+## 僵王吐球的起点（原版 `x = 455`，y 再往上抬 90 px）
+const BOSS_BALL_X := 455.0
+const BOSS_BALL_Y_OFFSET := -90.0
+
+
+## 开战即让僵王登场（`battle_event_start_battle` 在 `flow.start_battle()` 之后调）
+##
+## 生成位置 / 层级 / 服务注入都在这里定：组件只拿 Callable，不反向 import 本类。
+func spawn_final_boss() -> Zombie:
+	if _closing or level == null or not level.is_final_boss:
+		return null
+	if _boss != null and is_instance_valid(_boss) and _boss.is_alive():
+		return _boss
+	var zombie := ZombieRegistry.create_zombie(registries, &"pvz:boss")
+	if zombie == null:
+		Log.error("战斗管理器：僵王建不出来（`pvz:boss` 缺失）")
+		return null
+	zombie.set_shadow_night(is_night_stage())
+	zombie.set_cell(0)
+	zombie.position = BOSS_POSITION
+	zombie.z_index = ZombieBossComponent.TOP_Z_INDEX
+	if zombie.boss == null:
+		Log.error("战斗管理器：僵王没挂上行为组件")
+		zombie.free()
+		return null
+	zombie.boss.configure(_boss_services(), level.boss_zombie_pool)
+	_register_zombie(zombie)
+	_boss = zombie
+	Log.info("战斗管理器：僵王登场（血量 %d）" % zombie.get_health())
+	return zombie
+
+
+## 场上的僵王（死掉 / 没出生为 null）
+func get_boss() -> Zombie:
+	if _boss != null and is_instance_valid(_boss) and _boss.is_alive():
+		return _boss
+	return null
+
+
+## 僵王血量（0 = 没出生）
+func get_boss_health() -> int:
+	var zombie := get_boss()
+	return zombie.get_health() if zombie != null else 0
+
+
+## 僵王血量上限（HUD 画比例用）
+func get_boss_max_health() -> int:
+	var zombie := get_boss()
+	if zombie == null:
+		return 0
+	return zombie.get_max_health()
+
+
+func _boss_services() -> Dictionary:
+	return {
+		&"has_plants": Callable(self, "boss_has_plants"),
+		&"squish_plants": Callable(self, "boss_squish_plants"),
+		&"spawn_zombie": Callable(self, "spawn_boss_zombie"),
+		&"spawn_bungee": Callable(self, "spawn_boss_bungee"),
+		&"spawn_ball": Callable(self, "spawn_boss_ball"),
+		&"kill_all": Callable(self, "burn_all_zombies_except_boss"),
+		&"boss_defeated": Callable(self, "_on_boss_defeated"),
+	}
+
+
+## 场上空花盆数（格子里只有花盆一株；5-10 传送带调权重用）
+func count_empty_flower_pots() -> int:
+	var count := 0
+	for stack: Array in _plant_cells.values():
+		if stack.size() != 1:
+			continue
+		var plant := stack[0] as Plant
+		if plant != null and is_instance_valid(plant) and plant.is_alive() \
+				and plant.id == &"pvz:flower_pot":
+			count += 1
+	return count
+
+
+## 一段矩形范围内还有没有活植物（原版 `BossCanStompRow()` 的 `HasPlant`）
+func boss_has_plants(lane_from: int, lane_to: int, col_from: int, col_to: int) -> bool:
+	for lane in range(lane_from, lane_to + 1):
+		for col in range(col_from, col_to + 1):
+			for plant: Plant in get_plants_at(lane, col):
+				if is_instance_valid(plant) and plant.is_alive():
+					return true
+	return false
+
+
+## 踩踏 / 砸车：把矩形范围内的植物连带花盆一起压死（原版 `KillAllPlantsNearMissile` 同类）
+func boss_squish_plants(lane_from: int, lane_to: int, col_from: int, col_to: int) -> void:
+	for lane in range(lane_from, lane_to + 1):
+		for col in range(col_from, col_to + 1):
+			for plant: Plant in get_plants_at(lane, col):
+				if is_instance_valid(plant) and plant.is_alive():
+					plant.die()
+
+
+## 僵王召唤：落点是固定 `x`（原版 `mPosX = 600`），走召唤通道（不随机错开、计入存活表）
+func spawn_boss_zombie(zombie_id: StringName, lane: int, x: float) -> Zombie:
+	return spawn_summoned_zombie(zombie_id, lane, Vector2(x, 0.0))
+
+
+## 僵王蹦极：三只分别吊到 `col` / `col+1` / `col+2`，行优先挑这一列有植物的
+func spawn_boss_bungee(col: int) -> Zombie:
+	if _closing:
+		return null
+	var row := _boss_bungee_row(col)
+	if row < 0:
+		row = _spawn_rng.randi_range(0, maxi(get_row_count() - 1, 0))
+	var zombie := ZombieRegistry.create_zombie(registries, &"pvz:bungee")
+	if zombie == null or zombie.bungee == null:
+		return null
+	zombie.set_shadow_night(is_night_stage())
+	zombie.from_wave = 0
+	zombie.set_cell(row)
+	zombie.bungee.target_cell = Vector2i(col, row)
+	var x := 700.0
+	var y := float(row) * 100.0
+	if map != null:
+		y = map.get_zombie_y(x, row)
+	zombie.position = Vector2(x, y)
+	_register_zombie(zombie)
+	return zombie
+
+
+## 这一列最靠前的一株植物在哪一行（没有植物返回 -1）
+func _boss_bungee_row(col: int) -> int:
+	for row in get_row_count():
+		for plant: Plant in get_plants_at(row, col):
+			if is_instance_valid(plant) and plant.is_alive():
+				return row
+	return -1
+
+
+## 吐球：火 / 冰各半由组件决定，这里只管建球、摆起点
+func spawn_boss_ball(fire: bool, lane: int) -> BossBall:
+	if _closing or lane < 0 or lane >= get_row_count():
+		return null
+	var ball := BossBall.new()
+	ball.setup(fire, lane)
+	ball.squish_service = Callable(self, "squish_plants_at_ball")
+	var y := float(lane) * 100.0
+	if map != null:
+		y = map.get_zombie_y(BOSS_BALL_X, lane)
+	ball.position = Vector2(BOSS_BALL_X, y + BOSS_BALL_Y_OFFSET)
+	get_battlefield().add_child(ball)
+	return ball
+
+
+## 火 / 冰球压植物：球心与本行植物框中心横向差 ≤ `BossBall.SQUISH_HALF_WIDTH`
+func squish_plants_at_ball(lane: int, x: float) -> void:
+	for plant: Plant in _plants:
+		if not is_instance_valid(plant) or not plant.is_alive():
+			continue
+		var rect := plant.get_collision_rect()
+		if absf(rect.get_center().x - x) <= BossBall.SQUISH_HALF_WIDTH \
+				and x >= rect.position.x - 20.0 and x <= rect.position.x + rect.size.x + 20.0:
+			plant.die()
+
+
+## 僵王开死亡演出时清场（原版 `BossStartDeath()` 烧掉除自己以外的所有僵尸）
+func burn_all_zombies_except_boss() -> void:
+	## 复制一份再遍历：`die()` 会走 `_zombies` 的摘除回调，直接遍历会漏掉后面的
+	for zombie: Zombie in _zombies.duplicate():
+		if zombie == _boss or not is_instance_valid(zombie) or not zombie.is_alive():
+			continue
+		zombie.die(DeathMethods.ASH)
+
+
+## 僵王头收回完毕：本关判胜（胜负不再看波次）
+func _on_boss_defeated() -> void:
+	if flow != null and flow.is_running():
+		flow.finish_battle()
+#endregion
 
 
 ## 让本场小推车从屏幕外依次滚进来（按行从下到上发车，间隔 0.05 秒）

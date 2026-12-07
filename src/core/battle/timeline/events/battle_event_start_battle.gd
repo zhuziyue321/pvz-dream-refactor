@@ -35,6 +35,15 @@ func run(host: Node) -> void:
 
 	flow.start_battle()
 
+	## 僵王战：本关不自然出怪，boss 由开战这一刻登场（原版 `boss_spawn_wave = 0`）
+	if host.has_method("spawn_final_boss"):
+		host.spawn_final_boss()
+
+	## 生存：一关多阶，每阶清完先等宿主演「更多僵尸即将到来 + 重选卡」，再进下一阶。
+	## 这一步夹在同一个循环里，所以草坪 / 阳光 / 小推车的状态天然不断（不重进场景）。
+	var survival := flow as BattleFlowSurvival
+	var in_interlude := false
+
 	## 每帧推进一步；倒计时归流程，事件只负责「什么时候算打完」
 	while flow.is_running():
 		await host.get_tree().process_frame

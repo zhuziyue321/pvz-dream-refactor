@@ -28,9 +28,11 @@ const BACKYARD := &"pvz:backyard"
 const FOG := &"pvz:fog"
 const ROOF := &"pvz:roof"
 const MOON_ROOF := &"pvz:moon_roof"
+## 最终 boss（5-10）：夜屋顶 + `background6boss`，几何与屋顶逐格相同
+const BOSS := &"pvz:boss"
 
 const ALL_IDS: Array[StringName] = [
-	FRONT_DAY, FRONT_NIGHT, BACKYARD, FOG, ROOF, MOON_ROOF,
+	FRONT_DAY, FRONT_NIGHT, BACKYARD, FOG, ROOF, MOON_ROOF, BOSS,
 ]
 #endregion
 
@@ -40,6 +42,8 @@ const BG_FRONT_NIGHT := "res://pak/images/background2.jpg"
 const BG_BACKYARD := "res://pak/images/background3.jpg"
 const BG_FOG := "res://pak/images/background4.jpg"
 const BG_ROOF := "res://pak/images/background5.jpg"
+## 僵王关专属夜景（原版 `IMAGE_BACKGROUND6BOSS`，带月亮 / 星空）
+const BG_BOSS := "res://pak/images/background6boss.jpg"
 #endregion
 
 #region 地图场景（一图一个；场景只有四层容器 + 底图，逻辑在 `BattleMap`）
@@ -49,6 +53,8 @@ const MAP_BACKYARD := "res://src/battle/maps/backyard.tscn"
 const MAP_FOG := "res://src/battle/maps/fog.tscn"
 const MAP_ROOF := "res://src/battle/maps/roof.tscn"
 const MAP_MOON_ROOF := "res://src/battle/maps/moon_roof.tscn"
+## 僵王关：同一套屋顶几何，只把底图换成 `background6boss`
+const MAP_BOSS := "res://src/battle/maps/boss.tscn"
 #endregion
 
 ## 月夜屋顶没有专属底图（DLC 素材不在仓库），用屋顶底图压暗 + 偏蓝模拟夜色。
@@ -112,10 +118,12 @@ static func build_all() -> Array[BattleSceneSetting]:
 		_make(FOG, "后院·浓雾", BattleSceneSetting.Stage.POOL,
 			POOL_ROW_TERRAIN, false, true, false, true, BG_FOG, MAP_FOG),
 		_make(ROOF, "屋顶·白天", BattleSceneSetting.Stage.ROOF,
-			ROOF_ROW_TERRAIN, true, false, true, false, BG_ROOF, MAP_ROOF),
+			ROOF_ROW_TERRAIN, true, false, true, true, BG_ROOF, MAP_ROOF),
 		_make(MOON_ROOF, "月夜屋顶", BattleSceneSetting.Stage.ROOF,
-			ROOF_ROW_TERRAIN, false, false, false, false, BG_ROOF, MAP_MOON_ROOF,
+			ROOF_ROW_TERRAIN, false, false, false, true, BG_ROOF, MAP_MOON_ROOF,
 			MOON_ROOF_TINT),
+		_make(BOSS, "屋顶·僵王", BattleSceneSetting.Stage.ROOF,
+			ROOF_ROW_TERRAIN, false, false, false, true, BG_BOSS, MAP_BOSS),
 	]
 
 
