@@ -34,6 +34,12 @@ var packets: Array[SeedPacketState] = []
 ## 当前拿起的卡槽下标（-1 = 空手）
 var selected_index: int = -1
 
+## `card.use_check` 的结果缓存：`index -> {sig, ignored}`
+##
+## UI 每帧读 [method is_use_ignored]，不能每帧问模组；按「冷却中 / 可支配阳光」这两类
+## 稳定状态缓存，状态变了才重新发事件。
+var _use_check_cache: Dictionary = {}
+
 #region 传送带（原版 `SeedBank::mConveyorBelt`）
 ## 传送带模式：卡片不要阳光、不进冷却，按时间从右侧滑入
 var is_conveyor: bool = false
@@ -47,12 +53,15 @@ var conveyor_offsets: Array[float] = []
 var conveyor_version: int = 0
 ## 传送带是否暂停：原版 `mConveyorBeltCounter` 从开战才走，过场 / 铲子教学期间皮带不动
 var conveyor_paused: bool = false
-## 补卡间隔倍率（1 = 原速；僵王战 0.5 = 出卡翻倍）
+## 补卡间隔倍率（1 = 原速；5-10 僵王战 0.875，原版 `aConveyorSpeedMultiplier`）
 var conveyor_interval_scale: float = 1.0
 ## 抽卡前的权重钩子：`Callable(card_id, weight, bank, battlefield) -> int`（0 = 本次不抽）
 var conveyor_weight_rule: Callable = Callable()
 ## 权重钩子读场面用的战斗管理器（由宿主在 `setup_conveyor()` 后注入）
 var conveyor_context: Node = null
+## 上一张放上传送带的卡（原版 `SeedBank::mLastConveyorSeedType`；5-10 的权重规则
+## 用它做「连出两张同样的 → 后一张减半」）
+var last_conveyor_card: StringName = &""
 
 ## 每张卡的基准 X（原版 `Board::GetSeedPacketPositionX()` 的传送带分支：
 ## `theIndex * 50 + 91`）
@@ -84,6 +93,7 @@ func setup(cards: Array[CardDef], starting_sun: int) -> bool:
 	conveyor_version += 1
 	sun = clampi(starting_sun, 0, SUN_CAP)
 	pending_sun = 0
+	_use_check_cache.clear()
 	for card: CardDef in cards:
 		if card == null:
 			continue
@@ -110,6 +120,7 @@ func setup_conveyor(pool: Array[CardDef], weights: Array[Dictionary],
 	sun = 0
 	pending_sun = 0
 	is_conveyor = true
+	_use_check_cache.clear()
 	conveyor_pool = pool.duplicate()
 	conveyor_weights = weights.duplicate(true)
 	conveyor_offsets.clear()
@@ -145,6 +156,7 @@ func advance(delta: float) -> void:
 		return
 	for i in packets.size():
 		if packets[i].advance(delta):
+			_use_check_cache.erase(i)
 			packet_ready.emit(i)
 
 
@@ -186,6 +198,7 @@ func _append_conveyor_card(card: CardDef) -> void:
 		offset = maxf(offset, conveyor_offsets[index - 1] + CONVEYOR_MIN_GAP)
 	packets.append(packet)
 	conveyor_offsets.append(maxf(offset, 0.0))
+	last_conveyor_card = card.id
 	conveyor_version += 1
 
 
@@ -240,6 +253,8 @@ func set_sun(value: int) -> void:
 	if next == sun:
 		return
 	sun = next
+	## 可支配阳光变了：放行结论可能变，全部重问（下一次 UI 读时按新状态问一次）
+	_use_check_cache.clear()
 	sun_changed.emit(sun)
 
 
@@ -255,7 +270,11 @@ func get_available_sun() -> int:
 
 ## 一颗阳光被点走、开始飞向卡槽：先记进「在途」
 func add_pending_sun(amount: int) -> void:
+	if amount == 0:
+		return
 	pending_sun = maxi(pending_sun + amount, 0)
+	## 可支配阳光变了（在途也算）：放行结论可能变
+	_use_check_cache.clear()
 
 
 ## 一颗阳光飞到卡槽：从「在途」转进余额，并让刚够买的卡闪一下
@@ -344,7 +363,16 @@ func is_use_ignored(index: int) -> bool:
 
 
 ## 发 `card.use_check`：任一监听把 `ignored` 置 true 就算放行
+##
+## 结果按「冷却中 / 可支配阳光」缓存：UI 每帧读 [method is_use_ignored] 也只会在状态变化时
+## 真正问一次模组。没有监听者时直接返回 false（连 payload 都不构造）。
 func _ask_use_check(index: int, packet: SeedPacketState, reason: String) -> bool:
+	if not CoreEvents.has_listeners(CoreEvents.CARD_USE_CHECK):
+		return false
+	var sig := _use_check_signature(packet)
+	var cached: Variant = _use_check_cache.get(index)
+	if cached is Dictionary and String(cached.get("sig", "")) == sig:
+		return bool(cached.get("ignored", false))
 	var result := CoreEvents.emit(CoreEvents.CARD_USE_CHECK, {
 		"index": index,
 		"card": packet.card,
@@ -352,7 +380,18 @@ func _ask_use_check(index: int, packet: SeedPacketState, reason: String) -> bool
 		"reason": reason,
 		"ignored": false,
 	})
-	return bool(result.get("ignored", false))
+	var ignored := CoreEvents.get_flag(result, CoreEvents.KEY_IGNORED)
+	_use_check_cache[index] = {"sig": sig, "ignored": ignored}
+	return ignored
+
+
+## 放行结论的缓存签名：冷却中按「卡 + 冷却」算，阳光不足按「卡 + 可支配」算
+##
+## 冷却剩余秒数不进签名 —— 否则每帧都变、缓存全失效；冷却完 / 阳光变都会换签名。
+func _use_check_signature(packet: SeedPacketState) -> String:
+	if not packet.is_ready():
+		return "cooldown|%s" % String(packet.card.id)
+	return "sun|%s|%d" % [String(packet.card.id), get_available_sun()]
 
 
 ## 点卡：没拿起就拿起，已拿起同一张就放下；点不动时返回 false（原因走 `get_reject_reason()`）
@@ -382,16 +421,24 @@ func clear_selection() -> void:
 ## 与状态展示，不调本方法。
 ## 被模组放行（[method is_use_ignored]）的卡同样走这里：阳光照扣（可能透支成负数）、
 ## 冷却照走 —— 放行的是「拦截」，不是「消耗」。
-func try_use(index: int) -> bool:
+##
+## [param sun_cost] >= 0 时按这个值扣（`battle.plant_placing` 允许模组改费用）；
+## 小于 0 用卡片自己的价格。
+func try_use(index: int, sun_cost: int = -1) -> bool:
 	if not can_use(index):
 		return false
 	if is_conveyor:
 		return _use_conveyor_card(index)
 	var packet := packets[index]
+	var cost := packet.card.sun_cost if sun_cost < 0 else sun_cost
+	## 模组抬高费用后可能变得买不起；放行（创造模式）的卡仍按原口径允许透支
+	if cost > 0 and get_available_sun() < cost and not is_use_ignored(index):
+		return false
 	## 照原版 `TakeSunMoney()`：只看可支配够不够，直接扣 `sun`（可能短暂透支成负数，
 	## 那颗在途阳光到账时补回来）
-	set_sun(sun - packet.card.sun_cost)
+	set_sun(sun - cost)
 	packet.start_cooldown(packet.card.refresh_seconds)
+	_use_check_cache.erase(index)
 	if selected_index == index:
 		selected_index = -1
 		selection_changed.emit(selected_index)

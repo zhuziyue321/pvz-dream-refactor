@@ -174,7 +174,7 @@ var conveyor_initial_cards: Array[StringName] = []
 ## 传送带从开转到来第一张卡的间隔（秒；原版 `mConveyorBeltCounter`，普通 400 tick，
 ## 小小大僵尸 200 tick）
 var conveyor_initial_delay: float = 4.0
-## 传送带补卡间隔倍率（1 = 原速；5-10 僵王战 0.5 = 出卡翻倍）
+## 传送带补卡间隔倍率（1 = 原速；5-10 僵王战 0.875，原版 `aConveyorSpeedMultiplier`）
 var conveyor_interval_scale: float = 1.0
 ## 出怪点数倍率（原版 `aZombiePoints *= 4` 的坚果保龄球 / 小小大僵尸）
 var zombie_points_multiplier: float = 1.0

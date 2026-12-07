@@ -9,18 +9,22 @@ extends Node
 ##   · 站位固定在 `(0, 0)`（活动框 `(700, 80, 90, 430)` 直接写在 `Zombie.get_zombie_rect()`）；
 ##   · 只在低头三相位（`HEAD_IDLE_BEFORE` / `HEAD_SPIT` / `HEAD_IDLE_AFTER`）吃伤害，
 ##     且血量封在 1，最后一下要等下一次低头才炸（`Zombie::EffectedByDamage()` / `mBodyHealth == 1`）；
-##   · 机甲破损阈值 20000 / 10000（50% / 25%），换阶段立刻砸一次车；
+##   · 机甲破损阈值 20000 / 10000（50% / 25%），换阶段立刻蹦极 / 砸车，**踩踏要等砸车落地才解锁**
+##     （`BossRVLanding()` 的 `mBossStompCounter = 4000`）；
+##   · 四个节拍器全按原版 tick 折算（100 tick = 1 秒）：召唤 4.5~5.5 / 3.5~4.5 / 1.5~2.5 秒按阶段变，
+##     低头 40~50 秒，蹦极 40~50 秒，踩踏 55~65 秒；冰封期间四个计数器都停（`UpdateBoss()` 的
+##     `mIceTrapCounter == 0` 分支）；
 ##   · 召唤：前 35 秒普通、35~80 秒路障、80~125 秒铁桶，之后从 `gBossZombieList` 随机
 ##     （第 1 行不投巨人）；落点 `x = 600`；
 ##   · 踩踏：只砸「第 5 列以后还有植物」的相邻两行；
-##   · 蹦极：三只一组吊到第 1~3 列，抓完才收回；
+##   · 蹦极：三只一组吊到第 1~3 列（每只按列挑格），任一只开始上升就收（`BossAreBungeesDone()`）；
 ##   · 砸车：相邻两行 × 三列；
 ##   · 吐球：随机一行，火 / 冰各半，球从 `x = 455` 往左碾，出屏消失。
 ##
 ## 演出差异（`docs/模块/关卡5-10.md` 登记）：
 ##   · 机甲破损的贴图替换（head_damage / jaw_damage…）未接，阶段只影响行为；
-##   · 僵王死亡只演「头收回 + 全场僵尸烧掉」，不播 8.8 秒的 `Zombie_boss_death`；
-##   · 音效（液压 / thump / 爆炸）未接。
+##   · 死亡演「头收回 1.83 秒 + `Zombie_boss_death` 5.89 秒」两段（原版中间还夹一拍待机）；
+##   · 音效（液压 / thump / 爆炸）与破损烟雾粒子未接。
 
 ## 阶段
 enum Phase {
@@ -42,12 +46,28 @@ enum Phase {
 
 ## 动画前缀（`Zombie_boss_` + 这一段）
 const ANIM_PREFIX := "Zombie_boss_"
-## 跳绳式的固定节拍
-const SPAWN_INTERVAL := 5.0
-const HEAD_INTERVAL := 50.0
+## 召唤间隔（秒 = 原版 tick / 100）：`BossSpawnAttack()` 按阶段写 `mSummonCounter`
+const SUMMON_STAGE0_MIN := 4.5
+const SUMMON_STAGE0_MAX := 5.5
+const SUMMON_STAGE1_MIN := 3.5
+const SUMMON_STAGE1_MAX := 4.5
+const SUMMON_STAGE2_MIN := 1.5
+const SUMMON_STAGE2_MAX := 2.5
+## 刚登场 / 砸车落地时的召唤计时（原版 `mSummonCounter = 500`）
+const SUMMON_FIRST := 5.0
+## 低头间隔（原版 `BossHeadAttack()` 的 `mBossHeadCounter = 4000~5000`）
+const HEAD_MIN := 40.0
+const HEAD_MAX := 50.0
+## 蹦极间隔（原版 `mBossBungeeCounter = 4000~5000`）
 const BUNGEE_MIN := 40.0
 const BUNGEE_MAX := 50.0
-const STOMP_INTERVAL := 40.0
+## 踩踏间隔（原版 `mBossStompCounter = 5500~6500`）
+const STOMP_MIN := 55.0
+const STOMP_MAX := 65.0
+## 砸车落地后才解锁踩踏（原版 `BossRVLanding()`：`mBossStompCounter = 4000`）
+const STOMP_UNLOCK := 4.0
+## 二阶段砸车落地后强制蹦极（原版 `mBossBungeeCounter = 6500`）
+const BUNGEE_AFTER_RV := 6.5
 ## 低头两个待机时长（原版 500 / 300 tick）
 const HEAD_IDLE_BEFORE_SECONDS := 5.0
 const HEAD_IDLE_AFTER_SECONDS := 3.0
@@ -58,10 +78,15 @@ const STAGE_ONE_FRACTION := 4.0 / 5.0
 const STAGE_TWO_FRACTION := 1.0 / 2.0
 ## 死亡时头收回的播放倍率（原版 rate 24，素材 12 fps）
 const DEATH_HEAD_SPEED := 2.0
+## 死亡本体（`Zombie_boss_death`）的播放倍率（原版 rate 18，素材 12 fps）
+const DEATH_BODY_SPEED := 1.5
 ## 蹦极等最多等多久（三只都回来 / 被打死；正常约 8 秒）
 const BUNGEE_WAIT_MAX := 10.0
-## 僵王层级：原版 `RENDER_LAYER_TOP`。Godot 的 `z_index` 上限 4096，直接取顶格
-const TOP_Z_INDEX := 4096
+## 僵王层级：原版 `RENDER_LAYER_TOP`（压在植物 / 僵尸之上）。
+## Godot 的 `z_index` 上限 4096，而胜利白场 4095 / 奖杯 4094 要用得上，所以取 4000
+const TOP_Z_INDEX := 4000
+## 待机动画的播放倍率（原版 `BossPlayIdle()` 的 rate 6，素材 12 fps）
+const IDLE_SPEED := 0.5
 
 var _zombie: Zombie = null
 var _animator: ZombieAnimator = null
@@ -76,9 +101,9 @@ var _age := 0.0
 var _vulnerable := false
 var _dead := false
 
-var _summon_left := SPAWN_INTERVAL
-var _head_left := HEAD_INTERVAL
-var _bungee_left := 0.0
+var _summon_left := SUMMON_FIRST
+var _head_left := HEAD_MAX
+var _bungee_left := -1.0
 var _stomp_left := -1.0
 var _stage := 0
 var _applied_stage := 0
@@ -103,7 +128,10 @@ func setup(host: Zombie) -> void:
 func configure(services: Dictionary, pool: Array[StringName]) -> void:
 	_services = services.duplicate()
 	_pool = pool.duplicate()
-	_bungee_left = _rng.randf_range(BUNGEE_MIN, BUNGEE_MAX)
+	## 原版构造：`mBossBungeeCounter = mBossStompCounter = -1`（没解锁），召唤 500 tick
+	_bungee_left = -1.0
+	_stomp_left = -1.0
+	_summon_left = SUMMON_FIRST
 
 
 ## 入树后由 `Zombie._ready()` 调：关掉走路 / 啃食，播入场
@@ -217,12 +245,11 @@ func _process(delta: float) -> void:
 			if _zombie.get_health() <= 1:
 				_start_death()
 			elif _phase_time >= HEAD_IDLE_AFTER_SECONDS:
+				## 原版 `EffectedByDamage()`：头一收就整段免疫（`mZombiePhase` 不在三个低头相位）
+				_vulnerable = false
 				_play("head_leave")
 				_phase = Phase.HEAD_LEAVE
 		Phase.HEAD_LEAVE:
-			if not _done and _phase_time >= _phase_length * 0.5:
-				_done = true
-				_vulnerable = false
 			if _phase_time >= _phase_length:
 				_start_idle()
 		Phase.DEAD:
@@ -230,10 +257,16 @@ func _process(delta: float) -> void:
 
 
 func _tick_timers(delta: float) -> void:
-	_summon_left = maxf(_summon_left - delta, 0.0)
-	_head_left = maxf(_head_left - delta, 0.0)
-	_bungee_left = maxf(_bungee_left - delta, 0.0)
-	if _stomp_left >= 0.0:
+	## 原版 `UpdateBoss()`：`mIceTrapCounter != 0` 时四个计数器全停（被冰川菇冻住就整只停摆）
+	if _zombie.is_frozen():
+		return
+	if _summon_left > 0.0:
+		_summon_left = maxf(_summon_left - delta, 0.0)
+	if _head_left > 0.0:
+		_head_left = maxf(_head_left - delta, 0.0)
+	if _bungee_left > 0.0:
+		_bungee_left = maxf(_bungee_left - delta, 0.0)
+	if _stomp_left > 0.0:
 		_stomp_left = maxf(_stomp_left - delta, 0.0)
 
 
@@ -253,38 +286,39 @@ func _start_idle() -> void:
 	_phase = Phase.IDLE
 	_phase_time = 0.0
 	_refresh_stage()
-	_play("idle", true)
+	_play("idle", true, IDLE_SPEED)
 	_idle_length = _rng.randf_range(1.0, 2.0)
 
 
+## 原版 `UpdateBoss()` 的 IDLE 分支：血只剩 1 → 直接死；阶段变化 → 蹦极 / 砸车；
+## 然后按「踩踏 → 低头 → 蹦极（1/4 砸车）→ 召唤」的优先级挑下一招
 func _choose_attack() -> void:
 	if _zombie.get_health() <= 1:
-		_start_head_attack()
+		_start_death()
 		return
 	if _stage != _applied_stage:
-		## 原版 `UpdateBoss()`：破损指数一变，1 阶段立刻放蹦极、2 阶段立刻放砸车
-		## （`mode == 1 → BossBungeeAttack()`、`mode == 2 → BossRVAttack()`）；
-		## 一阶段顺手解锁踩踏
+		## 原版：破损指数一变，1 阶段立刻放蹦极（`BossBungeeAttack()`）、
+		## 2 阶段立刻放砸车（`BossRVAttack()`）。踩踏不在这里解锁，只在砸车落地时开
 		_applied_stage = _stage
-		_stomp_left = 4.0
 		if _stage >= 2:
 			_start_rv()
 		else:
 			_start_bungee()
 		return
-	if _stomp_left >= 0.0 and _stomp_left <= 0.0 and _find_stomp_row() >= 0:
+	if _stomp_left == 0.0 and _find_stomp_row() >= 0:
 		_start_stomp()
 		return
-	if _head_left <= 0.0:
+	if _head_left == 0.0:
 		_start_head_attack()
 		return
-	if _bungee_left <= 0.0:
+	if _bungee_left == 0.0:
+		## 原版 `Rand(mApp->IsAdventureMode() ? 4 : 2)`：冒险模式 1/4 砸车
 		if _rng.randi_range(0, 3) == 0:
 			_start_rv()
 		else:
 			_start_bungee()
 		return
-	if _summon_left <= 0.0:
+	if _summon_left == 0.0:
 		_start_spawn()
 		return
 	_start_idle()
@@ -295,7 +329,8 @@ func _start_spawn() -> void:
 	_play("spawn_%d" % (_target_row + 1))
 	_phase = Phase.SPAWN
 	_done = false
-	_summon_left = SPAWN_INTERVAL
+	## 原版 `BossSpawnAttack()`：召唤间隔按阶段抽
+	_summon_left = _summon_interval()
 
 
 func _spawn_contact() -> void:
@@ -333,7 +368,7 @@ func _start_stomp() -> void:
 	_play("stomp_%d" % (_target_row + 1))
 	_phase = Phase.STOMP
 	_done = false
-	_stomp_left = _rng.randf_range(55.0, 65.0)
+	_stomp_left = _rng.randf_range(STOMP_MIN, STOMP_MAX)
 
 
 ## 原版 `PHASE_BOSS_STOMPING`：第 0~1 行 0.5、第 2~3 行 0.55 才落地
@@ -358,7 +393,7 @@ func _bungee_spawn() -> void:
 		_call("spawn_bungee", [_target_col + index])
 
 
-## 三只都消失 / 进收起相位就算完（原版 `BossAreBungeesDone()`）；探针里没有服务时直接放行
+## 原版 `BossAreBungeesDone()`：任一只进入上升相位就收，否则等三只全都不在了
 func _bungees_done() -> bool:
 	var alive := 0
 	for child: Node in _zombie.get_parent().get_children():
@@ -367,32 +402,43 @@ func _bungees_done() -> bool:
 			continue
 		if other.bungee != null and other.bungee.has_target() \
 				and other.bungee.get_phase() != ZombieBungeeComponent.Phase.DONE:
+			if other.bungee.get_phase() == ZombieBungeeComponent.Phase.RAISING:
+				return true
 			alive += 1
 	return alive == 0
 
 
+## 原版 `BossRVAttack()`：起点也重置蹦极计时（`mBossBungeeCounter = 4000~5000`）
 func _start_rv() -> void:
 	_target_row = _rng.randi_range(0, 3)
 	_target_col = _rng.randi_range(0, 2)
+	_bungee_left = _rng.randf_range(BUNGEE_MIN, BUNGEE_MAX)
 	_play("RV_1", false, 16.0 / 12.0)
 	_phase = Phase.RV
 	_done = false
 
 
+## 原版 `BossRVLanding()`：压两行 × 三列、召唤重置 5 秒、解锁踩踏（只在还没解锁时）、
+## 二阶段强制 6.5 秒后蹦极
 func _rv_landing() -> void:
 	_call("squish_plants", [_target_row, _target_row + 1, _target_col, _target_col + 2])
-	_summon_left = SPAWN_INTERVAL
+	_summon_left = SUMMON_FIRST
+	if _stage >= 1 and _stomp_left < 0.0:
+		_stomp_left = STOMP_UNLOCK
+	if _stage >= 2:
+		_bungee_left = BUNGEE_AFTER_RV
 
 
 func _start_head_attack() -> void:
-	_head_left = HEAD_INTERVAL
+	_head_left = _rng.randf_range(HEAD_MIN, HEAD_MAX)
 	_vulnerable = false
 	_play("head_enter")
 	_phase = Phase.HEAD_ENTER
 
 
 func _start_head_idle_before() -> void:
-	_play("head_idle", true)
+	## 原版头层在冰封 / 减速时 rate 砍半（`UpdateBoss()` 里 `mChilledCounter > 0 → 6.0`）
+	_play("head_idle", true, 0.5 if _zombie.is_chilled() else 1.0)
 	_phase = Phase.HEAD_IDLE_BEFORE
 	_phase_time = 0.0
 	_vulnerable = true
@@ -415,24 +461,42 @@ func _spawn_ball() -> void:
 
 
 func _start_head_idle_after() -> void:
-	_play("head_idle", true)
+	_play("head_idle", true, 0.5 if _zombie.is_chilled() else 1.0)
 	_phase = Phase.HEAD_IDLE_AFTER
 	_phase_time = 0.0
 
 
+## 原版 `BossStartDeath()` + `PlayDeathAnim()`：头收回（rate 24）→ 本体 `anim_death`（rate 18）
+## → `BossDie()` 判胜。开演先烧掉全场僵尸、销毁场上的火球 / 冰球
 func _start_death() -> void:
 	_vulnerable = false
 	_dead = true
 	_phase = Phase.DEAD
-	## 原版 `BossStartDeath()`：头收回 + 全场僵尸烧掉；这里先清场再演
 	_call("kill_all", [])
+	_call("kill_balls", [])
 	_play("head_leave", false, DEATH_HEAD_SPEED)
-	var length := _phase_length
-	await get_tree().create_timer(length).timeout
+	var head_length := _phase_length
+	await get_tree().create_timer(head_length).timeout
+	if not is_instance_valid(self) or not is_instance_valid(_zombie):
+		return
+	_play("death", false, DEATH_BODY_SPEED)
+	var body_length := _phase_length
+	Log.info("僵王：头收回完毕，播放死亡动画 %.2f 秒" % body_length)
+	await get_tree().create_timer(body_length).timeout
 	if not is_instance_valid(self) or not is_instance_valid(_zombie):
 		return
 	_call("boss_defeated", [])
-	Log.info("僵王：头收回完毕，判胜")
+	Log.info("僵王：死亡动画播完，判胜")
+
+
+## 召唤间隔按当前阶段抽（原版 `BossSpawnAttack()` 的 450~550 / 350~450 / 150~250 tick）
+func _summon_interval() -> float:
+	match _stage:
+		1:
+			return _rng.randf_range(SUMMON_STAGE1_MIN, SUMMON_STAGE1_MAX)
+		2:
+			return _rng.randf_range(SUMMON_STAGE2_MIN, SUMMON_STAGE2_MAX)
+	return _rng.randf_range(SUMMON_STAGE0_MIN, SUMMON_STAGE0_MAX)
 
 
 func _play(suffix: String, loop: bool = false, speed: float = 1.0) -> void:

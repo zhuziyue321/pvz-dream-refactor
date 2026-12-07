@@ -47,13 +47,17 @@ func _ready() -> void:
 	## 火球：起点 455 往左滚，路过第 4 列的植物就压死
 	var pot_c := manager.spawn_plant_at(POT_ID, 2, 4)
 	_expect(pot_c != null, "第 4 列花盆摆上")
-	var ball := manager.spawn_boss_ball(true, 2)
+	var ball: BossBall = manager.boss.spawn_ball(true, 2) if manager.boss != null else null
 	_expect(ball != null and absf(ball.position.x - 455.0) < 0.5, "火球从 x=455 出生")
 	await _wait(1.4)
 	_expect(not is_instance_valid(pot_c) or not pot_c.is_alive(), "火球压死第 4 列植物")
+	## 再吐一颗：原版先把上一颗销毁
+	var ball_b: BossBall = manager.boss.spawn_ball(false, 2) if manager.boss != null else null
+	_expect(ball_b != null and (not is_instance_valid(ball) or ball.is_queued_for_deletion()),
+		"吐新球时销毁旧球")
 
-	## 蹦极：三只分别吊到目标列及右边两列
-	var bungee := manager.spawn_boss_bungee(0)
+	## 蹦极：三只分别吊到目标列及右边两列，且落在自己那一列
+	var bungee: Zombie = manager.boss.spawn_bungee(0) if manager.boss != null else null
 	_expect(bungee != null and bungee.bungee != null, "僵王蹦极能生成")
 	if bungee != null and bungee.bungee != null:
 		_expect(bungee.bungee.target_cell.x == 0, "蹦极落在目标列（%s）"
@@ -71,8 +75,12 @@ func _probe_level_data() -> void:
 	_expect(level.scene_id == BattleScenes.BOSS, "5-10 用僵王场景（%s）" % String(level.scene_id))
 	_expect(level.conveyor_mode and not level.can_choose_cards, "5-10 是传送带关、不选卡")
 	_expect(level.starting_sun == 0 and not level.drop_sky_sun, "5-10 无阳光账户 / 不掉天降阳光")
-	_expect(is_equal_approx(level.conveyor_interval_scale, 0.5), "5-10 出卡间隔 ×0.5")
+	_expect(is_equal_approx(level.conveyor_interval_scale, 0.875), "5-10 出卡间隔 ×0.875")
 	_expect(level.conveyor_cards.size() == 6, "5-10 传送带 6 张卡")
+	_expect(level.conveyor_initial_cards.size() == 4
+		and is_equal_approx(level.conveyor_initial_delay, 10.0), "5-10 开局 4 张 / 首补 10 秒")
+	_expect(level.get_cell_plant_reject_reason(null, 0, 8) != "", "第 9 列禁种")
+	_expect(level.get_cell_plant_reject_reason(null, 0, 7) == "", "第 8 列能种")
 	_expect(level.get_conveyor_cards(ModLoader.registries).size() == 6,
 		"5-10 传送带 6 张卡都能解析")
 	var weights := {}
@@ -138,18 +146,21 @@ func _probe_boss() -> void:
 	_expect(boss.take_damage(DamageKeys.create(5000, null, 0, DamageKeys.TYPE_NORMAL)) == 35000,
 		"低头时正常扣血")
 	_expect(boss.get_health() == 35000, "扣到 35000（%d）" % boss.get_health())
+
+	## 台上先放一只普通僵尸：死亡演出会把它烧掉
+	var bystander := manager.spawn_summoned_zombie(&"pvz:normal", 3, Vector2(300.0, 0.0), 0)
+	_expect(bystander != null, "陪葬僵尸生成")
+
 	_expect(boss.take_damage(DamageKeys.create(999999, null, 0, DamageKeys.TYPE_NORMAL)) == 1,
 		"致命一击只扣到剩 1")
 	_expect(boss.get_health() == 1, "血量封在 1（%d）" % boss.get_health())
-	_expect(not boss.boss.is_defeated(), "血量 1 还不算死，等下一次低头")
-
-	## 台上放一只普通僵尸，死亡演出要把它烧掉
-	var bystander := manager.spawn_summoned_zombie(&"pvz:normal", 3, Vector2(300.0, 0.0), 0)
-	_expect(bystander != null, "陪葬僵尸生成")
-	await _wait(5.2)
-	_expect(boss.boss.is_defeated(), "低头待机结束触发死亡")
-	await _wait(2.2)
-	_expect(manager.flow.is_finished(), "头收回后判胜（phase=%d）" % manager.flow.phase)
+	## 原版 `UpdateBoss()`：低头待机里血剩 1 就直接开死亡演出（`BossStartDeath()`）
+	await _wait(0.2)
+	_expect(boss.boss.is_defeated(), "血剩 1 立刻开死亡演出")
+	_expect(not boss.effected_by_damage(DamageRangeFlags.GROUND), "死亡演出期间免疫")
+	## 头收回 1.83 秒 + 死亡动画 5.89 秒（rate 24 / 18，素材 12 fps）
+	await _wait(8.2)
+	_expect(manager.flow.is_finished(), "死亡动画播完判胜（phase=%d）" % manager.flow.phase)
 	_expect(not is_instance_valid(bystander) or not bystander.is_alive(), "死亡时烧掉全场僵尸")
 	_expect(boss.get_health() == 1, "僵王本体停在 1 血不倒地")
 

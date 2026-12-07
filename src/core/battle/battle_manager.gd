@@ -424,7 +424,9 @@ func add_ladder(lane: int, col: int) -> Ladder:
 ## 别的蹦极已经盯上的格不重复选。没格可选返回 `(-1, -1)`。
 ##
 ## [param excluded] 调用方额外排除的格（一般不用）。
-func pick_bungee_target(excluded: Array = []) -> Vector2i:
+## [param column] 只在这一列里挑（-1 = 全盘）；僵王 `BossBungeeSpawn()` 的
+## `PickBungeeZombieTarget(mTargetCol + i)` 就是按列挑。
+func pick_bungee_target(excluded: Array = [], column: int = -1) -> Vector2i:
 	var taken: Dictionary = {}
 	for zombie in _zombies:
 		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive():
@@ -438,6 +440,8 @@ func pick_bungee_target(excluded: Array = []) -> Vector2i:
 		if map != null and not map.can_use_row(lane):
 			continue
 		for col in PLANT_COLUMNS:
+			if column >= 0 and col != column:
+				continue
 			var cell := Vector2i(col, lane)
 			if taken.has(cell) or excluded.has(cell):
 				continue
@@ -1403,6 +1407,12 @@ func get_boss_max_health() -> int:
 func count_empty_flower_pots() -> int:
 	var services := _ensure_boss()
 	return services.count_empty_flower_pots() if services != null else 0
+
+
+## 僵王是不是正在砸车（5-10 传送带在那一拍把花盆权重顶到 500）
+func is_boss_dropping_rv() -> bool:
+	var services := _ensure_boss()
+	return services.is_dropping_rv() if services != null else false
 
 
 ## 僵王服务按需建（只有 `is_final_boss` 关会有）

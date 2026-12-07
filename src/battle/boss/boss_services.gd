@@ -16,6 +16,8 @@ const BALL_X := 455.0
 const BALL_Y_OFFSET := -90.0
 
 var _boss: Zombie = null
+## 场上那一颗火 / 冰球（原版只留一个 `mBossFireBallReanimID`，吐新球时先把旧的销毁）
+var _ball: BossBall = null
 
 
 ## 登场：位置 / 层级 / 服务注入都在这里定
@@ -70,8 +72,20 @@ func services() -> Dictionary:
 		&"spawn_bungee": Callable(self, "spawn_bungee"),
 		&"spawn_ball": Callable(self, "spawn_ball"),
 		&"kill_all": Callable(self, "burn_all_except_boss"),
+		&"kill_balls": Callable(self, "destroy_balls"),
 		&"boss_defeated": Callable(self, "notify_defeated"),
 	}
+
+
+## 僵王是不是正在砸车（原版 `ZombiePhase::PHASE_BOSS_DROP_RV`）
+##
+## 5-10 的传送带在砸车那一拍把花盆权重顶到 500（原版 `Challenge::UpdateConveyorBelt()`），
+## 让玩家先补一波盆再挨砸。
+func is_dropping_rv() -> bool:
+	var zombie := get_boss()
+	if zombie == null or zombie.boss == null:
+		return false
+	return zombie.boss.get_phase() == ZombieBossComponent.Phase.RV
 
 
 ## 场上空花盆数（格子里只有花盆一株；5-10 传送带调权重用）
@@ -109,18 +123,20 @@ func spawn_zombie(zombie_id: StringName, lane: int, x: float) -> Zombie:
 	return manager.spawn_summoned_zombie(zombie_id, lane, Vector2(x, 0.0))
 
 
-## 蹦极：三只分别吊到 `col` / `col+1` / `col+2`，行优先挑这一列有植物的
+## 蹦极：三只分别吊到 `col` / `col+1` / `col+2`，每只在这一列里按原版权重挑格
+## （原版 `BossBungeeSpawn()` → `PickBungeeZombieTarget(mTargetCol + i)`，行不固定）
 func spawn_bungee(col: int) -> Zombie:
-	var row := _bungee_row(col)
-	if row < 0:
-		row = manager.spawn_rng.randi_range(0, maxi(manager.get_row_count() - 1, 0))
+	var cell := manager.pick_bungee_target([], col)
+	if cell.x < 0:
+		cell = Vector2i(col, manager.spawn_rng.randi_range(0, maxi(manager.get_row_count() - 1, 0)))
+	var row := cell.y
 	var zombie := ZombieRegistry.create_zombie(manager.registries, &"pvz:bungee")
 	if zombie == null or zombie.bungee == null:
 		return null
 	zombie.set_shadow_night(manager.is_night_stage())
 	zombie.from_wave = 0
 	zombie.set_cell(row)
-	zombie.bungee.target_cell = Vector2i(col, row)
+	zombie.bungee.target_cell = cell
 	var x := 700.0
 	var map := manager.get_map()
 	var y := float(row) * 100.0
@@ -131,29 +147,31 @@ func spawn_bungee(col: int) -> Zombie:
 	return zombie
 
 
-## 这一列最靠前的一株植物在哪一行（没有植物返回 -1）
-func _bungee_row(col: int) -> int:
-	for row in manager.get_row_count():
-		for plant: Plant in manager.get_plants_at(row, col):
-			if is_instance_valid(plant) and plant.is_alive():
-				return row
-	return -1
-
-
-## 吐球：火 / 冰各半由组件决定，这里只管建球、摆起点
+## 吐球：火 / 冰各半由组件决定，这里只管建球、摆起点。
+## 原版 `BossHeadSpit()` 先 `ReanimationDie()` 旧球，所以这里也先收掉上一颗
 func spawn_ball(fire: bool, lane: int) -> BossBall:
 	if lane < 0 or lane >= manager.get_row_count():
 		return null
+	destroy_balls()
 	var ball := BossBall.new()
 	ball.setup(fire, lane)
 	ball.squish_service = Callable(self, "squish_plants_at_ball")
-	var y := float(lane) * 100.0
 	var map := manager.get_map()
+	ball.row_map = map
+	var y := float(lane) * 100.0
 	if map != null:
 		y = map.get_zombie_y(BALL_X, lane)
 	ball.position = Vector2(BALL_X, y + BALL_Y_OFFSET)
 	manager.get_battlefield().add_child(ball)
+	_ball = ball
 	return ball
+
+
+## 销毁场上那颗球（原版 `BossHeadSpit()` / `BossStartDeath()` / `BossDie()` 都做这一步）
+func destroy_balls() -> void:
+	if _ball != null and is_instance_valid(_ball):
+		_ball.queue_free()
+	_ball = null
 
 
 ## 火 / 冰球压植物：球心与本行植物框中心横向差 ≤ `BossBall.SQUISH_HALF_WIDTH`

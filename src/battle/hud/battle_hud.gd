@@ -18,12 +18,18 @@ extends Control
 ##     按下时三段与文字整体 +1 像素、换 down 那一组图；
 ##   · 波次进度条 `FlagMeter.png` 在 (600, 575)：底帧 (0,0,158,27)，进度帧 (0,27,158,27)，
 ##     进度段右端固定、往左长 0~143；每 10 波画一面旗（`FlagMeterParts.png` 三帧：
-##     僵尸头 / 杆 / 旗，画在进度段**之上**）；「关卡进度」小牌子 `FlagMeterLevelProgress.png`
-##     在 (638, 589)；第一波发出来之前整条不画（`Board::DrawProgressMeter()` / `HasProgressMeter()`）；
-##   · 「一大群僵尸即将来袭」用 `APPROACHING.png` 居中、顶边 y=302（原版 28 号字基线 330），
+##     僵尸头 / 杆 / 旗，画在进度段**之上**），插旗那一波旗子按 `FLAG_RAISE_TIME` 100 tick
+##     从 0 升到 14 像素（`Board::DrawProgressMeter()` 的 `aHeight`）；「关卡进度」小牌子
+##     `FlagMeterLevelProgress.png` 在 (638, 589)；第一波发出来之前整条不画
+##     （`Board::DrawProgressMeter()` / `HasProgressMeter()`）；
+##     进度段的**长度**由宿主给（`set_meter_ratio()`，源头是 `BattleFlow.get_meter_progress()`：
+##     连续刻度，见 `Board::UpdateProgressMeter()`）；
+##   · 右下角关卡名 `DrawLevel()`：`FONT_HOUSEOFTERROR16`、色 (224,187,98)、右对齐到 x=593、
+##     基线 y=595（有进度条时；没有时右对齐到 780），画在 `TopHudLayer`；
+##   · 「一大群僵尸即将来袭」`APPROACHING.png` 图心对齐原版红字那条带（基线 330），
 ##     在旗帜波**之前** 7.5 秒就出现（`MESSAGE_STYLE_HUGE_WAVE`）；最后一波 `FinalWave.png`
-##     在 (220, 290)（`REANIM_FINAL_WAVE` 的终帧位置）。两张图挂场景自己的 `TopHudLayer`
-##     （CanvasLayer 9），见下。
+##     按 `REANIM_FINAL_WAVE` 的关键帧从 3.905 倍缩到 1 倍、图心落 (220, 290)，2.17 秒后收。
+##     两张图挂场景自己的 `TopHudLayer`（CanvasLayer 9），见下。
 ##
 ## 层：本 HUD 挂在 `HudLayer`(-1)，与卡槽栏同层——原版卡槽 / 铲子 / 菜单木牌确实画在
 ## `RENDER_LAYER_UI_BOTTOM`(100000)，比草坪 / 植物 / 僵尸（200000~307000）**低**，所以那几件留在
@@ -106,10 +112,43 @@ const METER_FLAG_LEFT := 6.0
 const FLAG_RAISE := 14.0
 ## 每几波插一面旗（原版 `GetNumWavesPerFlag()`，冒险模式 10）
 const WAVES_PER_FLAG := 10
+## 插旗那一波旗子升起用多久（原版 `FLAG_RAISE_TIME` = 100 tick）
+const FLAG_RAISE_SECONDS := 1.0
 ## 「一大群僵尸即将来袭」的显示时长（原版 `MessageWidget` 的 750 tick = 7.5 秒）
 const HUGE_WAVE_WARNING_TIME := 7.5
-## 最后一波大字的显示时长（原版那个 reanim 播完就停在那儿，这里给 3 秒）
-const FINAL_WAVE_TIME := 3.0
+## 大字入场的时长（原版逐字 reanim 走完约 0.25 秒，这里整图走同一段）
+const BANNER_INTRO_SECONDS := 0.25
+## 大字结尾滑出的时长（原版 `mSlideOffTime = 字长 + 100` tick，中文整图按 1 秒）
+const BANNER_OUTRO_SECONDS := 1.0
+## 最后一波的存活时长（原版 reanim 第 26 帧 alpha 归零：26 / 12fps ≈ 2.17 秒）
+const FINAL_WAVE_TIME := 2.17
+## `REANIM_FINAL_WAVE` 的动画原点（原版 `AddReanimation(0, 30, ...)`）
+const FINAL_WAVE_ORIGIN := Vector2(0.0, 30.0)
+## `REANIM_FINAL_WAVE` 的逐帧变换（x / y 是**图心**相对原点的偏移，s 是缩放；12fps）
+const FINAL_WAVE_FRAMES: Array[Dictionary] = [
+	{"x": -302.7, "y": 144.0, "s": 3.905},
+	{"x": -270.4, "y": 151.2, "s": 3.727},
+	{"x": -235.2, "y": 159.0, "s": 3.531},
+	{"x": -196.1, "y": 167.7, "s": 3.314},
+	{"x": -151.3, "y": 177.6, "s": 3.065},
+	{"x": -98.2, "y": 189.4, "s": 2.770},
+	{"x": -31.4, "y": 204.3, "s": 2.398},
+	{"x": 60.8, "y": 224.7, "s": 1.885},
+	{"x": 220.1, "y": 260.1, "s": 1.0},
+]
+## 上面那张表的帧间隔（reanim 12fps）
+const FINAL_WAVE_FRAME_TIME := 1.0 / 12.0
+## 关卡名文字色：原版 `Color(224, 187, 98)`
+const LEVEL_TEXT_COLOR := Color(0.878, 0.733, 0.384, 1.0)
+## 关卡名基线（原版 `DrawLevel()` 的 `aPosY = 595`）
+const LEVEL_TEXT_BASELINE := 595.0
+## 关卡名右端：有进度条时原版把 `aPosX` 从 780 挪到 593
+const LEVEL_TEXT_RIGHT := 593.0
+const LEVEL_TEXT_RIGHT_NO_METER := 780.0
+## 铲子教学期图标闪灰的周期（原版 `GetFlashingColor(mMainCounter, 75)`）
+const SHOVEL_FLASH_TICKS := 75
+## 钱库在戴夫说话时的 x（原版 `DrawUICoinBank()`：`450 - mX`，mX 为 0 时就是 450）
+const COIN_BANK_DAVE_X := 450.0
 ## 卡槽栏出现 / 收起的滑入时长（原版 `TimeSeedBankOnStart` → `TimeSeedBankOnEnd`
 ## 4000 → 4250 tick = 0.25 秒，`CalcPosition()` 走 `CURVE_EASE_IN_OUT`）
 const SEED_BANK_SLIDE_TIME := 0.25
@@ -136,12 +175,30 @@ var _flags: Array[Dictionary] = []
 ## 当前波次 / 总波数（进度条用）
 var _wave := 0
 var _wave_total := 0
+## 进度段占整条的比例（0~1；由宿主每帧写，源头是 `BattleFlow.get_meter_progress()`）
+var _meter_ratio := 0.0
 ## 波次标记变化时才重建旗帜（避免每帧 free / new）
 var _flags_built_for := 0
 ## 进度条是否允许出现（宿主给；原版 `HasProgressMeter()`：第一波发出来之前不画）
 var _progress_enabled := false
-## 大字图片剩余时间
-var _banner_left := 0.0
+## 本关进度条画不画旗（宿主给；原版 `ProgressMeterHasFlags()`，1-1 首周目不画）
+var _flags_enabled := true
+## 大字（来袭 / 最后一波）的补间，出场时要先掐掉
+var _banner_tween: Tween = null
+var _final_wave_tween: Tween = null
+## 两张大字各自在场景里的基准位置（入场 / 出场动画从这儿加减）
+var _approach_base := Vector2.ZERO
+var _final_wave_base := Vector2.ZERO
+## 大字入场动作随机（原版 `Rand() % 3` 挑 FADE_ON / SLIDE_ON / SLIDE_DOWN）
+var _rng := RandomNumberGenerator.new()
+## 铲子教学期图标闪灰（原版 `mChallenge->mChallengeState == 15` 那一段）
+var _shovel_flashing := false
+var _flash_seconds := 0.0
+## 戴夫在说话（钱库改画到右侧，原版 `DrawUICoinBank()` 的 `aPosX = 450 - mX`）
+var _dave_talking := false
+## 关卡名复用的字体度量（`_ready` 里取一次，见 `_layout_level_label()`）
+var _level_font: Font = null
+var _level_font_size := 16
 ## 铲子是否拿在手上
 var _shovel_held := false
 ## 铲子是否已解锁（通关 1-4 之前原版不画这块按钮；由宿主进关时给）
@@ -189,6 +246,7 @@ var _coin_bank_left := 0.0
 @onready var _top_hud_layer: CanvasLayer = $TopHudLayer
 @onready var _approach: TextureRect = $TopHudLayer/ApproachImage
 @onready var _final_wave: TextureRect = $TopHudLayer/FinalWaveImage
+@onready var _level_label: Label = $TopHudLayer/LevelLabel
 @onready var _coin_bank: Control = $TopHudLayer/CoinBank
 @onready var _coin_bank_amount: Label = $TopHudLayer/CoinBank/Amount
 
@@ -212,9 +270,18 @@ func _ready() -> void:
 	_shovel_cursor.hide()
 	_approach.hide()
 	_final_wave.hide()
+	_level_label.hide()
 	_progress.hide()
 	_coin_bank.position = Vector2(COIN_BANK_X, COIN_BANK_BOTTOM - _coin_bank.size.y)
 	_coin_bank_amount.add_theme_color_override("font_color", COIN_BANK_TEXT_COLOR)
+	_place_coin_bank()
+	## 两张大字的基准位置：入场 / 出场动画都从这儿加减，别直接写死
+	_approach_base = _approach.position
+	_final_wave_base = _final_wave.position
+	_approach.pivot_offset = _approach.size * 0.5
+	_final_wave.pivot_offset = _final_wave.size * 0.5
+	_rng.randomize()
+	_layout_level_label()
 	hide_coin_bank()
 	## 过场里卡槽整条在屏幕上方，由宿主在对应时机 `introduce_seed_bank()` 放下来
 	hide_seed_bank()
@@ -412,19 +479,22 @@ func _on_packet_selected(index: int, card: CardDef) -> void:
 #region 进度条（原版 `Board::DrawProgressMeter`）
 ## 僵王模式（5-10）：进度条变血条，常显、不画僵尸头与旗帜
 var _boss_mode := false
-## 僵王血量比（1 = 满血）
-var _boss_ratio := 1.0
+## 僵王血条填充比（原版 `Board::UpdateProgressMeter()`：`150 * (max - cur) / max`，
+## 所以是**从空往右涨**的「已打掉多少」，满格 = 僵王已倒地）
+var _boss_ratio := 0.0
 
 
 ## 切成僵王血条（进关时由宿主按 `is_final_boss` 给）
+##
+## 原版 `DrawProgressMeter()` 在 `IsFinalBossLevel()` 时只画底帧 + 进度段 + 关卡进度小牌，
+## 不画僵尸头与旗帜，**也不改颜色**；长度由 `UpdateProgressMeter()` 的僵王分支给
+## （`150 * (maxHealth - currHealth) / maxHealth`，见 `set_boss_health()`）。
 func set_boss_mode(active: bool) -> void:
 	_boss_mode = active
 	if active:
 		_progress_enabled = true
 		_progress_head.hide()
 		_flag_layer.hide()
-		## 原版僵王血条偏红（`PROGRESS_METER` 的红色分段）：整体压一点绿蓝
-		_progress.modulate = Color(1.0, 0.72, 0.72)
 		## 等 `set_boss_health()` 拿到真实血量再画，避免开战前闪一条空槽
 		_progress.hide()
 		return
@@ -434,12 +504,14 @@ func set_boss_mode(active: bool) -> void:
 
 
 ## 刷僵王血条（宿主每 `HUD_REFRESH_INTERVAL` 调一次）
+##
+## 原版是「打掉多少涨多少」：满血时 0 格、倒地时满格，所以比例取反
 func set_boss_health(current: int, maximum: int) -> void:
 	if maximum <= 0:
 		## 还没登场 / 已经退场：整条不画（原版 `mProgressMeterWidth` 为 0）
 		_progress.hide()
 		return
-	_boss_ratio = clampf(float(current) / float(maximum), 0.0, 1.0)
+	_boss_ratio = clampf(1.0 - float(current) / float(maximum), 0.0, 1.0)
 	if not _boss_mode:
 		return
 	_progress_enabled = true
@@ -449,11 +521,35 @@ func set_boss_health(current: int, maximum: int) -> void:
 
 ## 每波写一次：进度段长度 + 僵尸头位置 + 旗帜升降
 func set_wave(wave: int, total: int) -> void:
+	var previous_wave := _wave
 	_wave = maxi(wave, 0)
 	_wave_total = maxi(total, 0)
-	if _flags_built_for != _wave_total:
+	## 波数变了要重建旗帜；波号往回跳（生存换阶）时旗子得重新躺下
+	if _flags_built_for != _wave_total or _wave < previous_wave:
 		_rebuild_flags()
 	_sync_progress_visible()
+	_refresh_progress()
+
+
+## 写进度段长度（0~1；宿主每帧喂 `BattleFlow.get_meter_progress()`）
+##
+## 原版进度段是**连续**长的：倒计时在走、本波僵尸在掉血，条就一点点往左爬，
+## 不是发一波跳一格。跳格由流程给刻度（见 `BattleFlow._step_meter()`），这里只负责画。
+func set_meter_ratio(ratio: float) -> void:
+	var value := clampf(ratio, 0.0, 1.0)
+	if is_equal_approx(value, _meter_ratio):
+		return
+	_meter_ratio = value
+	if _progress.visible and not _boss_mode:
+		_refresh_progress()
+
+
+## 本关进度条画不画旗（宿主按 `BattleFlow.progress_meter_has_flags()` 给；1-1 首周目没有）
+func set_flags_enabled(enabled: bool) -> void:
+	if _flags_enabled == enabled:
+		return
+	_flags_enabled = enabled
+	_rebuild_flags()
 	_refresh_progress()
 
 
@@ -468,11 +564,11 @@ func set_progress_visible(value: bool) -> void:
 ## 原版 `HasProgressMeter()` 还要求 `mProgressMeterWidth != 0`：第一波出来之前整条不画
 func _sync_progress_visible() -> void:
 	_progress.visible = _progress_enabled and (_wave > 0 or _boss_mode)
+	_place_level_label()
 
 
 func _refresh_progress() -> void:
-	var total := maxi(_wave_total, 1)
-	var ratio := _boss_ratio if _boss_mode else clampf(float(_wave) / float(total), 0.0, 1.0)
+	var ratio := _boss_ratio if _boss_mode else clampf(_meter_ratio, 0.0, 1.0)
 	var clip := METER_FILL_MAX * ratio
 	_progress_fill.visible = clip >= 0.5
 	_progress_fill.position.x = METER_FILL_RIGHT - clip
@@ -483,13 +579,16 @@ func _refresh_progress() -> void:
 	if _boss_mode:
 		return
 	_progress_head.position.x = lerpf(METER_HEAD_RIGHT, METER_HEAD_LEFT, ratio)
+	_apply_flag_heights()
+
+
+## 旗帜高度照原版：插旗那一波按 `FLAG_RAISE_TIME` 从 0 升到 14（`aHeight`），过了就停在 14
+func _apply_flag_heights() -> void:
 	for entry: Dictionary in _flags:
-		var pole := entry["pole"] as TextureRect
 		var flag := entry["flag"] as TextureRect
-		if pole == null or flag == null:
+		if flag == null:
 			continue
-		var raised := int(entry["wave"]) <= _wave
-		flag.position.y = -3.0 - (FLAG_RAISE if raised else 0.0)
+		flag.position.y = -3.0 - FLAG_RAISE * float(entry["rise"])
 
 
 ## 按总波数重建旗帜：第 10/20/30… 波各一面，位置照原版线性插值
@@ -500,7 +599,7 @@ func _rebuild_flags() -> void:
 			pole.queue_free()
 	_flags.clear()
 	_flags_built_for = _wave_total
-	if _wave_total < WAVES_PER_FLAG:
+	if not _flags_enabled or _wave_total < WAVES_PER_FLAG:
 		return
 	var texture := AssetRegistry.get_texture("res://pak/images/FlagMeterParts.png")
 	if texture == null:
@@ -510,7 +609,10 @@ func _rebuild_flags() -> void:
 			clampf(float(mark) / float(_wave_total), 0.0, 1.0))
 		var pole := _make_flag_part(texture, 1, Vector2(x, -4.0))
 		var flag := _make_flag_part(texture, 2, Vector2(x, -3.0))
-		_flags.append({"pole": pole, "flag": flag, "wave": mark})
+		## `rise` 0→1 对应旗子从 0 升到 14（已经在后面的波直接立好）
+		var rise := 1.0 if mark <= _wave else 0.0
+		_flags.append({"pole": pole, "flag": flag, "wave": mark, "rise": rise})
+	_apply_flag_heights()
 
 
 func _make_flag_part(texture: Texture2D, cel: int, pos: Vector2) -> TextureRect:
@@ -524,6 +626,38 @@ func _make_flag_part(texture: Texture2D, cel: int, pos: Vector2) -> TextureRect:
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flag_layer.add_child(rect)
 	return rect
+
+
+## 右下角关卡名（原版 `Board::DrawLevel()`）
+##
+## 文字、字体色、基线都在原版那三行里：`FONT_HOUSEOFTERROR16`、`Color(224, 187, 98)`、
+## 右对齐到 `aPosX`（有进度条 593、没有 780）、基线 595。这里由宿主给整串文字
+## （冒险是「关卡1-1」，生存是「白天 - 3面旗帜完成」这类）。
+func set_level_name(text: String) -> void:
+	_level_label.text = text
+	_level_label.visible = not text.is_empty()
+	_place_level_label()
+
+
+## 取一次字体度量，之后按基线摆（Label 的 y 是顶边，原版给的是基线）
+func _layout_level_label() -> void:
+	_level_font = _level_label.get_theme_font("font")
+	_level_font_size = _level_label.get_theme_font_size("font_size")
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_level_label.add_theme_color_override("font_color", LEVEL_TEXT_COLOR)
+	_place_level_label()
+
+
+## 右端跟着进度条走：原版 `DrawLevel()` 里 `HasProgressMeter()` 决定 593 / 780
+func _place_level_label() -> void:
+	if _level_font == null:
+		return
+	var right := LEVEL_TEXT_RIGHT if _progress.visible else LEVEL_TEXT_RIGHT_NO_METER
+	var top := LEVEL_TEXT_BASELINE - _level_font.get_ascent(_level_font_size)
+	_level_label.offset_left = 0.0
+	_level_label.offset_right = right
+	_level_label.offset_top = top
+	_level_label.offset_bottom = top + _level_font.get_height(_level_font_size)
 #endregion
 
 
@@ -533,6 +667,18 @@ func set_coins(amount: int, show: bool = true) -> void:
 	_coin_bank_amount.text = format_money(amount)
 	if show:
 		show_coin_bank()
+
+
+## 戴夫在说话时钱库让位：原版 `DrawUICoinBank()` 里 `mCrazyDaveState != OFF` 或禅境花园
+## 会把 `aPosX` 挪到 `450 - mX`（mX = 棋盘的屏幕平移，这里棋盘内是 0）
+func set_dave_talking(active: bool) -> void:
+	_dave_talking = active
+	_place_coin_bank()
+
+
+func _place_coin_bank() -> void:
+	var x := COIN_BANK_DAVE_X if _dave_talking else COIN_BANK_X
+	_coin_bank.position = Vector2(x, COIN_BANK_BOTTOM - _coin_bank.size.y)
 
 
 ## 亮 10 秒，最后 0.15 秒淡掉
@@ -576,20 +722,111 @@ static func format_money(coins: int) -> String:
 #region 大字提示
 ## 两张图都在 `TopHudLayer`（CanvasLayer 9），比世界层的草坪高一层，不会被植物 / 僵尸挡住。
 ##
-## 原版「一大群僵尸即将来袭」：`MESSAGE_STYLE_HUGE_WAVE` 持续 750 tick = 7.5 秒，
-## 而且是在旗帜波**之前**就出现（`Board::UpdateZombieSpawning()` 里 `mHugeWaveCountDown = 750`）。
+## 原版「一大群僵尸即将来袭」是 `MESSAGE_STYLE_HUGE_WAVE`：纯红 28 号字、基线 y=330、
+## 屏幕居中，每个字随机走 FADE_ON / SLIDE_ON / SLIDE_DOWN 三种入场（约 0.25 秒），
+## 收尾再按字逐个滑出（`mSlideOffTime = 字长 + 100` tick）；整段 750 tick = 7.5 秒，
+## 而且在旗帜波**之前**就出现（`mHugeWaveCountDown = 750`，走完才发波）。
+##
+## 中文版把这句话做成了整张笔画字 `APPROACHING.png`，拆不出单字，所以入场 / 出场
+## 沿用同一套三种动作，只是作用在整张图上（差异记在 `docs/模块/战斗.md`）。
 func show_huge_wave_warning(seconds: float = HUGE_WAVE_WARNING_TIME) -> void:
+	_kill_final_wave_tween()
 	_final_wave.hide()
 	_approach.show()
-	_banner_left = seconds
+	_play_banner_motion(_approach, _approach_base, seconds)
 
 
-## 原版最后一波：`REANIM_FINAL_WAVE` 在 UI 之上播（`Board::NextWaveComing()`），
-## 这里用 pak 里同源的 `FinalWave.png` 静态显示。
+## 原版最后一波：`REANIM_FINAL_WAVE` 在 UI 之上播（`Board::NextWaveComing()`：
+## `AddReanimation(0, 30, RENDER_LAYER_ABOVE_UI, ...)`）。
+##
+## reanim 的变换是**图心**：从 3.905 倍缩到 1 倍、图心从 (-302.7, 174) 走到 (220.1, 290.1)，
+## 走完停住，第 26 帧（2.17 秒）alpha 归零。这里逐帧照抄那张关键帧表。
 func show_final_wave(seconds: float = FINAL_WAVE_TIME) -> void:
+	_kill_banner_tween()
 	_approach.hide()
 	_final_wave.show()
-	_banner_left = seconds
+	_final_wave.scale = Vector2.ONE
+	var frame := FINAL_WAVE_FRAMES[0]
+	var scale := float(frame["s"])
+	_final_wave.scale = Vector2(scale, scale)
+	_final_wave.position = _final_wave_center(0) - _final_wave.size * 0.5
+	_final_wave_tween = create_tween()
+	for i in range(1, FINAL_WAVE_FRAMES.size()):
+		var next := FINAL_WAVE_FRAMES[i]
+		var next_scale := float(next["s"])
+		_final_wave_tween.set_parallel(true)
+		_final_wave_tween.tween_property(_final_wave, "position",
+			_final_wave_center(i) - _final_wave.size * 0.5, FINAL_WAVE_FRAME_TIME)
+		_final_wave_tween.tween_property(_final_wave, "scale",
+			Vector2(next_scale, next_scale), FINAL_WAVE_FRAME_TIME)
+	_final_wave_tween.set_parallel(false)
+	_final_wave_tween.tween_interval(maxf(seconds - FINAL_WAVE_FRAME_TIME
+		* float(FINAL_WAVE_FRAMES.size() - 1), 0.0))
+	_final_wave_tween.tween_callback(_final_wave.hide)
+
+
+## 第 `index` 帧的图心（场景坐标 = reanim 原点 + 关键帧偏移）
+func _final_wave_center(index: int) -> Vector2:
+	var frame := FINAL_WAVE_FRAMES[clampi(index, 0, FINAL_WAVE_FRAMES.size() - 1)]
+	return FINAL_WAVE_ORIGIN + Vector2(float(frame["x"]), float(frame["y"]))
+
+
+## 大字整图的入场 + 出场：入场动作三选一，收尾反向滑走，最后自己收起来
+func _play_banner_motion(node: Control, base: Vector2, seconds: float) -> void:
+	_kill_banner_tween()
+	node.pivot_offset = node.size * 0.5
+	node.scale = Vector2.ONE
+	node.position = base
+	node.modulate.a = 1.0
+	var motion := _rng.randi_range(0, 2)
+	var intro := minf(BANNER_INTRO_SECONDS, seconds * 0.5)
+	var outro := minf(BANNER_OUTRO_SECONDS, seconds * 0.5)
+	var hold := maxf(seconds - intro - outro, 0.0)
+	_banner_tween = create_tween()
+	match motion:
+		0:
+			## 原版 REANIM_TEXT_FADE_ON：淡入 + 从中间横向张开
+			node.modulate.a = 0.0
+			node.scale = Vector2(0.2, 1.0)
+			_banner_tween.set_parallel(true)
+			_banner_tween.tween_property(node, "modulate:a", 1.0, intro)
+			_banner_tween.tween_property(node, "scale", Vector2.ONE, intro)
+		1:
+			## 原版 REANIM_TEXT_SLIDE_ON：从下方升上来
+			node.position = base + Vector2(0.0, 46.0)
+			_banner_tween.tween_property(node, "position", base, intro) \
+				.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_:
+			## 原版 REANIM_TEXT_SLIDE_DOWN：从上方落下来
+			node.position = base - Vector2(0.0, 46.0)
+			_banner_tween.tween_property(node, "position", base, intro) \
+				.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_banner_tween.set_parallel(false)
+	_banner_tween.tween_interval(hold)
+	match motion:
+		0:
+			_banner_tween.tween_property(node, "modulate:a", 0.0, outro)
+		1:
+			_banner_tween.tween_property(node, "position", base - Vector2(0.0, 40.0), outro)
+		_:
+			_banner_tween.tween_property(node, "position", base + Vector2(0.0, 40.0), outro)
+	_banner_tween.tween_callback(func() -> void:
+		node.position = base
+		node.scale = Vector2.ONE
+		node.modulate.a = 1.0
+		node.hide())
+
+
+func _kill_banner_tween() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_tween = null
+
+
+func _kill_final_wave_tween() -> void:
+	if _final_wave_tween != null and _final_wave_tween.is_valid():
+		_final_wave_tween.kill()
+	_final_wave_tween = null
 #endregion
 
 
@@ -609,6 +846,16 @@ func set_shovel_enabled(enabled: bool) -> void:
 
 func is_shovel_held() -> bool:
 	return _shovel_held
+
+
+## 铲子教学期：图标按原版 `Board::DrawShovel()` 里的 `GetFlashingColor()` 刷灰闪
+## （`mChallenge->mChallengeState == 15` 那一段；箭头指向铲子时由教程导演开）。
+func set_shovel_flashing(active: bool) -> void:
+	if _shovel_flashing == active:
+		return
+	_shovel_flashing = active
+	if not active:
+		_shovel_icon.modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 
 func clear_shovel() -> void:
@@ -693,11 +940,22 @@ func _set_menu_down(down: bool) -> void:
 func _process(delta: float) -> void:
 	if _shovel_held:
 		_shovel_cursor.global_position = get_global_mouse_position() + SHOVEL_CURSOR_OFFSET
-	if _banner_left > 0.0:
-		_banner_left -= delta
-		if _banner_left <= 0.0:
-			_approach.hide()
-			_final_wave.hide()
+	## 插旗那一波：旗子按 100 tick 从 0 升到 14（原版 `mFlagRaiseCounter` 100 → 0）
+	if not _flags.is_empty():
+		var rise_step := delta / FLAG_RAISE_SECONDS
+		for entry: Dictionary in _flags:
+			if float(entry["rise"]) >= 1.0:
+				continue
+			if int(entry["wave"]) <= _wave:
+				entry["rise"] = minf(float(entry["rise"]) + rise_step, 1.0)
+		_apply_flag_heights()
+	## 铲子教学：图标按原版 `GetFlashingColor(mMainCounter, 75)` 刷灰
+	if _shovel_flashing:
+		_flash_seconds += delta
+		var age := int(_flash_seconds * 100.0) % SHOVEL_FLASH_TICKS
+		var half := SHOVEL_FLASH_TICKS / 2
+		var gray := clampf(55.0 + 200.0 * float(absi(half - age)) / float(half), 0.0, 255.0)
+		_shovel_icon.modulate = Color(gray / 255.0, gray / 255.0, gray / 255.0, 1.0)
 	if _coin_bank_left > 0.0:
 		_coin_bank_left = maxf(_coin_bank_left - delta, 0.0)
 		if _coin_bank_left <= 0.0:

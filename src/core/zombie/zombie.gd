@@ -89,6 +89,10 @@ const LOW_GROAN_SOUNDS: Array[String] = [
 
 ## 原版 `Zombie::ApplyChill(true)`：`mChilledCounter = 1000` tick = 10 秒
 const CHILL_SECONDS := 10.0
+## 僵王残血闪灰的血量门槛（原版 `BOSS_FLASH_HEALTH_FRACTION`：`< 总量 / 10` 才闪）
+const BOSS_FLASH_HEALTH_FRACTION := 10
+## 闪灰一轮的时长（原版 40 tick）
+const BOSS_FLASH_PERIOD := 40.0 / 60.0
 ## 原版 `DrawReanim()` 的冰冻染色：整张图先按 `Color(75, 75, 255)` 用普通混合画一遍，
 ## 再以同一颜色 additive 画一遍；对不透明像素等价于「源色 × 2 × (75,75,255)/255」，
 ## 所以这里给整只一个超亮 modulate（R/G 0.588、B 2.0）一次画出来（与 Dream 同口径）。
@@ -431,6 +435,8 @@ var shield_max_health := 0
 
 ## 冰冻剩余秒数（原版 `mChilledCounter`；> 0 时走路 / 啃食 / 动画都砍半）
 var _chill_left := 0.0
+## 僵王残血闪灰的相位计时（见 `_advance_boss_flash()`）
+var _boss_flash_time := 0.0
 ## 黄油定身剩余秒数（原版 `mButteredCounter`；> 0 时完全不动、动画也停）
 var _butter_left := 0.0
 ## 黄油抄底：定身是它开的，结束时才由它放行
@@ -923,6 +929,8 @@ func _process(delta: float) -> void:
 		_advance_death_fade(delta)
 		return
 	_advance_groan(delta)
+	if boss != null:
+		_advance_boss_flash(delta)
 	if _blowing_away:
 		_advance_blown(delta)
 	if state == State.RISE:
@@ -946,6 +954,27 @@ func _process(delta: float) -> void:
 		_set_ice_tint(is_frozen())
 		if state != State.DIE:
 			_refresh_anim_speed()
+
+
+## 僵王残血闪灰（原版 `Zombie::Draw()` 的 `mBodyHealth < mBodyMaxHealth / BOSS_FLASH_HEALTH_FRACTION` 分支）：
+## 每 40 帧（0.667 秒）灰度在 155~255 之间来回（`TodAnimateCurve(..., CURVE_BOUNCE)`）；
+## 被冰冻 / 冰川菇时红绿压到 65~75，只剩蓝通道跟着涨落。
+## 这一支压过普通的冰蓝染色（原版判定顺序就是这样），所以直接写 `set_body_tint()`。
+func _advance_boss_flash(delta: float) -> void:
+	if animator == null or not is_alive():
+		return
+	var maximum := maxi(get_max_health(), 1)
+	if get_health() >= maximum / BOSS_FLASH_HEALTH_FRACTION:
+		return
+	_boss_flash_time = fmod(_boss_flash_time + delta, BOSS_FLASH_PERIOD)
+	var phase := _boss_flash_time / BOSS_FLASH_PERIOD
+	var bounce := 1.0 - absf(phase * 2.0 - 1.0)
+	var gray := lerpf(155.0, 255.0, bounce) / 255.0
+	if is_chilled() or is_frozen():
+		var cold := lerpf(65.0, 75.0, bounce) / 255.0
+		animator.set_body_tint(Color(cold, cold, gray))
+	else:
+		animator.set_body_tint(Color(gray, gray, gray))
 
 
 ## 被三叶草吹走：原版 `UpdateZombiePosition()` 的 `mBlowingAway` 分支（10 px/tick，>850 死亡掉钱）
@@ -1891,10 +1920,13 @@ func apply_chill(seconds: float = CHILL_SECONDS) -> void:
 ## 原版 `Zombie::CanBeChilled()`：倒下 / 被碾途中 / 冰车不吃减速。
 ##
 ## 原版还排除了矿工钻地 / 从墓地升起 / 舞者升起 / 被魅惑 / 僵王（除吐头三阶段）——
-## 这些行为与状态本作还没移植，等对应模块接上再补。
+## 这些行为与状态本作还没移植的只剩舞者升起，僵王按 `is_vulnerable()` 判（只有低头三相位）。
 func can_be_chilled() -> bool:
 	if not is_alive() or state == State.MOWERED or mind_controlled:
 		return false
+	## 僵王：原版 `CanBeChilled()` 末尾 `mZombieType != ZOMBIE_BOSS || 三个低头相位`
+	if boss != null:
+		return boss.is_vulnerable()
 	## 矿工钻地 / 出土、小丑炸匣、跳跳腾空：原版 `CanBeChilled()` 的排除表
 	if digger != null and (digger.is_underground() or digger.is_rising_phase()):
 		return false
@@ -1936,9 +1968,12 @@ func hit_ice_trap() -> void:
 			DamageKeys.TYPE_NORMAL))
 
 
-## 能不能被冻成冰块（原版 `CanBeFrozen()`：倒下 / 冰车不行；被策反的也不吃）
+## 能不能被冻成冰块（原版 `CanBeFrozen()`：先过 `CanBeChilled()`；倒下 / 冰车不行；被策反的也不吃）
 func can_be_frozen() -> bool:
 	if mind_controlled or not is_alive() or state == State.MOWERED:
+		return false
+	## 僵王也走 `CanBeChilled()` 那道门：只有低头三相位会被冰川菇冻住（冻住时四个节拍器全停）
+	if not can_be_chilled():
 		return false
 	if bungee != null and not bungee.is_hittable():
 		return false
@@ -2056,6 +2091,9 @@ func find_battle_map() -> BattleMap:
 ## 重复命中只续时长，不重播音效、不重新贴图；定身结束后恢复走路。
 func apply_butter(seconds: float = BUTTER_SECONDS) -> void:
 	if seconds <= 0.0 or not is_alive() or state == State.MOWERED or state == State.DIE:
+		return
+	## 原版 `Zombie::ApplyButter()`：僵王直接 return（机甲定不住）
+	if boss != null:
 		return
 	_butter_left = maxf(_butter_left, seconds)
 	if _butter_hold:
