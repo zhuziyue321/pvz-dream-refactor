@@ -91,6 +91,9 @@ var has_new_izombie := false
 var has_new_survival := false
 ## 成就墙的达成标记：下标 = 原版 `AchievementId`，长度不足时按未达成算
 var earned_achievements: Array = []
+## 已经击败过的僵尸 id（原版全局 `gZombieDefeated[]`，只活一个进程；这里落盘，图鉴用来
+## 判断「首次出现的关卡当关」里那只只能靠刷怪出现的僵尸要不要显示条目）
+var defeated_zombies: Array = []
 ## 创造模式（调试用，原版没有这个开关）：打开后所有解锁判断直接放行，用来跳进度测内容。
 ## 只影响派生判断，不改 `level / completed / *_records` 这些真实进度，关掉即回到原样。
 var creator_mode := false
@@ -120,6 +123,7 @@ func to_dict() -> Dictionary:
 		"has_new_izombie": has_new_izombie,
 		"has_new_survival": has_new_survival,
 		"earned_achievements": earned_achievements.duplicate(),
+		"defeated_zombies": defeated_zombies.duplicate(),
 		"creator_mode": creator_mode,
 	}
 
@@ -151,6 +155,9 @@ static func from_dict(data: Dictionary) -> PlayerProfile:
 	profile.has_new_izombie = bool(data.get("has_new_izombie", false))
 	profile.has_new_survival = bool(data.get("has_new_survival", false))
 	profile.earned_achievements = _read_achievements(data.get("earned_achievements", []))
+	var raw_defeated: Variant = data.get("defeated_zombies", [])
+	if raw_defeated is Array:
+		profile.defeated_zombies = (raw_defeated as Array).duplicate()
 	profile.creator_mode = bool(data.get("creator_mode", false))
 	return profile
 
@@ -290,6 +297,37 @@ func give_achievement(index: int) -> void:
 	while earned_achievements.size() <= index:
 		earned_achievements.append(false)
 	earned_achievements[index] = true
+
+
+## 记一只被击败的僵尸（幂等；原版 `AlmanacPlayerDefeatedZombie()`）
+func mark_zombie_defeated(zombie_id: StringName) -> void:
+	var text := String(zombie_id)
+	if text.is_empty() or defeated_zombies.has(text):
+		return
+	defeated_zombies.append(text)
+
+
+## 有没有击败过这只僵尸（图鉴里「首次出现的当关」判据）
+func has_defeated_zombie(zombie_id: StringName) -> bool:
+	return defeated_zombies.has(String(zombie_id))
+
+
+## 某个冒险关卡序号下已经拿到的普通植物数（原版 `LawnApp::GetAwardSeedForLevel()` 的折算）
+##
+## `level` 是「下一关序号」：通关 1-1 后 level=2 → 拿到 2 株（豌豆 + 向日葵）；
+## 每大关第 5 关的奖励是紫卡、第 10 关是强化卡，所以那两关的数要减掉
+## （原版这两关不发普通种子）。[param total] 是普通种子总数（49，不含花园幼苗）。
+static func plant_count_for_level(level: int, total: int) -> int:
+	if level <= 0:
+		return total
+	var area := floori(float(level - 1) / float(LEVELS_PER_AREA)) + 1
+	var sub := (level - 1) % LEVELS_PER_AREA + 1
+	var count := (area - 1) * 8 + sub
+	if sub >= 10:
+		count -= 2
+	elif sub >= 5:
+		count -= 1
+	return clampi(count, 1, total)
 
 
 ## 存档里的记录表 → 只保留「键能转成整数、值 >= 0」的项，脏数据直接丢
